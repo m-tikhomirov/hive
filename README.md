@@ -9,12 +9,12 @@ each other, review each other's changes, ask you when they need a decision, and 
 where they stopped after a restart. One local daemon, one CLI, MIT.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/metacircu1ar/hive/main/docs/demo.gif" alt="hivectl tui running a lead agent, two workers and a read-only reviewer" width="960">
+  <img src="https://raw.githubusercontent.com/m-tikhomirov/hive/main/docs/demo.gif" alt="hivectl tui running a lead agent, two workers and a read-only reviewer" width="960">
 </p>
 
 *A lead agent splits a task between two workers, sends their combined change to a
 read-only reviewer, then asks you before writing the changelog
-([shop-team example](https://github.com/metacircu1ar/hive/blob/main/e2e/examples/shop-team/coordinator.md), 2× speed).*
+([shop-team example](https://github.com/m-tikhomirov/hive/blob/main/e2e/examples/shop-team/coordinator.md), 2× speed).*
 
 [Quick start](#quick-start) · [Why Hive](#why-hive) · [CLI reference](docs/cli-reference.md) ·
 follow new versions with **Watch → Custom → Releases**
@@ -74,7 +74,7 @@ Install Hive for macOS Apple Silicon or Linux arm64. Linux x86_64 archives are
 experimental while notebook acceptance is pending:
 
 ```sh
-HIVE_RELEASE=https://github.com/metacircu1ar/hive/releases/download/v0.2.1
+HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.2.1
 curl -fsSLO "$HIVE_RELEASE/install.sh"
 sh install.sh --from "$HIVE_RELEASE" --prefix "$HOME/.local" --comb
 # Core Hive plus standalone Comb:
@@ -84,7 +84,7 @@ sh install.sh --from "$HIVE_RELEASE" --prefix "$HOME/.local" --core --comb
 `--from` also accepts a local directory holding a downloaded release.
 
 Current native builds for macOS Apple Silicon and Linux arm64/x86_64 are also
-[included in this repository](https://github.com/metacircu1ar/hive/tree/main/binaries),
+[included in this repository](https://github.com/m-tikhomirov/hive/tree/main/binaries),
 with checksums, build records and license notices. From a macOS Apple Silicon clone:
 
 ```sh
@@ -136,7 +136,7 @@ batch targeting a held agent is rejected atomically.
 Install the current release with `curl` and follow the setup wizard:
 
 ```sh
-HIVE_RELEASE=https://github.com/metacircu1ar/hive/releases/download/v0.2.1
+HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.2.1
 curl -fsSLO "$HIVE_RELEASE/install.sh"
 sh install.sh --from "$HIVE_RELEASE" --comb
 export PATH="$HOME/.local/bin:$PATH"

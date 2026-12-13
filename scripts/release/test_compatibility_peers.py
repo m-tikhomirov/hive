@@ -45,7 +45,7 @@ class ReleasePeerTests(unittest.TestCase):
         self.assets = {}
         for part, names in [("hive", ["hivectl", "hive-daemon"]), ("comb", ["comb"])]:
             data = archive(names)
-            url = f"https://github.com/metacircu1ar/hive/releases/download/v1.0.0/{part}.tar.gz"
+            url = f"https://github.com/m-tikhomirov/hive/releases/download/v1.0.0/{part}.tar.gz"
             self.assets[url] = data
             self.row["parts"][part] = {
                 "url": url,
@@ -72,6 +72,18 @@ class ReleasePeerTests(unittest.TestCase):
             self.assertEqual((destination / "hivectl").stat().st_mode & 0o777, 0o700)
             with self.assertRaises(FileExistsError):
                 materialize(row, destination, lambda url, expected: self.assets[url])
+
+    def test_old_release_pins_are_preserved_but_download_from_current_owner(self):
+        for asset in self.row["parts"].values():
+            asset["url"] = asset["url"].replace("/m-tikhomirov/", "/metacircu1ar/")
+        (row,) = catalog(json.dumps([self.row]))
+        with tempfile.TemporaryDirectory() as temp:
+            materialize(row, Path(temp) / "release", lambda url, expected: self.assets[url])
+        self.assertEqual(row, self.row)
+        asset = row["parts"]["hive"]
+        asset["url"] = asset["url"].replace("/metacircu1ar/", "/other/")
+        with self.assertRaisesRegex(ValueError, "Peer URL"):
+            catalog(json.dumps([row]))
 
     def test_checksum_duplicates_links_and_member_substitution_are_refused(self):
         for mode in ["archive-hash", "binary-hash", "duplicate", "symlink"]:

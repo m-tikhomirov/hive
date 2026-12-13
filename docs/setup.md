@@ -14,7 +14,7 @@ is that release URL; it can also be a local directory holding a downloaded
 release:
 
 ```sh
-HIVE_RELEASE=https://github.com/metacircu1ar/hive/releases/download/v0.2.1
+HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.2.1
 curl -fsSLO "$HIVE_RELEASE/install.sh"
 # Hive; the wizard asks for provider, login and model choices.
 sh install.sh --from "$HIVE_RELEASE"

@@ -130,7 +130,7 @@ class ReleasePackagingTests(PackageFixture, unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unbundled documentation link"):
                 validate_links({"README.md": body})
         for body in [
-            b"[internal](https://github.com/metacircu1ar/parallax/blob/main/README.md)",
+            b"[internal](https://github.com/m-tikhomirov/parallax/blob/main/README.md)",
             b"[internal](../parallax/docs/README.md)",
         ]:
             with self.assertRaisesRegex(ValueError, "Internal workspace reference"):

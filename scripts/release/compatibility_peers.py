@@ -16,6 +16,15 @@ from .common import digest, PARTS
 from .compatibility_recipe import recipe
 
 LIMIT = 256 * 1024 * 1024
+RELEASES = "https://github.com/m-tikhomirov/hive/releases/download/"
+# Release catalogs are immutable, including URLs recorded before the account rename.
+FORMER_RELEASES = "https://github.com/metacircu1ar/hive/releases/download/"
+
+
+def download_url(url):
+    if isinstance(url, str) and url.startswith(FORMER_RELEASES):
+        return RELEASES + url.removeprefix(FORMER_RELEASES)
+    return url
 
 
 def catalog(data):
@@ -116,10 +125,7 @@ def provisional(root, parts, assets, target, source):
             binary_pins[name] = {"member": "bin/" + name, "sha256": binary["sha256"]}
         archive = assets / f"{part}-{target}.tar.gz"
         row["parts"][part] = {
-            "url": (
-                f"https://github.com/metacircu1ar/hive/releases/download/v{row['version']}/"
-                f"{archive.name}"
-            ),
+            "url": f"{RELEASES}v{row['version']}/{archive.name}",
             "sha256": digest(archive),
             "binaries": binary_pins,
         }
@@ -177,7 +183,7 @@ def materialize(row, destination, download=fetch):
     """Never extract an archive: consume only uniquely named regular pinned files."""
     create_directory(destination)
     for asset in row["parts"].values():
-        data = download(asset["url"], asset["sha256"])
+        data = download(download_url(asset["url"]), asset["sha256"])
         if len(data) > LIMIT or hashlib.sha256(data).hexdigest() != asset["sha256"]:
             raise ValueError("Release peer archive checksum mismatch")
         with gzip.GzipFile(fileobj=io.BytesIO(data)) as compressed:
@@ -202,11 +208,12 @@ def materialize(row, destination, download=fetch):
 
 def validate_asset(version, part, asset):
     fields(asset, ("url", "sha256", "binaries"))
-    prefix = "https://github.com/metacircu1ar/hive/releases/download/v" + version + "/"
+    prefix = f"{RELEASES}v{version}/"
+    url = download_url(asset["url"])
     if (
-        not isinstance(asset["url"], str)
-        or not asset["url"].startswith(prefix)
-        or not re.fullmatch(r"[A-Za-z0-9_.-]+", asset["url"][len(prefix) :])
+        not isinstance(url, str)
+        or not url.startswith(prefix)
+        or not re.fullmatch(r"[A-Za-z0-9_.-]+", url[len(prefix) :])
     ):
         raise ValueError("Peer URL must name its immutable GitHub release asset")
     fields(asset["binaries"], ("hivectl", "hive-daemon") if part == "hive" else ("comb",))

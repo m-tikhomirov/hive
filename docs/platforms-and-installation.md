@@ -94,7 +94,7 @@ or `build-essential` on Debian/Ubuntu. The pinned Rust toolchain is installed
 automatically. TLS uses rustls; OpenSSL is unnecessary.
 
 ```sh
-git clone https://github.com/metacircu1ar/hive.git hive
+git clone https://github.com/m-tikhomirov/hive.git hive
 cd hive
 cargo install --locked --path . --root "$HOME/.local"
 # Optional standalone knowledge service:
@@ -180,7 +180,7 @@ The installer downloads the selected archives, its helper and the checksums from
 the release, and verifies them before changing anything:
 
 ```sh
-HIVE_RELEASE=https://github.com/metacircu1ar/hive/releases/download/v0.2.1
+HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.2.1
 curl -fsSLO "$HIVE_RELEASE/install.sh"
 sh install.sh --from "$HIVE_RELEASE" --prefix "$HOME/.local"
 # Add standalone Comb:
