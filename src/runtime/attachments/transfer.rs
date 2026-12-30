@@ -28,6 +28,17 @@ fn bad_source() -> crate::error::Error {
     )
 }
 
+fn source_error(e: crate::error::Error) -> crate::error::Error {
+    if e.io_kind().is_some() && !e.is_input_path_error() {
+        if e.code() == "state_io" {
+            e
+        } else {
+            crate::error::Error::state_io("Cannot safely access Hive state.").with_source(e)
+        }
+    } else {
+        bad_source().with_source(e)
+    }
+}
 fn exact(path: &Path) -> Result<()> {
     let canonical = path.canonicalize().map_err(|e| denied().with_source(e))?;
     if canonical.as_os_str() != path.as_os_str()
@@ -83,9 +94,8 @@ impl Export {
             {
                 return Err(denied());
             }
-            exact(&path).map_err(|e| bad_source().with_source(e))?;
-            let mut source = files::SourceFile::open(&path, &excluded)
-                .map_err(|e| bad_source().with_source(e))?;
+            exact(&path).map_err(source_error)?;
+            let mut source = files::SourceFile::open(&path, &excluded).map_err(source_error)?;
             let meta = source
                 .file
                 .metadata()
@@ -112,13 +122,14 @@ impl Export {
                 .ok_or_else(denied)?;
             let mut bytes =
                 vec![0; usize::try_from(meta.len()).map_err(|e| denied().with_source(e))?];
-            source
-                .file
-                .read_exact(&mut bytes)
-                .map_err(|e| denied().with_source(e))?;
-            source
-                .unchanged()
-                .map_err(|e| bad_source().with_source(e))?;
+            source.file.read_exact(&mut bytes).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                    bad_source().with_source(e)
+                } else {
+                    crate::error::Error::state_io_from(e)
+                }
+            })?;
+            source.unchanged().map_err(source_error)?;
             if source
                 .file
                 .metadata()
@@ -139,5 +150,20 @@ impl Export {
                 .map_err(|_| denied())?,
             files,
         ))
+    }
+}
+
+#[test]
+fn storage_failure_does_not_blame_the_supplied_attachment() {
+    for (errno, code) in [
+        (libc::EIO, "state_io"),
+        (libc::EMFILE, "state_io"),
+        (libc::ENOENT, "invalid_file"),
+        (libc::ELOOP, "invalid_file"),
+    ] {
+        assert_eq!(
+            source_error(denied().with_source(std::io::Error::from_raw_os_error(errno))).code(),
+            code
+        );
     }
 }

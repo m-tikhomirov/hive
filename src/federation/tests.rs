@@ -266,6 +266,7 @@ fn a_rotated_key_cannot_bootstrap_a_second_allocator() {
         },
     )
     .unwrap();
+    refused_rotation(&n, &roster);
     run(
         root,
         &Command::Refresh {
@@ -743,7 +744,7 @@ fn key_and_authority_directories_never_mix() {
     let dir = base.path().join("private");
     state::directory(&dir).unwrap();
     std::fs::write(dir.join("unrelated"), b"preserve").unwrap();
-    assert!(prepare_private(&dir).is_err());
+    assert!(prepare_private(&dir, "federation init", "--authority").is_err());
     assert!(!dir.join("lock").exists());
     assert!(!dir.join(PRIVATE_MARKER).exists());
 }
@@ -793,4 +794,57 @@ fn invalid_enrollment_never_opens_a_new_state_root() {
         run(&n.roots[0], &refresh),
         Err(Error::Input { .. })
     ));
+}
+
+fn refused_rotation(n: &Network, roster: &std::path::Path) {
+    let root = &n.roots[0];
+    let identity = n.dir.path().join("key1");
+    let anchor = identity.join("enrollment.json");
+    let before = std::fs::read(&anchor).unwrap();
+    let unrelated = n.dir.path().join("empty");
+    state::directory(&unrelated).unwrap();
+    let empty = identity.join("empty");
+    state::directory(&empty).unwrap();
+    let other = identity.join("wrong");
+    run(
+        root,
+        &Command::Keygen {
+            identity: other.clone(),
+        },
+    )
+    .unwrap();
+    let link = identity.join("link");
+    std::os::unix::fs::symlink(identity.join("rotate"), &link).unwrap();
+    for (new_key, code) in [
+        (None, "missing_argument"),
+        (Some(identity.clone()), "invalid_path"),
+        (Some(unrelated.clone()), "invalid_path"),
+        (Some(empty.clone()), "invalid_path"),
+        (Some(identity.join("missing")), "invalid_path"),
+        (Some(link), "invalid_path"),
+        (Some(other), "invalid_value"),
+    ] {
+        let err = run(
+            root,
+            &Command::Refresh {
+                roster: roster.to_owned(),
+                new_key,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), code);
+        assert_eq!(std::fs::read(&anchor).unwrap(), before);
+    }
+    let e = run(
+        root,
+        &Command::Roster {
+            authority: unrelated.clone(),
+            out: identity.join("unused"),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "invalid_path");
+    for path in [empty, unrelated] {
+        assert!(std::fs::read_dir(path).unwrap().next().is_none());
+    }
 }

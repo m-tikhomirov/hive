@@ -184,12 +184,10 @@ impl Origin {
         let Some(target) = address(&request.request) else {
             return Ok(Start::Local);
         };
-        let id: Id = target.parse()?;
+        let (kind, field) = address_kind(&request.request);
+        let id = scope.requested(target, kind, field)?;
         if id.issuer == scope.slot {
             return Ok(Start::Local);
-        }
-        if id.federation != scope.network {
-            return Err(denied());
         }
         if !self.caller.is_human() || !scope.operator(scope.slot)? {
             return if matches!(request.request, Request::Status(_)) {
@@ -243,6 +241,9 @@ impl Origin {
         if let Some(prior) = self.prior(core)? {
             return Ok(prior);
         }
+        if !Scope::read(core.store().distributed())?.member(peer)? {
+            return Err(denied());
+        }
         let change = match r {
             Request::Respond(a) if id.kind == Kind::Approval => {
                 request
@@ -250,7 +251,12 @@ impl Origin {
                 crate::runtime::core::approvals::check_response(a)?;
                 Change::Respond { args: a.clone() }
             }
-            _ if id.kind == Kind::Agent => {
+            Request::Stop(_)
+            | Request::Resume(_)
+            | Request::Interrupt(_)
+            | Request::Terminate(_)
+                if id.kind == Kind::Agent =>
+            {
                 request.remote_fields(Op::Control, &["target"])?;
                 Change::Control {
                     target: id,
@@ -270,10 +276,8 @@ impl Origin {
     fn for_target(&self, core: &Core, request: &RequestEnvelope, id: Id) -> Result<Start> {
         let peer = id.issuer;
         let op = match &request.request {
-            Request::Status(a)
-                if id.kind == Kind::Agent
-                    && (a.instructions.is_missing() || a.instructions.copied() == Some(false)) =>
-            {
+            Request::Status(a) if id.kind == Kind::Agent => {
+                remote_status(a)?;
                 Operation::Status { target: id }
             }
             Request::Attach(a) if id.kind == Kind::Agent => {
@@ -362,6 +366,13 @@ fn bad_approval_cursor() -> Error {
         "the previous approval cursor from this agent's owner",
     )
 }
+fn address_kind(request: &Request) -> (Kind, &'static str) {
+    match request {
+        Request::Respond(_) | Request::Approval(_) => (Kind::Approval, "/approval_id"),
+        Request::Approvals(_) => (Kind::Agent, "/agent"),
+        _ => (Kind::Agent, "/target"),
+    }
+}
 fn address(request: &Request) -> Option<&str> {
     match request {
         Request::Status(a) => a.target.as_str(),
@@ -391,7 +402,10 @@ impl Shared {
         }
         // Local qualified reads must stay on the read connection.
         if let Some(target) = address(&args.request) {
-            let address: Id = target.parse()?;
+            let (kind, field) = address_kind(&args.request);
+            let address: Id = target
+                .parse()
+                .map_err(|e| references::invalid_identity(field, kind.code()).with_source(e))?;
             if self
                 .peer_reader()?
                 .directory(move |q| Ok(Scope::read(q.distributed())?.slot == address.issuer))
@@ -412,12 +426,37 @@ impl Shared {
                 move |core| origin.resolve(core, &args)
             })
             .await?;
+        self.dispatch_operation(start, origin, args).await
+    }
+    async fn dispatch_operation(
+        &self,
+        start: Start,
+        origin: std::sync::Arc<Origin>,
+        args: &RequestEnvelope,
+    ) -> Result<Option<Route>> {
         let (peer, token, intent) = match start {
             Start::Local => return Ok(None),
             Start::Read(peer, op) => {
                 let fallback = matches!(op, Operation::Status { .. });
                 return match self.rpc(peer, op).await {
-                    Ok(Reply::View { value }) => Ok(Some(Route::Reply(value))),
+                    Ok(Reply::View { mut value }) => {
+                        if value.get("agent").is_some() {
+                            let alias: String = self
+                                .peer_reader()?
+                                .directory(move |q| {
+                                    q.distributed()
+                                        .query_row(
+                                            "SELECT alias FROM dh_peers WHERE slot=?1",
+                                            [peer],
+                                            |r| r.get(0),
+                                        )
+                                        .runtime()
+                                })
+                                .await?;
+                            value["agent"]["node"] = Value::String(alias);
+                        }
+                        Ok(Some(Route::Reply(value)))
+                    }
                     Err(error) if fallback && error.code() != "remote_read_failed" => Ok(None),
                     Err(e) => Err(e),
                     _ => Err(denied()),

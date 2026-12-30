@@ -112,6 +112,20 @@ impl Reader {
         .await
     }
 }
+fn remote_status(a: &super::api::StatusArgs) -> Result<()> {
+    if a.instructions
+        .optional(Op::Status, "/instructions", "a boolean")?
+        .copied()
+        .unwrap_or(false)
+    {
+        return Err(Op::Status.error(
+            hive_input::Code::ConflictingArguments,
+            "/instructions",
+            "omit instructions for a remote agent",
+        ));
+    }
+    Ok(())
+}
 fn prepare(
     queries: &super::store::Queries,
     owner: Option<&str>,
@@ -143,13 +157,11 @@ fn prepare(
         }
         Request::Status(a) => {
             if let Some(target) = a.target.as_str()
-                && !target.starts_with('@')
+                && target.starts_with("dh1.")
             {
-                let id = scope.parse(target, Kind::Agent)?;
+                let id = scope.requested(target, Kind::Agent, "/target")?;
                 if id.issuer != scope.slot {
-                    if !a.instructions.is_missing() && a.instructions.copied() != Some(false) {
-                        return Err(denied());
-                    }
+                    remote_status(a)?;
                     let row = scope
                         .rows(owner, Some(id.issuer), (0, id.serial - 1), 1)?
                         .pop()

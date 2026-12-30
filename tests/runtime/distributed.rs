@@ -332,6 +332,9 @@ fn hosted_exchange_survives_operator_outage_and_tracks_terminal_failure() {
     see(&a, "beta", &right);
     see(&b, "alpha", &left);
     see(&master, "beta", &right);
+    for origin in [&a, &master] {
+        check_remote_status_input(origin, &right);
+    }
     let large = ctl(
         &a,
         &[
@@ -1068,5 +1071,24 @@ fn malformed_federation_options_never_create_the_state_root() {
         assert!(!String::from_utf8_lossy(&output.stdout).contains("PRIVATE"));
         assert!(!String::from_utf8_lossy(&output.stderr).contains("PRIVATE"));
         assert!(!root.exists());
+    }
+}
+
+fn check_remote_status_input(f: &Harness, agent: &str) {
+    for (target, flag, expected) in [
+        (agent, vec!["--instructions"], "--instructions"),
+        ("00000000-0000-4000-8000-000000000001", vec![], "TARGET"),
+    ] {
+        let response = support::command(cli_binary())
+            .arg("--state-dir")
+            .arg(&f.root)
+            .args(["status", target])
+            .args(flag)
+            .output()
+            .unwrap();
+        let value: Value = serde_json::from_slice(&response.stdout).unwrap();
+        assert_eq!(response.status.code(), Some(2), "{value}");
+        assert_eq!(value["error"]["field"], expected, "{value}");
+        assert!(!value.to_string().contains(target));
     }
 }

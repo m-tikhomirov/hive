@@ -1,9 +1,11 @@
 //! One offline signing authority. Only public records go to peers.
 use super::{
     B64, Deserialize, Lock, Path, PathBuf, Result, Serialize, SocketAddr, Value, binary, damaged,
-    encode, enrollment, exclusive, id, invalid, json, load, parse_record, save,
+    encode, enrollment, id, invalid, json, load, parse_record, save,
 };
+use crate::cli::federation_input as input;
 use base64::Engine as _;
+use hive_input::Code;
 use ring::{
     rand::SystemRandom,
     signature::{self, Ed25519KeyPair, KeyPair as _},
@@ -265,6 +267,39 @@ impl Ledger {
             "revision":self.roster.revision,"slots":self.roster.members.len()}),
         )
     }
+    fn conflicts(&self, command: &'static str) -> Result<()> {
+        let mut names = HashSet::new();
+        let mut addresses = HashSet::new();
+        let mut keys = HashSet::new();
+        for m in &self.roster.members {
+            let key = super::transport::public_key(&m.certificate)?;
+            if self.spent.contains(&key) || !keys.insert(key) {
+                return Err(input(
+                    command,
+                    "--certificate",
+                    Code::InvalidValue,
+                    "a new public certificate never used by this authority",
+                ));
+            }
+            if !m.retired && !names.insert(&m.alias) {
+                return Err(input(
+                    command,
+                    "--alias",
+                    Code::InvalidValue,
+                    "an alias not in use by another active member",
+                ));
+            }
+            if !m.retired && !addresses.insert(m.address) {
+                return Err(input(
+                    command,
+                    "--address",
+                    Code::InvalidValue,
+                    "an address not in use by another active member",
+                ));
+            }
+        }
+        Ok(())
+    }
     fn change(&mut self, cmd: &Command) -> Result<()> {
         let members = &mut self.roster.members;
         match cmd {
@@ -290,7 +325,14 @@ impl Ledger {
                 let m = members
                     .iter_mut()
                     .find(|m| m.slot == *slot && !m.retired)
-                    .ok_or_else(invalid)?;
+                    .ok_or_else(|| {
+                        input(
+                            cmd.ledger_command(),
+                            "--slot",
+                            Code::InvalidValue,
+                            "a slot assigned to an active member",
+                        )
+                    })?;
                 if let Command::Update {
                     alias,
                     address,
@@ -320,22 +362,64 @@ impl Ledger {
             }
             _ => return Err(invalid()),
         }
-        for member in members {
-            if self
-                .spent
-                .contains(&super::transport::public_key(&member.certificate)?)
-            {
-                return Err(invalid());
-            }
-        }
+        self.conflicts(cmd.ledger_command())?;
         self.roster.revision = self.roster.revision.checked_add(1).ok_or_else(damaged)?;
         Ok(())
     }
 }
 
-fn authority(dir: &Path) -> Result<(Lock, PathBuf)> {
-    let lock = exclusive(dir)?;
-    Ok((lock, dir.join("authority.json")))
+fn authority(cmd: &Command, dir: &Path) -> Result<(Lock, PathBuf)> {
+    let bad = || {
+        input(
+            cmd.ledger_command(),
+            "--authority",
+            Code::InvalidPath,
+            "the private authority directory created by federation init",
+        )
+    };
+    let path = dir.join("authority.json");
+    for (name, folder) in [
+        (dir.to_owned(), true),
+        (path.clone(), false),
+        (dir.join("lock"), false),
+    ] {
+        super::state::check_path(&name, folder).map_err(|e| super::selected_path(e, bad))?;
+    }
+    let lock = Lock::acquire_existing(&dir.join("lock"))?;
+    Ok((lock, path))
+}
+#[cfg(feature = "comb")]
+fn comb_paths(root: &Path, credential: &Path) -> Result<()> {
+    let bad = || {
+        input(
+            "federation export-comb",
+            "--knowledge-root",
+            Code::InvalidPath,
+            "an absolute canonical path to a local Comb root",
+        )
+    };
+    if !credential.is_absolute() {
+        return Err(input(
+            "federation export-comb",
+            "--credential-file",
+            Code::InvalidPath,
+            "an absolute path to the dedicated Comb bridge credential",
+        ));
+    }
+    if !root.is_absolute()
+        || root
+            .canonicalize()
+            .map_err(|e| super::path_error(e, bad))?
+            .as_os_str()
+            != root.as_os_str()
+        || !root
+            .symlink_metadata()
+            .map_err(|e| super::path_error(e, bad))?
+            .is_dir()
+    {
+        return Err(bad());
+    }
+    Ok(())
 }
 fn valid_address(a: &SocketAddr) -> bool {
     let ip = a.ip().to_canonical();
@@ -357,10 +441,36 @@ impl Command {
                 | Self::Roster { .. }
         )
     }
+    fn ledger_command(&self) -> &'static str {
+        match self {
+            Self::Update { .. } => "federation update",
+            Self::Admit { .. } => "federation admit",
+            Self::Retire { .. } => "federation retire",
+            _ => "federation roster",
+        }
+    }
     fn validate(&self) -> Result<()> {
-        use crate::cli::federation_input as input;
-        use hive_input::Code;
         let (command, address, cert) = match self {
+            #[cfg(feature = "comb")]
+            Self::ExportComb {
+                knowledge_root,
+                credential_file,
+            } => return comb_paths(knowledge_root, credential_file),
+            Self::Roster { out, .. } => {
+                let bad = || {
+                    input(
+                        "federation roster",
+                        "--out",
+                        Code::InvalidPath,
+                        "a new file in an existing private directory",
+                    )
+                };
+                match out.symlink_metadata() {
+                    Ok(_) => return Err(bad()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                    Err(e) => return Err(super::path_error(e, bad)),
+                }
+            }
             Self::Admit {
                 address,
                 certificate,
@@ -422,7 +532,7 @@ pub(super) fn command(root: &Path, cmd: &Command) -> Result<Value> {
     cmd.validate()?;
     match cmd {
         Command::Init { authority: dir } => {
-            let _guard = super::prepare_private(dir)?;
+            let _guard = super::prepare_private(dir, "federation init", "--authority")?;
             let path = dir.join("authority.json");
             if path.try_exists().map_err(super::Error::state_io_from)? {
                 return Err(invalid());
@@ -451,7 +561,7 @@ pub(super) fn command(root: &Path, cmd: &Command) -> Result<Value> {
             authority: dir,
             out,
         } => {
-            let (_guard, path) = authority(dir)?;
+            let (_guard, path) = authority(cmd, dir)?;
             let ledger: Ledger = load(&path)?;
             save(out, &ledger.sign()?, false)?;
             Ok(json!({"federation":ledger.roster.federation,"revision":ledger.roster.revision}))
@@ -459,7 +569,7 @@ pub(super) fn command(root: &Path, cmd: &Command) -> Result<Value> {
         Command::Admit { authority: dir, .. }
         | Command::Update { authority: dir, .. }
         | Command::Retire { authority: dir, .. } => {
-            let (_guard, path) = authority(dir)?;
+            let (_guard, path) = authority(cmd, dir)?;
             let mut ledger: Ledger = load(&path)?;
             ledger.roster.validate()?;
             ledger.change(cmd)?;

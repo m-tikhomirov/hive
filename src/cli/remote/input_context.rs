@@ -66,6 +66,7 @@ pub(super) fn field(request: &Request, error: &hive_input::InputError) -> Option
         (Request::Agents(_) | Request::Spawn(_), "/auth") => "--auth",
         (Request::Status(_), "/instructions") => "--instructions",
         (Request::Spawn(_), "/role") => "ROLE",
+        (Request::Spawn(_), "/one_shot") => "--one-shot",
         (Request::Spawn(_), "/preset") => "--preset",
         (Request::Spawn(_), "/from_agent") => "--from",
         (Request::Spawn(_), "/cwd") => "--cwd",

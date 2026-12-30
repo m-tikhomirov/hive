@@ -82,7 +82,7 @@ impl FromStr for Id {
         let issuer = number(fields.next().ok_or_else(invalid)?)?;
         let kind = Kind::parse(fields.next().ok_or_else(invalid)?)?;
         let serial = number(fields.next().ok_or_else(invalid)?)?;
-        if issuer > 96 || fields.next().is_some() {
+        if !valid_slot(issuer) || fields.next().is_some() {
             return Err(invalid());
         }
         Ok(Self {
@@ -125,6 +125,9 @@ pub(crate) fn agent_label(s: &str) -> &str {
 pub(crate) fn is_agent(s: &str) -> bool {
     uuid::Uuid::parse_str(s).is_ok() || s.parse::<Id>().is_ok_and(|id| id.kind == Kind::Agent)
 }
+pub(crate) const fn valid_slot(slot: i64) -> bool {
+    slot > 0 && slot <= 96
+}
 pub(crate) fn canonical_uuid(s: &str) -> bool {
     uuid::Uuid::parse_str(s).is_ok_and(|id| id.to_string() == s)
 }
@@ -137,7 +140,7 @@ pub(crate) fn qualified(s: &str, kind: Kind) -> bool {
         && fields.next().is_some_and(valid_network)
         && fields
             .next()
-            .is_some_and(|n| number(n).is_ok_and(|slot| slot <= 96))
+            .is_some_and(|n| number(n).is_ok_and(valid_slot))
         && fields.next() == Some(kind.code())
         && fields.next().is_some_and(canonical_uuid)
         && fields.next().is_none()

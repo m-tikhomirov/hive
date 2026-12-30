@@ -22,7 +22,7 @@ pub(super) struct Key {
     pub secret: String,
 }
 pub(super) fn keygen(dir: &Path) -> Result<Value> {
-    let _lock = super::prepare_private(dir)?;
+    let _lock = super::prepare_private(dir, "federation keygen", "--identity")?;
     let key = rcgen::generate_simple_self_signed(vec![transport::HOST.to_owned()])
         .map_err(|e| invalid().with_source(e))?;
     let key = Key {
@@ -591,13 +591,7 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
     {
         return join(root, identity, roster, authority_key);
     }
-    if !enrollment_present(root)? {
-        let path = root.join("runtime/runtime.sqlite");
-        if state::database::check_files(&path)?
-            && has_evidence(&state::database::read_connection(&path)?)?
-        {
-            return Err(damaged());
-        }
+    if !enrollment_present(root)? && inspect(root)?.is_none() {
         return Err(Error::unsupported_operation(
             "This installation is not enrolled. Run hivectl federation join before managing membership.",
         ));
@@ -693,7 +687,14 @@ fn edit_enrollment(
                 .members
                 .iter()
                 .find(|m| !m.retired && m.alias == *to && m.slot != binding.slot)
-                .ok_or_else(denied)?;
+                .ok_or_else(|| {
+                    input(
+                        "federation export",
+                        "--to",
+                        Code::InvalidValue,
+                        "the alias of another active member listed by hivectl nodes",
+                    )
+                })?;
             let tx = db.unchecked_transaction().runtime()?;
             super::directory::reconcile(&tx, &list, binding.slot)?;
             super::directory::export(&tx, agent, peer.slot, *withdraw)?;
@@ -713,6 +714,55 @@ fn edit_enrollment(
     view(anchor)
 }
 
+fn key_argument(code: Code) -> Error {
+    input(
+        "federation refresh",
+        "--new-key",
+        code,
+        "the unused keygen subdirectory of this identity matching its new roster certificate, only when rotating",
+    )
+}
+fn rotation_path(binding: &Binding, dir: &Path) -> Result<PathBuf> {
+    let bad = || key_argument(Code::InvalidPath);
+    let path = dir.canonicalize().map_err(|e| super::path_error(e, bad))?;
+    if path == binding.directory
+        || !path.starts_with(&binding.directory)
+        || path
+            .join("enrollment.json")
+            .try_exists()
+            .map_err(Error::state_io_from)?
+    {
+        return Err(bad());
+    }
+    for (name, folder) in [
+        (dir.to_owned(), true),
+        (dir.join("key.json"), false),
+        (dir.join("lock"), false),
+    ] {
+        state::check_path(&name, folder).map_err(|e| super::selected_path(e, bad))?;
+    }
+    Ok(path)
+}
+fn rotation_key(binding: &Binding, dir: &Path, updated: &Roster) -> Result<Key> {
+    let selected = rotation_path(binding, dir)?;
+    let _lock = Lock::acquire_existing(&selected.join("lock"))?;
+    if rotation_path(binding, dir)? != selected {
+        return Err(key_argument(Code::InvalidPath));
+    }
+    let key: Key = load(&selected.join("key.json")).map_err(|e| {
+        if matches!(e.code(), "state_io" | "newer_format") {
+            e
+        } else {
+            key_argument(Code::InvalidFile).with_source(e)
+        }
+    })?;
+    if key.format != 1 || key.certificate != updated.member(binding.slot)?.certificate {
+        return Err(key_argument(Code::InvalidValue));
+    }
+    transport::Mesh::new(&key, updated.clone(), binding.slot)
+        .map_err(|e| key_argument(Code::InvalidFile).with_source(e))?;
+    Ok(key)
+}
 fn refresh(
     binding: &Binding,
     anchor: &mut Anchor,
@@ -756,23 +806,22 @@ fn refresh(
     {
         return Err(damaged());
     }
+    let member = updated.member(binding.slot).map_err(|e| {
+        input(
+            "federation refresh",
+            "--roster",
+            Code::InvalidValue,
+            "a roster that retains this installation as an active member",
+        )
+        .with_source(e)
+    })?;
     if let Some(dir) = new_key {
-        let _new = exclusive(dir)?;
-        if !dir
-            .canonicalize()
-            .map_err(Error::state_io_from)?
-            .starts_with(&binding.directory)
-        {
-            return Err(denied());
+        if anchor.key.certificate == member.certificate {
+            return Err(key_argument(Code::ConflictingArguments));
         }
-        if dir
-            .join("enrollment.json")
-            .try_exists()
-            .map_err(Error::state_io_from)?
-        {
-            return Err(damaged());
-        }
-        anchor.key = load(&dir.join("key.json"))?;
+        anchor.key = rotation_key(binding, dir, &updated)?;
+    } else if anchor.key.certificate != member.certificate {
+        return Err(key_argument(Code::MissingArgument));
     }
     anchor.signed = signed;
     Ok(())

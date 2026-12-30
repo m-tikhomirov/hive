@@ -79,11 +79,33 @@ fn parse_record<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 // This marker is durable before even a temporary copy of any secret exists.
 // Attachment walks check it on the open directory, also before enrollment.
 pub(crate) const PRIVATE_MARKER: &str = ".hive-federation-private";
-fn prepare_private(dir: &Path) -> Result<Lock> {
-    state::directory(dir)?;
-    check_empty(dir)?;
+fn path_error(e: std::io::Error, bad: impl FnOnce() -> Error) -> Error {
+    if crate::os::input_path_error(&e) {
+        bad().with_source(e)
+    } else {
+        Error::state_io_from(e)
+    }
+}
+fn selected_path(e: Error, bad: impl FnOnce() -> Error) -> Error {
+    if e.io_kind().is_some() && !e.is_input_path_error() {
+        e
+    } else {
+        bad().with_source(e)
+    }
+}
+fn prepare_private(dir: &Path, command: &'static str, field: &'static str) -> Result<Lock> {
+    let bad = || {
+        crate::cli::federation_input(
+            command,
+            field,
+            hive_input::Code::InvalidPath,
+            "a new or empty private directory",
+        )
+    };
+    state::directory(dir).map_err(|e| selected_path(e, bad))?;
+    check_empty(dir).map_err(|e| selected_path(e, bad))?;
     let guard = exclusive(dir)?;
-    check_empty(dir)?;
+    check_empty(dir).map_err(|e| selected_path(e, bad))?;
     let marker = dir.join(PRIVATE_MARKER);
     if !marker.try_exists().map_err(Error::state_io_from)? {
         files::write(&marker, b"private\n", false).map_err(Error::state_io_from)?;

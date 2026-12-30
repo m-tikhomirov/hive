@@ -112,9 +112,9 @@ impl RequestEnvelope {
         allowed: &[&str],
     ) -> Result<()> {
         if !self.raw.as_object().is_some_and(|fields| {
-            fields.keys().all(|name| {
-                matches!(name.as_str(), "op" | "request_id") || allowed.contains(&name.as_str())
-            })
+            fields
+                .keys()
+                .all(|name| name == "op" || allowed.contains(&name.as_str()))
         }) {
             return Err(context.error(
                 hive_input::Code::UnknownArgument,

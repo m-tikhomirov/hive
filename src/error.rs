@@ -350,6 +350,12 @@ impl Error {
             SourceKind::Other | SourceKind::Unsubmitted => None,
         }
     }
+    pub(crate) fn is_input_path_error(&self) -> bool {
+        self.io_raw_os_error()
+            .map(std::io::Error::from_raw_os_error)
+            .or_else(|| self.io_kind().map(std::io::Error::from))
+            .is_some_and(|e| crate::os::input_path_error(&e))
+    }
     pub fn state_io_from(cause: std::io::Error) -> Self {
         Self::state_io("Cannot safely access Hive state.").with_source(cause)
     }

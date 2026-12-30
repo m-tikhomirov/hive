@@ -269,3 +269,37 @@ fn fork_points_freeze_the_producing_turn_across_restarts_and_nested_branches() {
         assert_eq!(turn["turn_id"], format!("dh1.{NETWORK}.2.t.105"));
     }
 }
+
+#[test]
+fn enrollment_requires_unambiguous_id_fields_and_one_control_request_key() {
+    let (_tmp, db) = db();
+    let scope = Scope::read(&db).unwrap();
+    for (field, op) in [
+        ("target", "send"),
+        ("agent", "approvals"),
+        ("from_agent", "spawn"),
+        ("id", "output"),
+        ("approval_id", "respond"),
+        ("root", "tree"),
+        ("message_id", "message_result"),
+        ("parent", "agents"),
+    ] {
+        for value in [
+            LOCAL,
+            "PRIVATE",
+            "dh1.ffffffffffffffffffffffffffffffff.1.o.7",
+        ] {
+            let mut raw = json!({"op":op,(field):value});
+            let error = scope.input(&mut raw, false).unwrap_err();
+            assert_eq!(error.code(), "invalid_value");
+        }
+    }
+    for key in [json!("same"), json!("other"), json!(7), Value::Null] {
+        let raw = json!({"op":"send","target":format!("dh1.{NETWORK}.3.a.7"),"body":"x","request_id":key});
+        assert!(
+            RequestEnvelope::new(raw)
+                .remote_fields(Op::Send, &["target", "body"])
+                .is_err()
+        );
+    }
+}

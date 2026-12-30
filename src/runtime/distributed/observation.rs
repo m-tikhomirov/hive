@@ -190,12 +190,10 @@ impl Shared {
                     )
                     .await
                 {
-                    Some(Answer::Output(output))
-                        if output.artifact_id == id.to_string()
-                            && output.offset == offset
-                            && u64::try_from(output.text.len()).is_ok_and(|n| n <= limit) =>
-                    {
-                        json!(output)
+                    Some(Answer::Output(output)) => {
+                        let value = json!(output);
+                        operations::check_output(&id, offset, limit, &value)?;
+                        value
                     }
                     Some(Answer::Expired) => return Err(expired()),
                     Some(Answer::Denied) if self.operator_only => {
@@ -264,10 +262,12 @@ impl Scope<'_> {
         let Some(value) = value.filter(|s| s.starts_with("dh1.")) else {
             return Ok(Action::Local);
         };
-        let id: Id = value.parse()?;
-        if id.federation != self.network {
-            return Err(denied());
-        }
+        let (kind, field) = match request {
+            Request::MessageResult(_) => (Kind::Message, "/message_id"),
+            Request::Output(_) => (Kind::Artifact, "/id"),
+            _ => (Kind::Agent, "/target"),
+        };
+        let id = self.requested(value, kind, field)?;
         if id.issuer == self.slot {
             if matches!(request, Request::MessageResult(_))
                 && id.kind == Kind::Message

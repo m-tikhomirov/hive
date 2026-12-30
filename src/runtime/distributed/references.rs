@@ -3,6 +3,19 @@
 use super::*;
 use crate::runtime::{Core, domain::Agent};
 
+pub(super) fn invalid_identity(field: &str, kind: &str) -> crate::error::Error {
+    let expected = match kind {
+        "p" => "a qualified approval ID from hivectl approvals in this federation",
+        "m" => "a qualified message ID from the sending node in this federation",
+        "f" => "a qualified artifact ID from this federation",
+        "j" => "a local join ID from this installation",
+        _ => {
+            "a complete dh1 or local agent ID from hivectl agents or federation lookup in this federation"
+        }
+    };
+    Op::Control.error(hive_input::Code::InvalidValue, field, expected)
+}
+
 impl Scope<'_> {
     pub(in crate::runtime) fn turn(&self, execution: &str, native: &str) -> Result<Option<String>> {
         let serial = self
@@ -94,6 +107,25 @@ impl Scope<'_> {
             .runtime()?
             .ok_or_else(invalid)
     }
+    pub(super) fn requested(&self, key: &str, kind: Kind, field: &str) -> Result<Id> {
+        self.parse(key, kind)
+            .map_err(|e| invalid_identity(field, kind.code()).with_source(e))
+    }
+    fn selected_local(&self, key: &str, kind: &str, field: &str) -> Result<String> {
+        if let Some(tail) =
+            key.strip_prefix(&format!("local.{}.{}.{}.", self.network, self.slot, kind))
+        {
+            if !crate::federation::id::canonical_uuid(tail) {
+                return Err(invalid_identity(field, kind));
+            }
+        } else {
+            if kind == "j" {
+                return Err(invalid_identity(field, kind));
+            }
+            self.requested(key, Kind::parse(kind)?, field)?;
+        }
+        self.local(key, kind)
+    }
     pub(in crate::runtime) fn input(&self, value: &mut Value, agent: bool) -> Result<()> {
         let Some(fields) = value.as_object_mut() else {
             return Err(invalid());
@@ -106,11 +138,12 @@ impl Scope<'_> {
         if op == "batch"
             && let Some(items) = fields.get_mut("operations").and_then(Value::as_array_mut)
         {
-            for item in items {
+            for (i, item) in items.iter_mut().enumerate() {
                 if item["op"] == "batch" {
                     return Err(invalid());
                 }
-                self.input(item, agent)?;
+                self.input(item, agent)
+                    .map_err(|e| crate::runtime::api::batch::at_index(e, i))?;
             }
         }
         for (field, kind) in [
@@ -137,27 +170,27 @@ impl Scope<'_> {
             }
             if op == "read" && field == "target" {
                 if let Some(id) = text.strip_prefix("artifact:") {
-                    *text = format!("artifact:{}", self.local(id, "f")?);
+                    *text = format!("artifact:{}", self.selected_local(id, "f", "/target")?);
                     continue;
                 }
                 if let Some(id) = text.strip_prefix("join:") {
-                    *text = format!("join:{}", self.local(id, "j")?);
+                    *text = format!("join:{}", self.selected_local(id, "j", "/target")?);
                     continue;
                 }
             }
-            *text = self.local(text, kind)?;
+            *text = self.selected_local(text, kind, &format!("/{field}"))?;
         }
         if op == "approvals"
             && let Some(Value::String(id)) = fields.get_mut("after").and_then(|v| v.get_mut("id"))
         {
-            *id = self.local(id, "p")?;
+            *id = self.selected_local(id, "p", "/after/id")?;
         }
         if op == "agents"
             && let Some(Value::String(id)) = fields
                 .get_mut("stalled_after")
                 .and_then(|v| v.get_mut("root_id"))
         {
-            *id = self.local(id, "a")?;
+            *id = self.selected_local(id, "a", "/stalled_after/root_id")?;
         }
         Ok(())
     }

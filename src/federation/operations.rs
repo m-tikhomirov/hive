@@ -1,6 +1,6 @@
 //! Project grants are local policy. Only qualified IDs and narrow operation
 //! descriptions cross a link. Paths and provider configuration stay here.
-use super::id::{Id, Kind};
+use super::id::{Id, Kind, valid_slot};
 use crate::{
     config::{Config, Sandbox},
     runtime::api::RespondArgs,
@@ -71,7 +71,7 @@ impl Policy {
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         };
         let grant = |g: &Grant| {
-            g.peer > 0
+            valid_slot(g.peer)
                 && valid(&g.project)
                 && !g.allow.is_empty()
                 && g.agent
@@ -81,7 +81,7 @@ impl Policy {
         self.file_exports.len() <= 512
             && self.file_imports.len() <= 512
             && self.file_exports.iter().all(|r| {
-                r.peer > 0
+                valid_slot(r.peer)
                     && r.agent.as_ref().is_none_or(|id| id.kind == Kind::Agent)
                     && r.root.is_absolute()
                     && r.root.parent().is_some()
@@ -96,7 +96,7 @@ impl Policy {
             && self
                 .file_imports
                 .iter()
-                .all(|r| r.peer > 0 && r.agent.kind == Kind::Agent)
+                .all(|r| valid_slot(r.peer) && r.agent.kind == Kind::Agent)
             && self.comb_targets.len() <= 128
             && self.comb_exports.len() <= 512
             && self.comb_targets.iter().enumerate().all(|(i, g)| {
@@ -109,7 +109,7 @@ impl Policy {
             && self
                 .comb_exports
                 .iter()
-                .all(|g| g.peer > 0 && g.access.valid())
+                .all(|g| valid_slot(g.peer) && g.access.valid())
             && self.projects.iter().all(|(name, p)| {
                 valid(name)
                     && p.cwd.is_absolute()

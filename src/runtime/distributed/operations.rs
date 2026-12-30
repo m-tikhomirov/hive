@@ -17,6 +17,16 @@ use uuid::Uuid;
 mod origin;
 mod owner;
 mod received;
+pub(super) fn check_output(id: &Id, offset: u64, limit: u64, value: &Value) -> Result<()> {
+    received::check(
+        &Operation::Output {
+            id: id.clone(),
+            offset,
+            limit,
+        },
+        value,
+    )
+}
 #[cfg(test)]
 mod tests;
 mod views;
@@ -48,46 +58,15 @@ fn busy() -> Error {
 }
 impl Shared {
     pub(super) async fn rpc(&self, peer: i64, op: Operation) -> Result<Reply> {
-        let may_commit = matches!(op, Operation::Apply { .. } | Operation::Seal { .. });
-        let read = if may_commit || matches!(op, Operation::Prepare { .. }) {
-            None
-        } else {
-            Some(op.clone())
-        };
-        match self
+        let answer = self
             .probe(
                 peer,
                 Lookup::Operation {
-                    operation: Box::new(op),
+                    operation: Box::new(op.clone()),
                 },
             )
-            .await
-        {
-            Some(Answer::Operation(reply)) => match *reply {
-                Reply::View { value } if !may_commit => {
-                    received::check(read.as_ref().ok_or_else(denied)?, &value)?;
-                    Ok(Reply::View { value })
-                }
-                Reply::ClosedApproval if !may_commit => Err(Error::approval_closed(
-                    "This approval is no longer pending.",
-                )),
-                result => Ok(result),
-            },
-            Some(Answer::ReadFailed) if !may_commit => Err(Error::remote_read_failed(
-                "The owner could not read the requested data. Check the owner daemon logs.",
-            )),
-            Some(Answer::Denied) => Err(denied()),
-            Some(Answer::InvalidOffset) => Err(Error::invalid_artifact_offset(
-                "Offset must start at a UTF-8 boundary.",
-            )),
-            Some(Answer::ArtifactUnavailable) => Err(Error::artifact_unavailable(
-                "Artifact length or requested offset is invalid.",
-            )),
-            _ if may_commit => Err(busy()),
-            _ => Err(Error::daemon_unavailable(
-                "The remote owner is unavailable.",
-            )),
-        }
+            .await;
+        received::answer(&op, answer)
     }
     pub(in crate::runtime) async fn answer_operation(
         &self,

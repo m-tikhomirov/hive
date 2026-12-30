@@ -2,6 +2,55 @@
 //! to choose a follow-up action. Never trust a sibling node's identifiers.
 use super::*;
 
+// Once Apply or Seal has been issued no unbound reply proves refusal.
+pub(super) fn answer(op: &Operation, answer: Option<Answer>) -> Result<Reply> {
+    if let Operation::Apply { token, .. } | Operation::Seal { token } = op {
+        if let Some(Answer::Operation(reply)) = answer
+            && matches!(&*reply,Reply::Decided{token: actual,..} if actual==token)
+        {
+            return Ok(*reply);
+        }
+        return Err(busy());
+    }
+    match answer {
+        Some(Answer::Operation(reply)) => match (&*reply, op) {
+            (Reply::View { value }, _) => {
+                check(op, value)?;
+                Ok(*reply)
+            }
+            (
+                Reply::ClosedApproval,
+                Operation::Prepare {
+                    intent:
+                        Intent {
+                            change: Change::Respond { .. },
+                            ..
+                        },
+                    ..
+                },
+            ) => Err(Error::approval_closed(
+                "This approval is no longer pending.",
+            )),
+            (Reply::Prepared { .. }, Operation::Prepare { .. }) => Ok(*reply),
+            _ => Err(denied()),
+        },
+        Some(Answer::ReadFailed) if !matches!(op, Operation::Prepare { .. }) => {
+            Err(Error::remote_read_failed(
+                "The owner could not read the requested data. Check the owner daemon logs.",
+            ))
+        }
+        Some(Answer::Denied) => Err(denied()),
+        Some(Answer::InvalidOffset) if matches!(op, Operation::Output { .. }) => Err(
+            Error::invalid_artifact_offset("Offset must start at a UTF-8 boundary."),
+        ),
+        Some(Answer::ArtifactUnavailable) if matches!(op, Operation::Output { .. }) => Err(
+            Error::artifact_unavailable("Artifact length or requested offset is invalid."),
+        ),
+        _ => Err(Error::daemon_unavailable(
+            "The remote owner is unavailable.",
+        )),
+    }
+}
 fn fields(v: &Value, names: &[&str]) -> bool {
     v.as_object()
         .is_some_and(|m| m.len() == names.len() && names.iter().all(|n| m.contains_key(*n)))
@@ -20,8 +69,11 @@ fn agent(a: &Value, target: &Id) -> bool {
         && a["node"]
             .as_str()
             .is_some_and(crate::federation::id::valid_alias)
-        && a["state"].is_string()
-        && a["sandbox"].is_string()
+        && a["state"]
+            .as_str()
+            .and_then(crate::runtime::domain::AgentState::parse)
+            .is_some()
+        && serde_json::from_value::<Sandbox>(a["sandbox"].clone()).is_ok()
         && ["role", "name"]
             .iter()
             .all(|k| a[*k].is_null() || a[*k].is_string())
@@ -40,12 +92,19 @@ fn events(page: &Value, target: &Id, after: Option<u64>, before: Option<u64>, li
     {
         return false;
     }
-    let mut prev = after.unwrap_or(0);
+    let Some(pruned) = page["pruned_through"]
+        .as_u64()
+        .filter(|v| i64::try_from(*v).is_ok())
+    else {
+        return false;
+    };
+    let mut prev = after.unwrap_or(0).max(pruned);
     for event in rows {
         let Some(seq) = event["seq"].as_u64() else {
             return false;
         };
         if seq <= prev
+            || i64::try_from(seq).is_err()
             || before.is_some_and(|b| seq >= b)
             || !fields(
                 event,
@@ -85,19 +144,15 @@ fn events(page: &Value, target: &Id, after: Option<u64>, before: Option<u64>, li
             return false;
         }
     }
+    let expired = page["history_expired"] == true;
     if let Some(before) = before {
-        page["older"].is_null()
-            || page["older"]
-                .as_u64()
-                .is_some_and(|n| n > 0 && n < before && rows.first().is_some_and(|e| e["seq"] == n))
+        expired == (page["older"].is_null() && pruned > 0)
+            && (page["older"].is_null()
+                || page["older"].as_u64().is_some_and(|n| {
+                    n > pruned && n < before && rows.first().is_some_and(|e| e["seq"] == n)
+                }))
     } else {
-        page["cursor"].as_u64().is_some_and(|c| {
-            if rows.is_empty() {
-                after.is_none_or(|a| a == c) || page["history_expired"] == true
-            } else {
-                c == prev
-            }
-        })
+        page["cursor"] == prev && after.map_or(!expired || pruned > 0, |a| expired == (a < pruned))
     }
 }
 fn approval_page(value: &Value, target: &Id, limit: i64) -> bool {
@@ -183,6 +238,11 @@ pub(super) fn check(op: &Operation, v: &Value) -> Result<()> {
                     ],
                 )
                 && agent(a, target)
+                && a["task_outcome"]
+                    .as_str()
+                    .and_then(crate::runtime::domain::TaskOutcome::parse)
+                    .is_some()
+                && (a["ended_at"].is_null() || a["ended_at"].is_u64())
                 && (a["approval_id"].is_null() || issued(&a["approval_id"], target, Kind::Approval))
                 && events(&v["events"], target, *after, *before, *limit)
         }
@@ -303,4 +363,42 @@ fn reject_foreign_and_substituted_view_references() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn peer_pages_have_consistent_pruning_and_make_progress() {
+    let target = Id {
+        issuer: 2,
+        kind: Kind::Agent,
+        serial: 1,
+        federation: "b".repeat(32),
+    };
+    let file = Id {
+        kind: Kind::Artifact,
+        ..target.clone()
+    };
+    for (next, bytes, eof, ok) in [
+        (0, 8, false, false),
+        (4, 8, true, false),
+        (4, 3, false, false),
+        (4, 4, true, true),
+        (4, 8, false, true),
+    ] {
+        let page = json!({"artifact_id":file,"offset":0,"text":"🦀","next_offset":next,"bytes":bytes,"eof":eof});
+        assert_eq!(check_output(&file, 0, 4, &page).is_ok(), ok);
+    }
+    let mut page = json!({"events":[],"pruned_through":11,"history_expired":true,"cursor":11});
+    assert!(events(&page, &target, Some(10), None, 1));
+    assert!(!events(&page, &target, Some(11), None, 1));
+    page["cursor"] = json!(u64::MAX);
+    assert!(!events(&page, &target, Some(10), None, 1));
+    let mut back = json!({"events":[],"pruned_through":11,"history_expired":true,"older":null});
+    assert!(events(&back, &target, None, Some(20), 1));
+    back["history_expired"] = json!(false);
+    assert!(!events(&back, &target, None, Some(20), 1));
+    back["older"] = json!(13);
+    back["events"] = json!([{"agent_id":target,"execution_id":null,"timestamp":1,"type":"turn_started","seq":13,"data":{}}]);
+    assert!(events(&back, &target, None, Some(20), 1));
+    back["pruned_through"] = json!(13);
+    assert!(!events(&back, &target, None, Some(20), 1));
 }

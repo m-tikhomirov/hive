@@ -303,3 +303,49 @@ fn local_only_approvals_do_not_consume_a_page_or_leak_through_its_cursor() {
         after = Some((time, public.parse().unwrap()));
     }
 }
+
+#[test]
+fn only_a_bound_decision_settles_an_attempted_mutation() {
+    let (_temp, core) = owner();
+    let intent = interrupt(&core);
+    let token = prepare(&core, &intent);
+    for op in [
+        Operation::Apply {
+            token: token.clone(),
+            intent,
+        },
+        Operation::Seal {
+            token: token.clone(),
+        },
+    ] {
+        let reply = |received: Token| {
+            Answer::Operation(Box::new(Reply::Decided {
+                token: received,
+                decision: Box::new(Decision::Control {
+                    agent_id: Id {
+                        kind: Kind::Agent,
+                        ..token.id.clone()
+                    },
+                    action: Permission::Interrupt,
+                }),
+            }))
+        };
+        for unbound in [
+            Answer::Denied,
+            Answer::ReadFailed,
+            Answer::ArtifactUnavailable,
+            Answer::InvalidOffset,
+            Answer::Operation(Box::new(Reply::ClosedApproval)),
+            reply(Token {
+                nonce: Uuid::new_v4().to_string(),
+                ..token.clone()
+            }),
+        ] {
+            assert_eq!(
+                received::answer(&op, Some(unbound)).unwrap_err().code(),
+                "daemon_unavailable"
+            );
+        }
+        assert!(received::answer(&op, Some(reply(token.clone()))).is_ok());
+    }
+}
