@@ -277,5 +277,98 @@
     },
     "target": "x86_64-unknown-linux-gnu",
     "version": "0.2.1"
+  },
+  {
+    "corpus_sha256": "1f6cc34ecb478042d72cb11b4f3bffdbf8c4a12b7bfc5c767161e03e292f276d",
+    "parts": {
+      "comb": {
+        "binaries": {
+          "comb": {
+            "member": "bin/comb",
+            "sha256": "9fcbccceaf6d111e9beabeaaadc8500be1b16fdf54de378558666819a8186ea2"
+          }
+        },
+        "sha256": "6692ccfbd8e25ba51ede12c45725cffe2807823e4d6240f3f4d7e74b46510927",
+        "url": "https://github.com/m-tikhomirov/hive/releases/download/v0.3.0/comb-aarch64-apple-darwin.tar.gz"
+      },
+      "hive": {
+        "binaries": {
+          "hive-daemon": {
+            "member": "bin/hive-daemon",
+            "sha256": "fbc28b794756fea69649a3257938d7943d1268d5687625851d1883e8e477ea8c"
+          },
+          "hivectl": {
+            "member": "bin/hivectl",
+            "sha256": "cf2836ba9ccdb53dd56f0b6b78cee9e75be6bd5e1c1a12673c0c07bff087302b"
+          }
+        },
+        "sha256": "c8dcd3da4567095247239d301df1f769732a4e9ad16cf1e272f270a8cbb6e220",
+        "url": "https://github.com/m-tikhomirov/hive/releases/download/v0.3.0/hive-aarch64-apple-darwin.tar.gz"
+      }
+    },
+    "target": "aarch64-apple-darwin",
+    "version": "0.3.0"
+  },
+  {
+    "corpus_sha256": "1f6cc34ecb478042d72cb11b4f3bffdbf8c4a12b7bfc5c767161e03e292f276d",
+    "parts": {
+      "comb": {
+        "binaries": {
+          "comb": {
+            "member": "bin/comb",
+            "sha256": "3abc60f6b9057937b89ea0e86885e1a3d3c29642825d63e73c9c7f1eed605722"
+          }
+        },
+        "sha256": "faa9b356c4e9f43b2e9c9d548806324ed5437bea859a6bf2d31cc15ec7ccdd34",
+        "url": "https://github.com/m-tikhomirov/hive/releases/download/v0.3.0/comb-aarch64-unknown-linux-gnu.tar.gz"
+      },
+      "hive": {
+        "binaries": {
+          "hive-daemon": {
+            "member": "bin/hive-daemon",
+            "sha256": "35e0b7fac540e5803fe390ab0ada1b35a035f1f55d015c88ee7e7a8f3de981d1"
+          },
+          "hivectl": {
+            "member": "bin/hivectl",
+            "sha256": "65ceb5de71178016163490ba0527f0a89a36e41d15a347b6f007620268a91382"
+          }
+        },
+        "sha256": "0c464bdb6e953fd57e748407abf34b8154bdaf00ddb85205816e7e9bd92720a9",
+        "url": "https://github.com/m-tikhomirov/hive/releases/download/v0.3.0/hive-aarch64-unknown-linux-gnu.tar.gz"
+      }
+    },
+    "target": "aarch64-unknown-linux-gnu",
+    "version": "0.3.0"
+  },
+  {
+    "corpus_sha256": "1f6cc34ecb478042d72cb11b4f3bffdbf8c4a12b7bfc5c767161e03e292f276d",
+    "parts": {
+      "comb": {
+        "binaries": {
+          "comb": {
+            "member": "bin/comb",
+            "sha256": "af8a2ff5adbee9014a4d0a0cbce063108b40088ceb39bcab4287029fd622b8a4"
+          }
+        },
+        "sha256": "7d79b269266398ba6f6574c6c5dbddb9ff13052e5895e44cc25ebecab58afeb2",
+        "url": "https://github.com/m-tikhomirov/hive/releases/download/v0.3.0/comb-x86_64-unknown-linux-gnu.tar.gz"
+      },
+      "hive": {
+        "binaries": {
+          "hive-daemon": {
+            "member": "bin/hive-daemon",
+            "sha256": "14c9285e11ce1e0f5877aaa66bb1f15f06973d775e7fc4eff21bac3ffa6b66e0"
+          },
+          "hivectl": {
+            "member": "bin/hivectl",
+            "sha256": "630be562ff08612bab319033667bea71df37dc42c146bcb24210e6d8244b9531"
+          }
+        },
+        "sha256": "a77066efdf06778cc4894e861abf0ca58942bd88c0c86f8f0489a0527b016fe4",
+        "url": "https://github.com/m-tikhomirov/hive/releases/download/v0.3.0/hive-x86_64-unknown-linux-gnu.tar.gz"
+      }
+    },
+    "target": "x86_64-unknown-linux-gnu",
+    "version": "0.3.0"
   }
 ]
