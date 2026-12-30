@@ -189,8 +189,9 @@ impl PendingRemote {
     }
     fn report(&self, phase: &'static str) {
         if let Some(agent) = &self.agent {
+            let agent_id = agent.to_string();
             tracing::warn!(name:"federation.view_write_unconfirmed",request_id=self.id,
-                method=self.method,agent_id=agent.to_string(),phase=phase,decision="reuse_request_id");
+                method=self.method,agent_id=agent_id,phase=phase,decision="reuse_request_id");
         } else {
             tracing::warn!(name:"federation.view_write_unconfirmed",request_id=self.id,
                 method=self.method,phase=phase,decision="reuse_request_id");
