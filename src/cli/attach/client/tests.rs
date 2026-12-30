@@ -13,6 +13,7 @@ fn retries_reuse_one_request_id_and_stop_at_the_limit() {
     .into_iter();
     let result = retry(
         "action-1",
+        &json!({"target":"local"}),
         |id| {
             ids.push(id.to_owned());
             outcomes.next().unwrap()
@@ -26,6 +27,7 @@ fn retries_reuse_one_request_id_and_stop_at_the_limit() {
     let mut calls = 0;
     let result = retry(
         "action-2",
+        &json!({"target":"local"}),
         |_| {
             calls += 1;
             Outcome::Transport
@@ -40,6 +42,7 @@ fn retries_reuse_one_request_id_and_stop_at_the_limit() {
     let mut calls = 0;
     let result = retry(
         "action-3",
+        &json!({"target":"local"}),
         |_| {
             calls += 1;
             Outcome::Failed {
@@ -392,4 +395,66 @@ fn snapshot_bookkeeping_forwards_the_complete_human_page_unchanged() {
     assert_eq!(requests[1]["after"], 9);
     assert_eq!(requests[2]["op"], "live");
     assert_eq!(requests[2]["after"], json!({"opaque":"wire-cursor"}));
+}
+
+#[test]
+fn remote_controls_and_approvals_retry_only_unconfirmed_writes_with_original_key() {
+    let failed = |code| Outcome::Failed {
+        code,
+        message: "refused".into(),
+        reply: Value::Null,
+    };
+    for request in [
+        json!({"op":"interrupt","target":"dh1.0723bf3207f7441582cdbb7dcf848cd4.2.a.7"}),
+        json!({"op":"respond","approval_id":"dh1.0723bf3207f7441582cdbb7dcf848cd4.2.p.9"}),
+    ] {
+        let mut ids = Vec::new();
+        let reply = retry(
+            "same",
+            &request,
+            |key| {
+                ids.push(key.to_owned());
+                if ids.len() == 1 {
+                    failed(ErrorCode::DaemonUnavailable)
+                } else {
+                    Outcome::Ok(json!({}))
+                }
+            },
+            |_| {},
+        );
+        assert!(reply.is_ok());
+        assert_eq!(ids, ["same"; 2]);
+        let mut n = 0;
+        let error = retry(
+            "original",
+            &request,
+            |key| {
+                n += 1;
+                assert_eq!(key, "original");
+                failed(ErrorCode::DaemonUnavailable)
+            },
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(n, RETRY_LIMIT);
+        assert!(error.to_string().contains("unconfirmed"));
+        assert!(error.to_string().contains("--request-id original"));
+        assert_eq!(error.retry_id.as_deref(), Some("original"));
+        let refused = retry(
+            "final",
+            &request,
+            |_| failed(ErrorCode::RemoteRefused),
+            |_| panic!(),
+        )
+        .unwrap_err();
+        assert!(refused.retry_id.is_none());
+    }
+    let local = retry(
+        "local",
+        &json!({"target":"local"}),
+        |_| failed(ErrorCode::DaemonUnavailable),
+        |_| panic!(),
+    )
+    .unwrap_err();
+    assert!(local.retry_id.is_none());
 }

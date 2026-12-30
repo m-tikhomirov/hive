@@ -380,6 +380,7 @@ impl App {
                 }
                 _ => format!("{label}: ok"),
             },
+            Err(error) if error.retry_id.is_some() => format!("{error} ({label})"),
             Err(error) => format!("{label} failed: {error}"),
         };
     }

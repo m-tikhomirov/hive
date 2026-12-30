@@ -63,13 +63,19 @@ impl Scope<'_> {
     fn workspace(peer: i64, path: &std::path::Path) -> Result<(std::path::PathBuf, u64, u64)> {
         use std::os::unix::fs::MetadataExt;
         let unavailable = |error: std::io::Error| {
-            tracing::warn!(name:"federation.workspace_unavailable",peer_slot=peer,
+            tracing::warn!(name:"federation.workspace_unavailable",peer_slot=peer,phase="io",
                 error=&error as &(dyn std::error::Error+'static),decision="deny");
             denied().with_source(error)
         };
         let canonical = path.canonicalize().map_err(unavailable)?;
         let metadata = path.symlink_metadata().map_err(unavailable)?;
         if canonical.as_os_str() != path.as_os_str() || !metadata.is_dir() {
+            let phase = if canonical.as_os_str() == path.as_os_str() {
+                "not_directory"
+            } else {
+                "not_canonical"
+            };
+            tracing::warn!(name:"federation.workspace_unavailable",peer_slot=peer,phase=phase,decision="deny");
             return Err(denied());
         }
         Ok((canonical, metadata.dev(), metadata.ino()))

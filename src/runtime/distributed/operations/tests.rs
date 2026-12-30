@@ -175,6 +175,12 @@ fn project_binding_refuses_replacements_and_noncanonical_workspaces() {
     assert!(core.prepare_dispatch(1, &token, intent.clone()).is_err());
     assert!(core.prepare_dispatch(1, &resume_token, resume).is_err());
     fs::remove_dir(cwd).unwrap();
+    fs::write(cwd, "regular file").unwrap();
+    assert!(
+        core.prepare_peer(1, &intent.descriptor(), &digest(&intent).unwrap())
+            .is_err()
+    );
+    fs::remove_file(cwd).unwrap();
     std::os::unix::fs::symlink(original, cwd).unwrap();
     assert!(
         core.prepare_peer(1, &intent.descriptor(), &digest(&intent).unwrap())

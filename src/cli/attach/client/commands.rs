@@ -94,6 +94,7 @@ pub(super) fn problem(outcome: Outcome) -> Update {
 pub(super) fn deliver(root: &Path, id: &str, request: &Value) -> Result<Value, Failure> {
     retry(
         id,
+        request,
         |id| call(root, id, request),
         |attempt| std::thread::sleep(backoff(attempt)),
     )
@@ -103,17 +104,28 @@ pub(super) fn deliver(root: &Path, id: &str, request: &Value) -> Result<Value, F
 /// write whose reply was lost is answered from the daemon's replay record.
 pub(super) fn retry(
     id: &str,
+    request: &Value,
     mut call: impl FnMut(&str) -> Outcome,
     mut wait: impl FnMut(u32),
 ) -> Result<Value, Failure> {
+    let remote = ["target", "approval_id"].iter().any(|field| {
+        request
+            .get(field)
+            .and_then(Value::as_str)
+            .is_some_and(|id| id.starts_with("dh1."))
+    });
     for attempt in 0..RETRY_LIMIT {
         match call(id) {
             Outcome::Ok(reply) => return Ok(reply),
+            Outcome::Failed {
+                code: super::ErrorCode::DaemonUnavailable,
+                ..
+            } if remote => wait(attempt),
             Outcome::Failed { code, message, .. } => {
                 return Err(Failure::refused(code, message));
             }
             Outcome::Transport => wait(attempt),
         }
     }
-    Err(Failure::exhausted())
+    Err(Failure::exhausted(remote.then_some(id)))
 }

@@ -386,7 +386,10 @@ unavailable entries show an artifact reference and the `hivectl output ID` comma
 to read it; any text already streamed into the view stays visible.
 
 Every write is sent once, with its own request ID. A retry after a lost reply
-reuses that ID, so the daemon answers it instead of acting twice.
+reuses that ID, so the daemon answers it instead of acting twice. If the
+view shows `unconfirmed` for a remote action, use the same `hivectl` command
+on the same machine with identical arguments and the displayed `--request-id`.
+Repeating the keystroke creates a new request that could affect a later turn.
 
 ## hivectl panes
 
