@@ -779,6 +779,60 @@ and local joins use `local.FEDERATION.SLOT.KIND.UUID` handles. Pass those
 unchanged on the owner, including any `artifact:` or `join:` prefix in a read
 target. These local handles have no meaning on another installation.
 
+### Messaging across nodes
+
+Use the recipient's complete directory ID with the usual send command. Both
+nodes need the same signed roster. A hosted sender must also be exported
+to the recipient's node. Choose exports carefully because incoming messages
+can direct an agent's work. The operator can be offline while peers communicate.
+
+```sh
+hivectl send "$REMOTE_ID" --body "Check the deployment" --request-id check-17
+hivectl messages "$REMOTE_ID" --limit 20
+hivectl wait --message "$MESSAGE_ID" --timeout 45
+hivectl send "$REMOTE_ID" --body "Report the branch" --wait --timeout 30
+hivectl output "$ARTIFACT_ID" --offset 0 --limit 65536
+```
+
+- `queued_remote` means the sender's installation saved the message. A
+  known recipient can be offline. Retry a lost response on that installation
+  with the same request ID and arguments. Reusing the key with a changed
+  message fails. Neither a timeout nor a disconnect cancels the input.
+- `accepted` means the recipient's node saved one mailbox input. A connection
+  retry cannot duplicate it. Execution can still fail or become uncertain.
+  Hive never automatically replays an uncertain provider submission.
+- On the origin, `messages REMOTE_ID` lists the calling principal's outbound
+  receipts, newest first, with `next_before` for paging. Settled rows omit
+  the body. Check `state` for delivery and `outcome` for later hosted failures.
+  A rejection or terminal failure wakes a live sender with a local notice.
+  A remote send does not keep a one-shot agent alive. Use a persistent lead
+  for an exchange that needs a later reply. A reply is a separate send to
+  the authenticated sender in the message header.
+- External callers can use `--wait` or resume from the origin with the message
+  ID. Each result belongs to that message's consuming turn. The recipient
+  must still be exported. Only the originating external principal may fetch
+  its result and read the associated JSON text artifact. A result can expire
+  during compaction. The external tools `hive_call`, `hive_wait_message` and
+  `hive_output` use the same checks.
+
+Only immediate next-turn text can cross nodes. Remote steering, redirect,
+scheduled delivery, joins and cross-node atomic batches are unsupported.
+Each directed connection processes one message at a time. The origin queues
+up to 256 messages per peer and 2,048 in total. The destination rejects
+new remote work from a peer for an agent with 16 unfinished inputs from
+that peer. Load affecting the whole peer defers delivery. Purge waits for
+sender-owned queued work to settle.
+
+If a grant disappears, Hive sends the message identity and digest without
+the prompt. The owner either repeats a prior receipt or rejects the input
+and advances. To request this explicitly for a blocked head, stop the
+origin daemon, run `hivectl federation skip --message "$MESSAGE_ID"`, and
+restart it. A skip cannot undo admission. On permanent retirement,
+never-attempted messages become undeliverable and unconfirmed attempts
+become uncertain. Keep damaged records offline for reconciliation.
+
+### Changing membership
+
 Stop the affected daemon before changing its installation. To change an
 address use `hivectl federation update --authority /private/membership --slot 2
 --address 10.20.0.4:7447`. To rotate a key, run `keygen` with a fresh subdirectory

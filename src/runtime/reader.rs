@@ -197,6 +197,13 @@ pub(super) struct WeakReader {
     published: Arc<Published>,
 }
 impl WeakReader {
+    pub(super) fn upgrade(&self) -> Result<Reader> {
+        Ok(Reader {
+            sender: self.sender.upgrade().ok_or_else(stopping)?,
+            shutdown: self.shutdown.clone(),
+            published: self.published.clone(),
+        })
+    }
     #[cfg(feature = "comb")]
     pub(super) async fn collectors(&self) -> Result<Vec<super::collectors::Destination>> {
         if self.shutdown.load(Ordering::Relaxed) {

@@ -65,7 +65,11 @@ pub(super) async fn handle(
         let call = active
             .as_ref()
             // One-shot internal input is resolved behind the execution fence below.
-            .filter(|turn| turn.message.sender == Caller::Human.name() || turn.message.joined)
+            .filter(|turn| {
+                turn.message.sender == Caller::Human.name()
+                    || turn.message.sender.starts_with("external:")
+                    || turn.message.joined
+            })
             .map(|turn| turn.message.id.clone());
         handle_notice(execution, method, params, call).await
     } else {

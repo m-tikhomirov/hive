@@ -1,0 +1,366 @@
+//! External observation is an authenticated, bounded read. It never queues
+//! input on a peer, and losing the link cannot cancel a durable delivery.
+use super::*;
+use crate::{
+    error::Error,
+    federation::mail::*,
+    runtime::{
+        api::{
+            CallOutcome,
+            pagination::{bytes, number, rows},
+        },
+        store::Queries,
+    },
+};
+use std::collections::HashMap;
+use tokio::sync::{Mutex, mpsc, oneshot};
+
+pub(crate) type Probe = (Lookup, oneshot::Sender<Answer>);
+pub(in crate::runtime) type Routes = Mutex<HashMap<i64, mpsc::Sender<Probe>>>;
+enum Action {
+    Local,
+    Send(Id),
+    History(Value),
+    Wait(Observation),
+    Range(Id, u64, u64),
+}
+impl Shared {
+    pub(super) fn peer_reader(&self) -> Result<Reader> {
+        self.reader.get().ok_or_else(denied)?.upgrade()
+    }
+    pub(crate) async fn register_link(&self, peer: i64) -> mpsc::Receiver<Probe> {
+        let (send, receive) = mpsc::channel(16);
+        self.routes.lock().await.insert(peer, send);
+        receive
+    }
+    async fn probe(&self, peer: i64, lookup: Lookup) -> Option<Answer> {
+        let (send, response) = oneshot::channel();
+        self.routes
+            .lock()
+            .await
+            .get(&peer)?
+            .try_send((lookup, send))
+            .ok()?;
+        tokio::time::timeout(std::time::Duration::from_secs(3), response)
+            .await
+            .ok()?
+            .ok()
+    }
+    pub(crate) async fn answer(&self, peer: i64, lookup: Lookup) -> Result<Answer> {
+        self.peer_reader()?
+            .directory(move |q| {
+                let scope = Scope::read(q.distributed())?;
+                // A lookup failure belongs to this probe. Never abort a
+                // concurrent receipt exchange because one range is invalid.
+                Ok(match scope.observe(q, peer, lookup) {
+                    Ok(reply) => reply,
+                    Err(e) => match e.code() {
+                        "result_expired" => Answer::Expired,
+                        "artifact_unavailable" => Answer::ArtifactUnavailable,
+                        "invalid_artifact_offset" => Answer::InvalidOffset,
+                        "invalid_request" | "unsupported_operation" => Answer::Denied,
+                        _ => {
+                            tracing::debug!(name:"federation.lookup_failed",code=e.code());
+                            Answer::Unavailable
+                        }
+                    },
+                })
+            })
+            .await
+    }
+    pub(super) async fn route_mail(
+        &self,
+        caller: &Caller,
+        request_id: &str,
+        request: &RequestEnvelope,
+    ) -> Result<Option<Route>> {
+        let actor = caller.clone();
+        let args = request.request.clone();
+        let action = self
+            .peer_reader()?
+            .directory(move |q| {
+                if let Some(owner) = actor.agent_id() {
+                    actor.check_read(q)?;
+                    if q.agent_catalog(owner)?.number() < 3 {
+                        return Ok(Action::Local);
+                    }
+                }
+                let scope = Scope::read(q.distributed())?;
+                scope.action(&actor, &args)
+            })
+            .await?;
+        let reply = match action {
+            Action::Local => return Ok(None),
+            Action::History(value) => value,
+            Action::Send(to) => {
+                return self
+                    .queue_letter(caller.clone(), request_id.into(), request.clone(), to)
+                    .await
+                    .map(Some);
+            }
+            Action::Wait(mut view) => {
+                if view.delivery_state == "accepted" && view.outcome == CallOutcome::Pending {
+                    let peer = view.recipient.issuer;
+                    match self
+                        .probe(
+                            peer,
+                            Lookup::Result {
+                                id: view.message_id.clone(),
+                            },
+                        )
+                        .await
+                    {
+                        Some(Answer::Result(found))
+                            if view.message_id == found.message_id
+                                && view.recipient == found.recipient =>
+                        {
+                            if let Some(id) = &found.turn_id
+                                && (id.issuer != peer
+                                    || id.kind != Kind::Turn
+                                    || id.federation != view.recipient.federation)
+                            {
+                                return Err(denied());
+                            }
+                            if let Some(Content::Artifact { artifact }) = &found.output
+                                && (artifact.id.issuer != peer
+                                    || artifact.id.kind != Kind::Artifact
+                                    || artifact.id.federation != view.recipient.federation)
+                            {
+                                return Err(denied());
+                            }
+                            view = found;
+                        }
+                        Some(Answer::Expired) => return Err(expired()),
+                        Some(Answer::Unavailable) => {
+                            view.outcome = CallOutcome::ObservationUnavailable
+                        }
+                        Some(_) => return Err(denied()),
+                        None => {}
+                    }
+                }
+                json!(view)
+            }
+            Action::Range(id, offset, limit) => {
+                match self
+                    .probe(
+                        id.issuer,
+                        Lookup::Output {
+                            id: id.clone(),
+                            offset,
+                            limit,
+                        },
+                    )
+                    .await
+                {
+                    Some(Answer::Output(output))
+                        if output.artifact_id == id.to_string()
+                            && output.offset == offset
+                            && u64::try_from(output.text.len()).is_ok_and(|n| n <= limit) =>
+                    {
+                        json!(output)
+                    }
+                    Some(Answer::Expired) => return Err(expired()),
+                    Some(Answer::InvalidOffset) => {
+                        return Err(Error::invalid_artifact_offset(
+                            "Offset must start at a UTF-8 boundary.",
+                        ));
+                    }
+                    Some(Answer::ArtifactUnavailable) => {
+                        return Err(Error::artifact_unavailable(
+                            "Artifact length or requested offset is invalid.",
+                        ));
+                    }
+                    Some(Answer::Unavailable) | None => {
+                        return Err(Error::artifact_unavailable(
+                            "Remote output is unavailable. Retry when the peer is online.",
+                        ));
+                    }
+                    _ => return Err(denied()),
+                }
+            }
+        };
+        Ok(Some(Route::Reply(reply)))
+    }
+}
+fn expired() -> Error {
+    Error::result_expired("Compaction expired this message's retained output.")
+}
+impl Scope<'_> {
+    fn action(&self, caller: &Caller, request: &Request) -> Result<Action> {
+        let value = match request {
+            Request::Send(a) => a.target.as_str(),
+            Request::Messages(a) => a.target.as_str(),
+            Request::MessageResult(a) => a.message_id.as_str(),
+            Request::Output(a) => a.id.as_str(),
+            _ => None,
+        };
+        let Some(value) = value.filter(|s| s.starts_with("dh1.")) else {
+            return Ok(Action::Local);
+        };
+        let id: Id = value.parse()?;
+        if id.federation != self.network {
+            return Err(denied());
+        }
+        if id.issuer == self.slot {
+            if matches!(request, Request::MessageResult(_))
+                && id.kind == Kind::Message
+                && caller.is_human()
+            {
+                return self.wait(id);
+            }
+            return Ok(Action::Local);
+        }
+        match request {
+            Request::Send(_) if id.kind == Kind::Agent => Ok(Action::Send(id)),
+            Request::Messages(a) if id.kind == Kind::Agent => {
+                let before = number(&a.before, i64::MAX as u64, "/before")?;
+                let limit = rows(number(&a.limit, 100, "/limit")?)?;
+                self.history(
+                    caller.name(),
+                    &id,
+                    i64::try_from(before).map_err(|e| invalid().with_source(e))?,
+                    limit,
+                )
+                .map(Action::History)
+            }
+            Request::Output(a) if id.kind == Kind::Artifact && caller.is_human() => {
+                Ok(Action::Range(
+                    id,
+                    number(&a.offset, 0, "/offset")?,
+                    bytes(number(&a.limit, 65536, "/limit")?)?,
+                ))
+            }
+            _ => Err(denied()),
+        }
+    }
+    fn history(&self, sender: &str, target: &Id, before: i64, limit: u64) -> Result<Value> {
+        let mut sql=self.db.prepare_cached("SELECT o.seq,b.serial,o.state,o.outcome FROM dh_outbox o JOIN dh_ids b ON b.local=o.message AND b.kind='m'
+               WHERE o.sender=?1 AND o.peer=?2 AND o.recipient=?3 AND o.seq<?4 ORDER BY o.seq DESC LIMIT ?5").runtime()?;
+        let rows = sql
+            .query_map(
+                params![
+                    sender,
+                    target.issuer,
+                    target.serial,
+                    before,
+                    crate::convert::capped_i64(limit + 1)
+                ],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
+            .runtime()?;
+        let mut messages = vec![];
+        let mut next = None;
+        let sender = self.qualified(sender, "a")?;
+        for row in rows {
+            let (seq, serial, state, outcome) = row.runtime()?;
+            if u64::try_from(messages.len()).map_err(|e| invalid().with_source(e))? == limit {
+                next = messages.last().and_then(|v: &Value| v["sequence"].as_i64());
+                break;
+            }
+            messages.push(json!({"sequence":seq,"id":self.id(self.slot,Kind::Message,serial),"sender":sender,"recipient":target,"state":state,"outcome":outcome}));
+        }
+        Ok(json!({"messages":messages,"next_before":next}))
+    }
+    fn wait(&self, id: Id) -> Result<Action> {
+        let Some((peer,serial,state,retired))=self.db.query_row("SELECT o.peer,o.recipient,o.state,s.retired FROM dh_outbox o JOIN dh_streams s ON s.peer=o.peer JOIN dh_ids b ON o.message=b.local
+            WHERE b.kind='m' AND b.issuer=?1 AND b.serial=?2 AND o.sender='human'",params![id.issuer,id.serial],|r|
+            Ok((r.get(0)?,r.get(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?))).optional().runtime()? else{return Ok(Action::Local)};
+        let outcome = match state.as_str() {
+            "accepted" if retired => CallOutcome::ObservationUnavailable,
+            "queued_remote" | "accepted" => CallOutcome::Pending,
+            "uncertain" => CallOutcome::Uncertain,
+            "undeliverable" | "rejected" => CallOutcome::Cancelled,
+            _ => return Err(invalid()),
+        };
+        Ok(Action::Wait(Observation {
+            message_id: id,
+            recipient: self.id(peer, Kind::Agent, serial),
+            outcome,
+            turn_id: None,
+            output: None,
+            delivery_error: (outcome != CallOutcome::Pending).then(|| {
+                if retired && state == "accepted" {
+                    "observation_unavailable".to_owned()
+                } else {
+                    state.clone()
+                }
+            }),
+            delivery_state: state,
+        }))
+    }
+    fn observe(&self, q: &Queries, peer: i64, lookup: Lookup) -> Result<Answer> {
+        let id = match &lookup {
+            Lookup::Result { id } => {
+                self.verify(id, peer, Kind::Message)?;
+                id
+            }
+            Lookup::Output { id, .. } => {
+                self.verify(id, self.slot, Kind::Artifact)?;
+                id
+            }
+        };
+        let Some((local,message,serial))=self.db.query_row(
+            "SELECT b.local,i.message,i.serial FROM dh_ids b
+                JOIN dh_inbound i ON i.message=CASE WHEN b.kind='m' THEN b.local ELSE (SELECT message FROM dh_ranges WHERE artifact=b.local) END
+                JOIN dh_exports e ON e.agent=i.recipient AND e.audience=i.peer
+                WHERE b.issuer=?1 AND b.serial=?2 AND b.kind=?3 AND i.peer=?4 AND i.external=1",
+            params![id.issuer,id.serial,id.kind.code(),peer],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get(2)?))
+        ).optional().runtime()? else{return Ok(Answer::Unavailable)};
+        let result = q.bound_result(&message, peer)?;
+        let terminal = !matches!(result.outcome, CallOutcome::Pending | CallOutcome::Held);
+        if let Lookup::Output { id, offset, limit } = lookup {
+            if !terminal
+                || result
+                    .output
+                    .as_ref()
+                    .and_then(|v| v["artifact"]["id"].as_str())
+                    != Some(local.as_str())
+            {
+                return Ok(Answer::Denied);
+            }
+            let mut output = q.output(
+                &local,
+                offset,
+                usize::try_from(bytes(limit)?).map_err(|e| invalid().with_source(e))?,
+            )?;
+            output.artifact_id = id.to_string();
+            return Ok(Answer::Output(output));
+        }
+        let turn_id = match (result.execution_id.as_deref(), result.turn_id.as_deref()) {
+            (Some(e), Some(t)) => self.turn(e, t)?.map(|s| s.parse()).transpose()?,
+            _ => None,
+        };
+        let output = match result.output.filter(|_| terminal) {
+            None => None,
+            Some(v) if v["text"].is_string() => Some(Content::Text {
+                text: v["text"].as_str().ok_or_else(invalid)?.to_owned(),
+            }),
+            Some(v) => Some(Content::Artifact {
+                artifact: Artifact {
+                    id: self
+                        .qualified(v["artifact"]["id"].as_str().ok_or_else(invalid)?, "f")?
+                        .parse()?,
+                    bytes: v["artifact"]["bytes"].as_u64().ok_or_else(invalid)?,
+                },
+            }),
+        };
+        Ok(Answer::Result(Observation {
+            message_id: self.id(peer, Kind::Message, serial),
+            recipient: self.qualified(&result.recipient, "a")?.parse()?,
+            delivery_state: result.delivery_state.as_str().to_owned(),
+            outcome: result.outcome,
+            turn_id,
+            output,
+            delivery_error: result
+                .delivery_error
+                .map(|_| result.delivery_state.as_str().to_owned()),
+        }))
+    }
+}

@@ -352,6 +352,7 @@ mod tests {
     fn unqueued_guidance() -> Pending {
         Pending {
             message: Message {
+                header: None,
                 has_attachments: false,
                 attachments: vec![],
                 joined: false,

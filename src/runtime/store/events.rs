@@ -215,7 +215,10 @@ impl Store {
         )?;
         self.event_typed(agent, EventKind::TurnStarted, &data)?;
         // Event payloads retain the persisted sender spelling (human or an agent ID).
-        if data.sender == crate::runtime::hub::Caller::Human.name() || self.joins_possible.get() {
+        if data.sender == crate::runtime::hub::Caller::Human.name()
+            || data.sender.starts_with("external:")
+            || self.joins_possible.get()
+        {
             self.execute_cached(queries::BIND_CALL_START, [data.message_id])?;
         }
         Ok(())

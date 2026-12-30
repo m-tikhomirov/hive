@@ -27,5 +27,49 @@
         }
       }
     ]
+  },
+  {
+    "type": "traffic",
+    "receipt": null,
+    "confirmation": null,
+    "answer": null,
+    "envelope": {
+      "key": {
+        "seq": 1,
+        "id": "dh1.00000000000000000000000000000000.1.m.12",
+        "digest": "aaec0eab2a0627031b478c2c2909b4894a9d208a333111c6f766096f39fb4b9a"
+      },
+      "letter": {
+        "to": "dh1.00000000000000000000000000000000.2.a.12",
+        "from": null,
+        "text": "hello"
+      }
+    },
+    "outcome": null,
+    "lookup": {
+      "query": "result",
+      "id": "dh1.00000000000000000000000000000000.1.m.12"
+    }
+  },
+  {
+    "type": "traffic",
+    "receipt": {
+      "key": {
+        "seq": 1,
+        "id": "dh1.00000000000000000000000000000000.1.m.12",
+        "digest": "aaec0eab2a0627031b478c2c2909b4894a9d208a333111c6f766096f39fb4b9a"
+      },
+      "decision": "accepted"
+    },
+    "confirmation": {
+      "id": "dh1.00000000000000000000000000000000.1.m.12",
+      "failure": "interrupted"
+    },
+    "answer": {
+      "reply": "expired"
+    },
+    "envelope": null,
+    "outcome": null,
+    "lookup": null
   }
 ]

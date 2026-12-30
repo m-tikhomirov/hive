@@ -47,7 +47,13 @@ impl Queries {
         let active: bool = self
             .sql()
             .query_row(queries::HAS_PENDING_INPUT, [&a.id], |r| r.get(0))?;
-        if active {
+        if active
+            || self.sql().query_row(
+                "SELECT EXISTS(SELECT 1 FROM dh_outbox WHERE sender=?1 AND state='queued_remote')",
+                [&a.id],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
             return Ok(Some(PurgeBlockerReason::ActiveInput));
         }
         if let Some(reserved) = &a.reserved_turn {

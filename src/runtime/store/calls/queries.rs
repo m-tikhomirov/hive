@@ -17,7 +17,7 @@ WHERE message_id = ?3
     FROM deliveries d
     JOIN messages m
     ON m.id = d.message_id
-        AND (m.sender = 'human' OR m.join_id IS NOT NULL
+        AND (m.sender = 'human' OR EXISTS(SELECT 1 FROM dh_inbound WHERE message=m.id AND external=1) OR m.join_id IS NOT NULL
             OR EXISTS (SELECT 1 FROM task_turns WHERE agent=m.recipient))
     WHERE d.message_id = ?3
         AND d.execution = ?4
@@ -33,7 +33,7 @@ pub(super) const MESSAGE_RESULT: &str = "\nSELECT m.recipient, m.state, m.seq, m
     active.mode = 'next-turn'\n        AND active.state IN ('submitting', 'submitted')), \
     c.output_final, m.not_before, m.schedule_integrity,\n    d.message_id\nFROM messages \
     m\nLEFT JOIN deliveries d\nON d.message_id = m.id\nJOIN agents a\nON a.id = \
-    m.recipient\nLEFT JOIN call_results c\nON c.message_id = m.id\nWHERE m.sender = 'human'\n    \
+    m.recipient\nLEFT JOIN call_results c\nON c.message_id = m.id\nWHERE ((?2=0 AND m.sender='human') OR EXISTS(SELECT 1 FROM dh_inbound WHERE message=m.id AND external=1 AND peer=?2))\n    \
     AND m.id = ?1\n";
 
 pub(in crate::runtime::store) const QUEUE_RANK: &str = r"

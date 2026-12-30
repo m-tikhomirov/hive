@@ -19,7 +19,8 @@
     "This native permission has no active provider request."
   ],
   "artifact_unavailable": [
-    "Artifact length or requested offset is invalid."
+    "Artifact length or requested offset is invalid.",
+    "Remote output is unavailable. Retry when the peer is online."
   ],
   "attachment_invalid": [
     "A message accepts at most 10 attachments."
@@ -69,6 +70,7 @@
   "daemon_busy": [
     "A daemon or its surviving provider owns this state directory.",
     "A daemon owns this state directory.",
+    "Remote queue is full. Retry with the same request ID.",
     "Stop the daemon before pruning credential generations."
   ],
   "daemon_protocol_error": [

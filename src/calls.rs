@@ -2,6 +2,10 @@
 #[cfg(test)]
 use crate::error::ErrorCode;
 pub(crate) use crate::error::ObservationError;
+use crate::federation::{
+    id::{Id, Kind},
+    mail::Observation,
+};
 #[cfg(test)]
 use crate::runtime::client::{Reply, decode};
 use crate::{
@@ -11,7 +15,29 @@ use crate::{
         domain::DeliveryMode,
     },
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RemoteState {
+    QueuedRemote,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, untagged)]
+enum Acceptance {
+    Local(api::SendResponse),
+    Remote {
+        message_id: Id,
+        recipient: Id,
+        delivery_state: RemoteState,
+    },
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Snapshot {
+    Local(MessageResult),
+    Remote(Observation),
+}
+
 use serde_json::Value;
 use std::{path::Path, time::Duration};
 use tokio::time::Instant;
@@ -27,13 +53,30 @@ const JITTER_MILLIS: u64 = 200;
 const _: () = assert!(MIN_TIMEOUT <= DEFAULT_TIMEOUT && DEFAULT_TIMEOUT <= MAX_TIMEOUT);
 const _: () = assert!(JITTER_MILLIS < POLL_MILLIS);
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub(crate) struct CallResult {
     pub outcome: CallOutcome,
     pub message_id: Option<String>,
     pub request_id: Option<String>,
     pub result: Option<MessageResult>,
+    remote: Option<Observation>,
     pub error: Option<ObservationError>,
+}
+impl Serialize for CallResult {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct as _;
+        let mut view = s.serialize_struct("CallResult", 5)?;
+        view.serialize_field("outcome", &self.outcome)?;
+        view.serialize_field("message_id", &self.message_id)?;
+        view.serialize_field("request_id", &self.request_id)?;
+        if let Some(remote) = &self.remote {
+            view.serialize_field("result", remote)?;
+        } else {
+            view.serialize_field("result", &self.result)?;
+        }
+        view.serialize_field("error", &self.error)?;
+        view.end()
+    }
 }
 impl CallResult {
     fn new(message: Option<String>, request: Option<String>) -> Self {
@@ -42,6 +85,7 @@ impl CallResult {
             message_id: message,
             request_id: request,
             result: None,
+            remote: None,
             error: None,
         }
     }
@@ -94,8 +138,24 @@ pub(crate) async fn send(
         );
     }
     let deadline = Instant::now() + Duration::from_secs(timeout);
-    match exchange::<api::SendResponse>(root, id, &Request::Send(args), deadline).await {
-        Ok(accepted) => observe(root, accepted.message_id, result, deadline, progress).await,
+    match exchange::<Acceptance>(root, id, &Request::Send(args), deadline).await {
+        Ok(Acceptance::Local(accepted)) => {
+            observe(root, accepted.message_id, result, deadline, progress).await
+        }
+        Ok(Acceptance::Remote {
+            message_id,
+            recipient,
+            delivery_state: RemoteState::QueuedRemote,
+        }) if message_id.kind == Kind::Message
+            && recipient.kind == Kind::Agent
+            && message_id.federation == recipient.federation
+            && message_id.issuer != recipient.issuer =>
+        {
+            observe(root, message_id.to_string(), result, deadline, progress).await
+        }
+        Ok(_) => result.unavailable(
+            Error::daemon_protocol_error("Daemon returned a different message result.").into(),
+        ),
         Err(error) => result.unavailable(error),
     }
 }
@@ -137,9 +197,23 @@ async fn observe(
     let jitter = message.bytes().map(u64::from).sum::<u64>() % JITTER_MILLIS;
     progress(&result); // Publish identity immediately, before the first result lookup.
     while Instant::now() < deadline {
-        match exchange::<MessageResult>(root, "message-observer", &request, deadline).await {
-            Ok(snapshot) => {
-                if snapshot.message_id != message {
+        match exchange::<Snapshot>(root, "message-observer", &request, deadline).await {
+            Ok(Snapshot::Remote(snapshot)) => {
+                if snapshot.message_id.to_string() != message || result.result.is_some() {
+                    return result.unavailable(
+                        Error::daemon_protocol_error("Daemon returned a different message result.")
+                            .into(),
+                    );
+                }
+                result.outcome = snapshot.outcome;
+                result.remote = Some(snapshot);
+                if result.outcome != CallOutcome::Pending {
+                    return result;
+                }
+                progress(&result);
+            }
+            Ok(Snapshot::Local(snapshot)) => {
+                if result.remote.is_some() || snapshot.message_id != message {
                     return result.unavailable(
                         Error::daemon_protocol_error("Daemon returned a different message result.")
                             .into(),
@@ -181,7 +255,12 @@ fn progress_changes(mut emit: impl FnMut(&str)) -> impl FnMut(&CallResult) {
 }
 
 fn progress_line(result: &CallResult) -> Option<String> {
-    if let Some(snapshot) = &result.result {
+    if let Some(remote) = &result.remote {
+        Some(format!(
+            "Hive: message {} {}.",
+            remote.message_id, remote.delivery_state
+        ))
+    } else if let Some(snapshot) = &result.result {
         let queue = snapshot.queued_ahead.map_or_else(String::new, |ahead| {
             format!(
                 "; queued behind {}{} messages",

@@ -1,12 +1,15 @@
 //! TLS 1.3 peer streams. The authenticated certificate and the signed slot
 //! must agree before either side can deliver an application frame.
-use super::directory;
 use super::{
     Error, Result,
     authority::{Member, Roster},
     binary, decode, denied, encode,
     enrollment::Key,
     invalid,
+};
+use super::{
+    directory,
+    mail::{self, Traffic},
 };
 use crate::runtime::Shared;
 use serde::{Deserialize, Serialize};
@@ -228,47 +231,123 @@ impl Mesh {
         let mut outbound = directory::Publisher::default();
         let mut inbound = directory::Receiver::default();
         let mut refresh = tokio::time::Instant::now();
+        let mut queries = hub.register_link(peer).await;
+        let mut pending = Traffic::default();
+        let mut tick = 0;
         let result = async {
             loop {
-                let (policy, visible) = hub.export_projection(peer).await?;
-                let pages =
-                    outbound.pages(&self.roster.federation, self.me.slot, policy, visible)?;
-                // An authenticated revocation becomes effective even if the
-                // other direction fails to send its own concurrent snapshot.
-                let (sent, received) = tokio::join!(
-                    timeout(Duration::from_secs(15), async {
-                        for page in pages {
-                            send(&mut write, &Frame::Directory(page)).await?;
-                        }
-                        Ok::<_, Error>(())
-                    }),
-                    timeout(Duration::from_secs(15), async {
-                        loop {
-                            let Frame::Directory(page) = receive(&mut read, MAX_FRAME).await?
-                            else {
-                                return Err(denied());
-                            };
-                            let policy = page.snapshot_start();
-                            let cut = inbound.accept(&self.roster.federation, peer, page)?;
-                            if let Some(cut) = cut {
-                                if cut.changed() || refresh <= tokio::time::Instant::now() {
-                                    hub.apply_directory(peer, cut).await?;
-                                    refresh = tokio::time::Instant::now() + Duration::from_secs(5);
+                if tick == 0 {
+                    let (policy, visible) = hub.export_projection(peer).await?;
+                    let pages =
+                        outbound.pages(&self.roster.federation, self.me.slot, policy, visible)?;
+                    // An authenticated revocation becomes effective even if the
+                    // other direction fails to send its own concurrent snapshot.
+                    let (sent, received) = tokio::join!(
+                        timeout(Duration::from_secs(15), async {
+                            for page in pages {
+                                send(&mut write, &Frame::Directory(page)).await?;
+                            }
+                            Ok::<_, Error>(())
+                        }),
+                        timeout(Duration::from_secs(15), async {
+                            loop {
+                                let Frame::Directory(page) = receive(&mut read, MAX_FRAME).await?
+                                else {
+                                    return Err(denied());
+                                };
+                                let policy = page.snapshot_start();
+                                let cut = inbound.accept(&self.roster.federation, peer, page)?;
+                                if let Some(cut) = cut {
+                                    if cut.changed() || refresh <= tokio::time::Instant::now() {
+                                        hub.apply_directory(peer, cut).await?;
+                                        refresh =
+                                            tokio::time::Instant::now() + Duration::from_secs(5);
+                                    }
+                                    return Ok(());
                                 }
-                                return Ok(());
+                                if let Some(policy) = policy {
+                                    hub.begin_snapshot(peer, policy).await?;
+                                }
                             }
-                            if let Some(policy) = policy {
-                                hub.begin_snapshot(peer, policy).await?;
-                            }
-                        }
-                    })
-                );
-                received.map_err(|e| invalid().with_source(e))??;
-                sent.map_err(|e| invalid().with_source(e))??;
-                if let Some(delay) = delay.take() {
-                    *delay = 250;
+                        })
+                    );
+                    received.map_err(|e| invalid().with_source(e))??;
+                    sent.map_err(|e| invalid().with_source(e))??;
+                    if let Some(delay) = delay.take() {
+                        *delay = 250;
+                    }
                 }
-                sleep(Duration::from_secs(1)).await;
+                tick = (tick + 1) % 10;
+                // Each direction may send one envelope. The next exchange
+                // carries its receipt. Keep the expected identities on the
+                // connection stack, never in a shared reconnect queue.
+                let (envelope, outcome) = hub.next_mail(peer, true, true).await?;
+                let (query, reply) = queries
+                    .try_recv()
+                    .ok()
+                    .filter(|(_, reply)| !reply.is_closed())
+                    .map_or((None, None), |(q, r)| (Some(q), Some(r)));
+                let key = envelope.as_ref().map(|e| e.key.clone());
+                let expected = outcome.clone();
+                let send_packet = Traffic {
+                    envelope,
+                    outcome,
+                    lookup: query,
+                    ..std::mem::take(&mut pending)
+                };
+                let received = exchange(&mut read, &mut write, send_packet).await?;
+                if received.receipt.is_some()
+                    || received.confirmation.is_some()
+                    || received.answer.is_some()
+                {
+                    return Err(denied());
+                }
+                if let Some(env) = received.envelope {
+                    pending.receipt = Some(hub.accept_mail(peer, env).await?);
+                }
+                if let Some(o) = received.outcome {
+                    pending.confirmation = Some(hub.accept_outcome(peer, o).await?);
+                }
+                if let Some(q) = received.lookup {
+                    pending.answer = Some(hub.answer(peer, q).await?);
+                }
+                if key.is_some()
+                    || expected.is_some()
+                    || reply.is_some()
+                    || pending.receipt.is_some()
+                    || pending.confirmation.is_some()
+                    || pending.answer.is_some()
+                {
+                    let returned =
+                        exchange(&mut read, &mut write, std::mem::take(&mut pending)).await?;
+                    if returned.envelope.is_some()
+                        || returned.outcome.is_some()
+                        || returned.lookup.is_some()
+                        || returned.receipt.as_ref().map(|a| &a.key) != key.as_ref()
+                        || returned.confirmation != expected
+                        || returned.answer.is_some() != reply.is_some()
+                    {
+                        return Err(denied());
+                    }
+                    if let Some(ack) = returned.receipt {
+                        if ack.decision == mail::Decision::Busy {
+                            sleep(Duration::from_millis(100)).await;
+                        } else {
+                            hub.settle_mail(peer, ack).await?;
+                        }
+                    }
+                    if let Some(o) = returned.confirmation {
+                        hub.confirm_outcome(peer, o).await?;
+                    }
+                    if let Some(tx) = reply
+                        && let Some(answer) = returned.answer
+                    {
+                        // The bounded CLI observer can time out independently.
+                        drop(tx.send(answer));
+                    }
+                } else {
+                    sleep(Duration::from_millis(100)).await;
+                }
             }
         }
         .await;
@@ -381,6 +460,24 @@ fn damaged_transport(e: tokio::task::JoinError) -> Error {
 enum Frame {
     Heartbeat,
     Directory(directory::Page),
+    Traffic(Box<Traffic>),
+}
+async fn exchange(
+    read: &mut (impl tokio::io::AsyncRead + Unpin),
+    write: &mut (impl tokio::io::AsyncWrite + Unpin),
+    packet: mail::Traffic,
+) -> Result<Traffic> {
+    let frame = Frame::Traffic(Box::new(packet));
+    let (sent, received) = timeout(Duration::from_secs(15), async {
+        tokio::join!(send(write, &frame), receive::<Frame>(read, MAX_FRAME))
+    })
+    .await
+    .map_err(|e| invalid().with_source(e))?;
+    sent?;
+    match received? {
+        Frame::Traffic(packet) => Ok(*packet),
+        _ => Err(denied()),
+    }
 }
 async fn send(
     stream: &mut (impl tokio::io::AsyncWrite + Unpin),
@@ -445,8 +542,51 @@ fn peer_protocol_contract() {
         .unwrap()
         .pop()
         .unwrap();
+    use super::id::{Id, Kind};
+    let id = Id {
+        federation: v.federation.clone(),
+        issuer: 1,
+        kind: Kind::Message,
+        serial: 12,
+    };
+    let letter = mail::Letter {
+        from: None,
+        to: Id {
+            issuer: 2,
+            kind: Kind::Agent,
+            ..id.clone()
+        },
+        text: "hello".into(),
+    };
+    let key = mail::Key::new(1, id.clone(), &letter).unwrap();
+    let packet = Traffic {
+        envelope: Some(mail::Envelope {
+            key: key.clone(),
+            letter: Some(letter),
+        }),
+        lookup: Some(mail::Lookup::Result { id: id.clone() }),
+        ..Traffic::default()
+    };
+    let reply = Traffic {
+        receipt: Some(mail::Receipt {
+            key,
+            decision: mail::Decision::Accepted,
+        }),
+        confirmation: Some(mail::Outcome {
+            id,
+            failure: mail::Failure::Interrupted,
+        }),
+        answer: Some(mail::Answer::Expired),
+        ..Traffic::default()
+    };
     crate::compatibility::contract(
         "v3/peer_protocol.json",
-        &(v, Frame::Heartbeat, Frame::Directory(page)),
+        &(
+            v,
+            Frame::Heartbeat,
+            Frame::Directory(page),
+            Frame::Traffic(Box::new(packet)),
+            Frame::Traffic(Box::new(reply)),
+        ),
     );
 }

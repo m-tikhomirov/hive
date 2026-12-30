@@ -131,6 +131,7 @@ pub(super) struct StartedHub {
 #[derive(Clone)]
 pub struct Hub {
     pub(super) enrolled: bool,
+    pub(super) routes: Arc<super::distributed::Routes>,
     pub(super) operator_only: bool,
     pub(super) attachment_gate: Arc<tokio::sync::Mutex<()>>,
     pub(super) purge_cleanup_gate: Arc<tokio::sync::Mutex<()>>,
@@ -225,6 +226,7 @@ impl Hub {
             hub: Self {
                 operator_only,
                 enrolled,
+                routes: Arc::default(),
                 attachment_gate: Arc::default(),
                 purge_cleanup_gate: Arc::default(),
                 #[cfg(feature = "comb")]

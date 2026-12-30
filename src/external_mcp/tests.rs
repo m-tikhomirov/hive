@@ -20,22 +20,25 @@ fn assert_wire(message: Message, expected: Value) {
 #[test]
 fn external_tool_catalog_preserves_frozen_wire_bytes() {
     let tools = tools::catalog();
-    crate::compatibility::contract("v3/external-discovery.json", &&tools[3..]);
+    crate::compatibility::contract("v3/external-discovery.json", &tools);
+    // Check every unchanged byte of the three original tools against
+    // the release fixture. Only the artifact ID description changed.
+    let original = serde_json::to_string(&tools[..3]).unwrap().replace(
+        "Local or qualified artifact ID returned by a call result.",
+        "UUID of an output artifact returned by a call result.",
+    );
     if std::env::var_os("HIVE_UPDATE_TOOL_SCHEMAS").is_some() {
         std::fs::write(
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/src/external_mcp/tool_schemas.json"
             ),
-            format!("{}\n", serde_json::to_string(&tools[..3]).unwrap()),
+            format!("{original}\n"),
         )
         .unwrap();
         return;
     }
-    assert_eq!(
-        serde_json::to_string(&tools[..3]).unwrap(),
-        include_str!("tool_schemas.json").trim_end()
-    );
+    assert_eq!(original, include_str!("tool_schemas.json").trim_end());
 }
 
 #[test]

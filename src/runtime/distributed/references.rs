@@ -34,12 +34,12 @@ impl Scope<'_> {
             return Ok(key.to_owned());
         }
         if kind != "j"
-            && let Some(serial) = self
+            && let Some((issuer,serial)) = self
                 .db
                 .query_row(
-                    "SELECT serial FROM dh_ids WHERE kind=?1 AND local=?2 AND issuer=?3",
+                    "SELECT issuer,serial FROM dh_ids WHERE kind=?1 AND local=?2 AND (issuer=?3 OR kind='m')",
                     params![kind, key, self.slot],
-                    |r| r.get::<_, i64>(0),
+                    |r| Ok((r.get::<_,i64>(0)?,r.get::<_, i64>(1)?)),
                 )
                 .optional()
                 .runtime()?
@@ -47,7 +47,7 @@ impl Scope<'_> {
             return Ok(Id {
                 federation: self.network.clone(),
                 kind: Kind::parse(kind)?,
-                issuer: self.slot,
+                issuer,
                 serial,
             }
             .to_string());

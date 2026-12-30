@@ -253,7 +253,7 @@ fn output() -> Definition {
             (
                 "id",
                 Property::string(crate::convert::usize_u64(CONTROL_INPUT_BYTES))
-                    .described("UUID of an output artifact returned by a call result."),
+                    .described("Local or qualified artifact ID returned by a call result."),
             ),
             (
                 "offset",
@@ -323,7 +323,7 @@ pub(super) fn expected(key: &str) -> &'static str {
         "attachments" => "an array of up to 10 absolute path strings",
         "mode" => "next-turn or redirect",
         "timeout" => "an integer from 1 to 600 seconds",
-        "id" => "a UUID string",
+        "id" => "a local or qualified artifact ID",
         "after" => "a nonnegative sequence",
         "offset" => "an integer from 0 to 18446744073709551615 bytes",
         "limit" => "an integer from 4 to 65536 bytes",

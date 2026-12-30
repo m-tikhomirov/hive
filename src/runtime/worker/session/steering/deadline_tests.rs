@@ -50,6 +50,7 @@ async fn with_session(check: impl FnOnce(&mut SessionLoop<'_>)) {
 
 fn message() -> Message {
     Message {
+        header: None,
         has_attachments: false,
         attachments: vec![],
         joined: false,

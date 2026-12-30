@@ -33,13 +33,14 @@ pub(super) struct Services {
 impl ServiceInput<'_> {
     pub fn start(self) -> Result<Services> {
         let Self {
-            core,
+            mut core,
             queries,
             settings,
             shutdown,
             cleanup_uncertain,
             recovered,
         } = self;
+        core.retirement_notices()?;
         let mesh = core
             .store()
             .installation

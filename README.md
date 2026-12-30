@@ -192,6 +192,9 @@ and choose which agents to share with each peer. Run `hivectl nodes` to
 check connectivity and `hivectl agents --node linux-03` to see that node’s
 shared agents. Copy the full ID for `hivectl status`. Names can repeat across
 machines. Each agent keeps its own conversation on its home machine.
+[Send messages between machines](docs/cli-reference.md#messaging-across-nodes)
+with `hivectl send "$REMOTE_ID" --body "Report progress" --wait`. The sender
+can resume a timed-out wait by message ID.
 
 ## Agent settings
 

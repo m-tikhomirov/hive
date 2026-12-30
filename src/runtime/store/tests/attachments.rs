@@ -59,6 +59,7 @@ fn attachment_prompt_keeps_canonical_metadata_and_exact_surrounding_text() {
     };
     let message = crate::runtime::store::messages::Message {
         joined: false,
+        header: None,
         has_attachments: true,
         attachments: vec![attachment],
         id: "m".into(),

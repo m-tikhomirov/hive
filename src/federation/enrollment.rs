@@ -132,7 +132,11 @@ impl Anchor {
         }
         let ok=db.query_row("SELECT federation=?1 AND slot=?2 AND authority=?3 AND anchor=?4 AND revision<=?5
             AND operator=?6 AND ceiling<=?7 AND used<=ceiling
-            AND NOT EXISTS(SELECT 1 FROM dh_ids WHERE issuer!=dh_node.slot OR serial>dh_node.used)
+            AND NOT EXISTS(SELECT 1 FROM dh_ids b WHERE (issuer=dh_node.slot AND serial>dh_node.used)
+                OR (issuer!=dh_node.slot AND (kind<>'m' OR NOT EXISTS(SELECT 1 FROM dh_inbound i
+                        WHERE i.message=b.local AND i.peer=b.issuer AND i.serial=b.serial))))
+            AND NOT EXISTS(SELECT 1 FROM dh_inbound i WHERE i.peer=dh_node.slot OR NOT EXISTS(
+                SELECT 1 FROM dh_ids b WHERE b.kind='m' AND b.local=i.message AND b.issuer=i.peer AND b.serial=i.serial))
             AND NOT EXISTS(SELECT 1 FROM agents a WHERE (dh_node.scan_after IS NULL OR a.id<=dh_node.scan_after)
                AND NOT EXISTS(SELECT 1 FROM dh_ids WHERE kind='a' AND local=a.id))
             AND NOT EXISTS(SELECT 1 FROM dh_ids WHERE kind='a' AND local>dh_node.scan_after)
@@ -529,6 +533,20 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
     let mut anchor = read(root)?;
     anchor.validate(root, &db)?;
     match cmd {
+        Command::Skip { message } => {
+            let id: super::id::Id = message.parse()?;
+            if id.kind != super::id::Kind::Message
+                || id.issuer != binding.slot
+                || id.federation != anchor.roster()?.federation
+            {
+                return Err(denied());
+            }
+            let changed=db.execute("UPDATE dh_outbox AS o SET skip=1 WHERE state='queued_remote' AND message=(SELECT local FROM dh_ids WHERE issuer=?1 AND serial=?2 AND kind='m') AND seq=(SELECT min(seq) FROM dh_outbox WHERE peer=o.peer AND state='queued_remote')",rusqlite::params![id.issuer,id.serial]).runtime()?;
+            if changed != 1 {
+                return Err(denied());
+            }
+            return Ok(json!({"message_id":message,"skip":true}));
+        }
         Command::Export {
             agent,
             to,

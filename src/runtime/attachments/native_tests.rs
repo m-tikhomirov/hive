@@ -27,6 +27,7 @@ fn captured(bytes: &[u8], name: &str) -> (tempfile::TempDir, Attachment) {
 fn message(items: Vec<Attachment>) -> Message {
     Message {
         joined: false,
+        header: None,
         has_attachments: !items.is_empty(),
         attachments: items,
         id: "message".into(),

@@ -27,6 +27,7 @@ super::rows::record! {
 
 pub(super) fn message(row: &Row<'_>) -> Result<Message> {
     Ok(Message {
+        header: None,
         has_attachments: row.get(6)?,
         attachments: Vec::new(),
         joined: row.get(5)?,

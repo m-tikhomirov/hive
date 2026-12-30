@@ -335,6 +335,7 @@ fn call_retention_distinguishes_pending_fresh_expired_and_corrupt_rows() {
         store
             .message_state(
                 &Message {
+                    header: None,
                     has_attachments: false,
                     attachments: vec![],
                     joined: false,

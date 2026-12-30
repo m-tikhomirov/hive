@@ -108,6 +108,12 @@ pub(crate) enum Command {
         #[arg(long)]
         withdraw: bool,
     },
+    /// Skip an outstanding stream head by its qualified message ID while stopped.
+    Skip {
+        /// Origin-issued ID of the oldest pending message on this stream.
+        #[arg(long)]
+        message: String,
+    },
     /// Translate one historical local UUID into a qualified local agent ID.
     Lookup {
         /// Local agent UUID from this installation.

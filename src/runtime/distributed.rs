@@ -19,7 +19,10 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
+mod mail;
+mod observation;
 mod references;
+pub(super) use observation::Routes;
 #[cfg(test)]
 mod tests;
 pub(super) use references::identity;
@@ -31,7 +34,7 @@ impl Shared {
     pub(super) async fn route(
         &self,
         caller: &Caller,
-        _request_id: &str,
+        request_id: &str,
         request: RequestEnvelope,
         reader: Option<&Reader>,
     ) -> Result<Route> {
@@ -58,6 +61,16 @@ impl Shared {
                 | Request::ClaudeSandboxProbe
         ) {
             return Ok(Route::Local(request, false));
+        }
+        if matches!(
+            request.request,
+            Request::Send(_)
+                | Request::Messages(_)
+                | Request::MessageResult(_)
+                | Request::Output(_)
+        ) && let Some(route) = self.route_mail(caller, request_id, &request).await?
+        {
+            return Ok(route);
         }
         if let Some(reader) = reader {
             return reader

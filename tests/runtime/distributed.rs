@@ -21,6 +21,11 @@ fn ctl(f: &Harness, args: &[&str]) -> Value {
 }
 
 fn pair() -> (Harness, Harness) {
+    let (a, b, _) = network();
+    (a, b)
+}
+fn network() -> (Harness, Harness, Harness) {
+    let c = Harness::new();
     let a = Harness::new();
     let b = Harness::new();
     let home = a.tmp.path().canonicalize().unwrap();
@@ -32,28 +37,34 @@ fn pair() -> (Harness, Harness) {
     let addresses = [
         TcpListener::bind("127.0.0.1:0").unwrap(),
         TcpListener::bind("127.0.0.1:0").unwrap(),
+        TcpListener::bind("127.0.0.1:0").unwrap(),
     ];
-    for (i, (f, alias)) in [(&a, "alpha"), (&b, "beta")].into_iter().enumerate() {
+    for (i, (f, alias)) in [(&a, "alpha"), (&b, "beta"), (&c, "master")]
+        .into_iter()
+        .enumerate()
+    {
         let dir = f.tmp.path().canonicalize().unwrap().join("identity");
         let cert = ctl(
             f,
             &["federation", "keygen", "--identity", dir.to_str().unwrap()],
         );
-        ctl(
-            &a,
-            &[
-                "federation",
-                "admit",
-                "--authority",
-                ledger,
-                "--certificate",
-                cert["certificate"].as_str().unwrap(),
-                "--alias",
-                alias,
-                "--address",
-                &addresses[i].local_addr().unwrap().to_string(),
-            ],
-        );
+        let addr = addresses[i].local_addr().unwrap().to_string();
+        let mut args = vec![
+            "federation",
+            "admit",
+            "--authority",
+            ledger,
+            "--certificate",
+            cert["certificate"].as_str().unwrap(),
+            "--alias",
+            alias,
+            "--address",
+            &addr,
+        ];
+        if i == 2 {
+            args.push("--operator");
+        }
+        ctl(&a, &args);
     }
     ctl(
         &a,
@@ -66,7 +77,7 @@ fn pair() -> (Harness, Harness) {
             roster,
         ],
     );
-    for f in [&a, &b] {
+    for f in [&a, &b, &c] {
         let dir = f.tmp.path().canonicalize().unwrap().join("identity");
         ctl(
             f,
@@ -82,7 +93,7 @@ fn pair() -> (Harness, Harness) {
             ],
         );
     }
-    (a, b)
+    (a, b, c)
 }
 
 fn export(f: &mut Harness, to: &str) -> String {
@@ -180,4 +191,261 @@ fn two_owners_agree_on_addresses_and_replace_disconnected_exports() {
     );
     b.shutdown();
     a.shutdown();
+}
+
+#[test]
+fn disconnected_send_resumes_exactly_one_external_call() {
+    let (mut a, mut b) = pair();
+    let target = export(&mut b, "alpha");
+    a.start();
+    b.start();
+    see(&a, "beta", &target);
+    b.shutdown();
+    let id = Uuid::new_v4().to_string();
+    let args = json!({"op":"send","target":target,"body":"reply:confirmed","attachments":[]});
+    for mode in ["steer", "redirect"] {
+        assert!(a.call(json!({"op":"send","target":target,"body":"must not queue","mode":mode}))["error"].is_object());
+    }
+    let receipt = a.call_id(&id, args.clone());
+    assert_eq!(receipt["delivery_state"], "queued_remote", "{receipt}");
+    assert_eq!(a.call_id(&id, args.clone()), receipt);
+    assert!(
+        a.call_id(&id, json!({"op":"send","target":target,"body":"changed"}))["error"].is_object()
+    );
+    let message = receipt["message_id"].as_str().unwrap();
+    let request = json!({"op":"message_result","message_id":message});
+    assert_eq!(a.ok(request.clone())["outcome"], "pending");
+    assert_eq!(
+        a.ok(json!({"op":"messages","target":target}))["messages"][0]["id"],
+        message
+    );
+    a.shutdown();
+    b.start();
+    a.start();
+    see(&a, "beta", &target);
+    let result = ctl(&a, &["wait", "--message", message, "--timeout", "10"]);
+    assert_eq!(result["outcome"], "replied", "{result}");
+    assert_eq!(result["result"]["message_id"], message);
+    assert!(
+        result["result"]["turn_id"]
+            .as_str()
+            .is_some_and(|id| id.contains(".t.")),
+        "{result}"
+    );
+    assert!(result["result"].get("thread_id").is_none());
+    assert_eq!(a.call_id(&id, args), receipt);
+    let mailbox = b.ok(json!({"op":"messages","target":target}));
+    assert_eq!(
+        mailbox["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["id"] == message)
+            .count(),
+        1,
+        "{mailbox}"
+    );
+    let later = ctl(
+        &a,
+        &[
+            "send",
+            &target,
+            "--body",
+            "reply:second",
+            "--wait",
+            "--timeout",
+            "10",
+        ],
+    );
+    assert_eq!(later["outcome"], "replied", "{later}");
+    assert_ne!(later["message_id"], message);
+    assert_eq!(
+        a.ok(request.clone())["turn_id"],
+        result["result"]["turn_id"]
+    );
+    b.shutdown();
+    {
+        let db = rusqlite::Connection::open(b.root.join("runtime/runtime.sqlite")).unwrap();
+        db.execute_batch("UPDATE deliveries SET call_expired=1 WHERE message_id IN (SELECT message FROM dh_inbound); DELETE FROM call_results WHERE message_id IN (SELECT message FROM dh_inbound)").unwrap();
+    }
+    b.start();
+    see(&a, "beta", &target);
+    a.expect_err(request, "result_expired");
+}
+
+fn remote_tool(f: &Harness, agent: &str, name: &str, args: Value) -> Value {
+    let body = format!("tool:{}", json!({"name":name,"arguments":args}));
+    let result = ctl(
+        f,
+        &["send", agent, "--body", &body, "--wait", "--timeout", "10"],
+    );
+    let reply: Value =
+        serde_json::from_str(result["result"]["output"]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(reply["success"], true, "{reply}");
+    serde_json::from_str(reply["text"].as_str().unwrap()).unwrap()
+}
+
+fn received(f: &Harness, agent: &str, sender: &str, body: &str) -> Value {
+    support::wait::wait_until(
+        support::wait::TEST_TIMEOUT,
+        support::wait::POLL_INTERVAL,
+        "peer input",
+        || {
+            let rows = f.ok(json!({"op":"messages","target":agent}));
+            rows["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["sender"] == sender && m["body"] == body)
+                .cloned()
+        },
+    )
+}
+
+#[test]
+fn hosted_exchange_survives_operator_outage_and_tracks_terminal_failure() {
+    let (mut a, mut b, mut master) = network();
+    let left = export(&mut a, "beta");
+    let right = export(&mut b, "alpha");
+    ctl(
+        &b,
+        &["federation", "export", "--agent", &right, "--to", "master"],
+    );
+    a.start();
+    b.start();
+    master.start();
+    see(&a, "beta", &right);
+    see(&b, "alpha", &left);
+    see(&master, "beta", &right);
+    let large = ctl(
+        &a,
+        &[
+            "send",
+            &right,
+            "--body",
+            "join-output:utf8",
+            "--wait",
+            "--timeout",
+            "10",
+        ],
+    );
+    let artifact = large["result"]["output"]["artifact"]["id"]
+        .as_str()
+        .unwrap();
+    let range = ctl(&a, &["output", artifact, "--limit", "64"]);
+    assert_eq!(range["artifact_id"], artifact);
+    assert!(
+        range["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("{\"text\":\"🙂")
+    );
+    a.expect_err(
+        json!({"op":"output","id":artifact,"offset":10}),
+        "invalid_artifact_offset",
+    );
+    a.expect_err(
+        json!({"op":"output","id":artifact,"offset":999999999}),
+        "artifact_unavailable",
+    );
+    assert_eq!(
+        a.ok(json!({"op":"agents","node":"beta"}))["agents"][0]["online"],
+        true
+    );
+    assert!(master.call(json!({"op":"output","id":artifact}))["error"].is_object());
+    assert!(
+        master.call(json!({"op":"message_result","message_id":large["message_id"]}))["error"]
+            .is_object()
+    );
+    master.shutdown();
+    let sent = remote_tool(
+        &a,
+        &left,
+        "hive_send",
+        json!({"target":right,"body":"ping","request_id":"ping"}),
+    );
+    let input = received(&b, &right, &left, "ping");
+    assert_eq!(sent["message_id"], input["id"]);
+    received(&a, &left, &right, "pong");
+    let failure = remote_tool(
+        &a,
+        &left,
+        "hive_send",
+        json!({"target":right,"body":"fail","request_id":"bad"}),
+    );
+    let notice = format!(
+        "Remote delivery of {} ended with failed.",
+        failure["message_id"].as_str().unwrap()
+    );
+    received(&a, &left, "hive", &notice);
+    let history = remote_tool(&a, &left, "hive_messages", json!({"target":right}));
+    assert_eq!(history["messages"][0]["outcome"], "failed", "{history}");
+    b.shutdown();
+    b.start();
+    see(&a, "beta", &right);
+    let rows = a.ok(json!({"op":"messages","target":left}));
+    assert_eq!(
+        rows["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["body"] == notice)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn withdrawn_target_consumes_skip_before_other_queued_work() {
+    let (mut a, mut b) = pair();
+    let first = export(&mut b, "alpha");
+    b.start();
+    let second = b.spawn("reply:second");
+    b.settled(&second);
+    b.shutdown();
+    ctl(
+        &b,
+        &["federation", "export", "--agent", &second, "--to", "alpha"],
+    );
+    a.start();
+    b.start();
+    see(&a, "beta", &first);
+    b.shutdown();
+    let blocked = a.ok(json!({"op":"send","target":first,"body":"must not be delivered"}));
+    let next = a.ok(json!({"op":"send","target":second,"body":"reply:after"}));
+    ctl(
+        &b,
+        &[
+            "federation",
+            "export",
+            "--agent",
+            &first,
+            "--to",
+            "alpha",
+            "--withdraw",
+        ],
+    );
+    b.start();
+    let result = ctl(
+        &a,
+        &[
+            "wait",
+            "--message",
+            next["message_id"].as_str().unwrap(),
+            "--timeout",
+            "10",
+        ],
+    );
+    assert_eq!(result["result"]["output"]["text"], "reply:after");
+    assert_eq!(
+        a.ok(json!({"op":"message_result","message_id":blocked["message_id"]}))["delivery_state"],
+        "rejected"
+    );
+    assert_eq!(
+        b.ok(json!({"op":"messages","target":first}))["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }

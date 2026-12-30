@@ -36,7 +36,29 @@ impl Store {
         let join_text = (self.joins_possible.get() && model_text && message.is_some())
             .then(|| metadata.text.map(str::to_owned))
             .flatten();
-        let stored = self.record_event(agent, EventKind::AssistantMessage, data)?;
+        let remote = if self.installation.is_some()
+            && model_text
+            && let Some(id) = message
+            && self.sql().query_row(
+                "SELECT EXISTS(SELECT 1 FROM dh_inbound WHERE message=?1 AND external=1)",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )? {
+            metadata.text.map(|text| serde_json::json!({"text":text}))
+        } else {
+            None
+        };
+        let mut stored = self.record_event(agent, EventKind::AssistantMessage, data)?;
+        // Never serve ranges of the native provider event. Its thread, turn
+        // and aggregation metadata are private to this installation.
+        if let Some(data) = remote {
+            stored = data.to_string();
+            if stored.len() > 16384 {
+                let (id, bytes) =
+                    self.publish_artifact(&data, stored.len(), Some(&agent.id), None)?;
+                stored = serde_json::json!({"artifact":{"id":id,"bytes":bytes}}).to_string();
+            }
+        }
         if let Some(message) = message.filter(|_| model_text && text) {
             let updated = self.execute_cached(
                 queries::ASSISTANT_OUTPUT,
@@ -122,8 +144,15 @@ impl super::sql::FromRow for Saved {
 
 impl Queries {
     pub fn message_result(&self, id: &str) -> Result<api::MessageResult> {
+        self.bound_result(id, 0)
+    }
+    pub(in crate::runtime) fn bound_result(
+        &self,
+        id: &str,
+        peer: i64,
+    ) -> Result<api::MessageResult> {
         let mut saved = self
-            .query_opt_cached(queries::MESSAGE_RESULT, [id], Saved::read)?
+            .query_opt_cached(queries::MESSAGE_RESULT, params![id, peer], Saved::read)?
             .ok_or_else(|| Error::unknown_message("No external message has this ID."))?;
         id.clone_into(&mut saved.result.message_id);
         self.finish_result(saved)

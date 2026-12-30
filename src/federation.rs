@@ -3,6 +3,7 @@ mod authority;
 pub(crate) mod directory;
 mod enrollment;
 pub(crate) mod id;
+pub(crate) mod mail;
 #[cfg(test)]
 mod tests;
 mod transport;

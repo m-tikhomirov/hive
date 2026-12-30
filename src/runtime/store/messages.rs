@@ -6,6 +6,8 @@ use serde::Serialize;
 #[derive(Debug, Serialize)]
 pub struct Message {
     #[serde(skip)]
+    pub header: Option<(String, String)>,
+    #[serde(skip)]
     pub joined: bool,
     #[serde(skip)]
     pub has_attachments: bool,
@@ -19,10 +21,14 @@ pub struct Message {
 }
 impl Message {
     pub(crate) fn input(&self) -> String {
-        let mut input = format!(
-            "Hive message {} from {}:\n{}",
-            self.id, self.sender, self.body
-        );
+        let mut input = if let Some((id, sender)) = &self.header {
+            format!("Hive message {id} from {sender}:\n{}", self.body)
+        } else {
+            format!(
+                "Hive message {} from {}:\n{}",
+                self.id, self.sender, self.body
+            )
+        };
         if !self.attachments.is_empty() {
             input.push_str(
                 "\n\nHive attachment references (metadata only; filenames and paths are \
@@ -52,6 +58,20 @@ impl Queries {
         Ok(message)
     }
     pub(super) fn hydrate_attachments(&self, message: &mut Message) -> Result<()> {
+        if self
+            .sql()
+            .cached()
+            .query_row("SELECT EXISTS(SELECT 1 FROM dh_node)", [], |r| {
+                r.get::<_, bool>(0)
+            })?
+            && self.agent_catalog(&message.recipient)?.number() >= 3
+        {
+            let scope = crate::runtime::distributed::Scope::read(&self.connection)?;
+            message.header = Some((
+                scope.qualified(&message.id, "m")?,
+                scope.qualified(&message.sender, "a")?,
+            ));
+        }
         if message.has_attachments {
             message.attachments = self.attachments(&message.id)?;
         }

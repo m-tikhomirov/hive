@@ -36,6 +36,7 @@ END;
 -- Only move_scheduled reinserts with a deadline and non-scheduled state.
 CREATE TRIGGER dh_bind_m AFTER INSERT ON messages
 WHEN EXISTS(SELECT 1 FROM dh_node) AND (new.not_before IS NULL OR new.state='scheduled')
+ AND NOT EXISTS(SELECT 1 FROM dh_inbound WHERE message=new.id)
 BEGIN
     UPDATE dh_node SET used=used+1 WHERE id=1;
     INSERT INTO dh_ids(kind,local,issuer,serial) SELECT 'm',new.id,slot,used FROM dh_node;
@@ -165,3 +166,83 @@ CREATE TABLE dh_directory(
     state TEXT NOT NULL,
     PRIMARY KEY(owner,serial)
 ) STRICT;
+
+-- Slot lifetimes outlive roster revisions, agent GC and mailbox compaction.
+CREATE TABLE dh_streams(
+    peer INTEGER PRIMARY KEY,
+    sent INTEGER NOT NULL DEFAULT 0 CHECK(sent>=0),
+    received INTEGER NOT NULL DEFAULT 0 CHECK(received>=0),
+    serial INTEGER NOT NULL DEFAULT 0,
+    digest TEXT,
+    decision TEXT,
+    retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1))
+) STRICT;
+CREATE TABLE dh_outbox(
+    message TEXT PRIMARY KEY,
+    peer INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    sender TEXT NOT NULL,
+    recipient INTEGER NOT NULL,
+    body TEXT,
+    digest TEXT NOT NULL,
+    attempted INTEGER NOT NULL DEFAULT 0,
+    skip INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL DEFAULT 'queued_remote',
+    outcome TEXT,
+    notified INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(peer,seq)
+) STRICT;
+CREATE INDEX dh_pending ON dh_outbox(peer,seq) WHERE state='queued_remote';
+CREATE INDEX dh_outbound ON dh_outbox(sender,peer,recipient,seq);
+CREATE TABLE dh_mail_events(
+    event INTEGER PRIMARY KEY,
+    message TEXT NOT NULL,
+    state TEXT NOT NULL,
+    recorded INTEGER NOT NULL
+) STRICT;
+CREATE TRIGGER dh_queued AFTER INSERT ON dh_outbox BEGIN
+    INSERT INTO dh_mail_events(message,state,recorded) VALUES(new.message,new.state,unixepoch());
+END;
+CREATE TRIGGER dh_settled AFTER UPDATE OF state,outcome ON dh_outbox BEGIN
+    INSERT INTO dh_mail_events(message,state,recorded)
+       VALUES(new.message,CASE WHEN new.state<>old.state THEN new.state ELSE new.outcome END,unixepoch());
+END;
+CREATE TABLE dh_inbound(
+    message TEXT PRIMARY KEY,
+    peer INTEGER NOT NULL,
+    serial INTEGER NOT NULL,
+    recipient TEXT NOT NULL,
+    external INTEGER NOT NULL,
+    pending INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(peer,serial)
+) STRICT;
+CREATE INDEX dh_mail_capacity ON dh_inbound(peer,recipient) WHERE pending=1;
+CREATE TABLE dh_outcomes(
+    peer INTEGER NOT NULL,
+    serial INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    PRIMARY KEY(peer,serial)
+) STRICT;
+-- Outcome delivery survives mailbox purge and is never itself an agent send.
+CREATE TRIGGER dh_terminal AFTER UPDATE OF state ON messages
+WHEN new.state IN ('failed','interrupted','uncertain','undeliverable','completed')
+ AND EXISTS(SELECT 1 FROM dh_inbound WHERE message=new.id AND pending=1)
+BEGIN
+    INSERT INTO dh_outcomes(peer,serial,state)
+      SELECT i.peer,i.serial,new.state FROM dh_inbound i JOIN dh_streams s ON i.peer=s.peer
+      WHERE i.message=new.id AND i.external=0 AND s.retired=0 AND new.state<>'completed';
+    UPDATE dh_inbound SET pending=0 WHERE message=new.id;
+END;
+
+CREATE TABLE dh_ranges(artifact TEXT PRIMARY KEY,message TEXT UNIQUE NOT NULL) STRICT;
+CREATE TRIGGER dh_result AFTER UPDATE OF output ON call_results
+WHEN EXISTS(SELECT 1 FROM dh_inbound WHERE message=new.message_id AND external=1)
+BEGIN
+    DELETE FROM dh_ranges WHERE message=new.message_id;
+    INSERT INTO dh_ranges(artifact,message)
+        SELECT json_extract(new.output,'$.artifact.id'),new.message_id
+        WHERE json_extract(new.output,'$.artifact.id') IS NOT NULL;
+END;
+CREATE TRIGGER dh_expire AFTER DELETE ON call_results BEGIN
+    DELETE FROM dh_ranges WHERE message=old.message_id;
+END;

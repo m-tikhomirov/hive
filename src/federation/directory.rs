@@ -27,7 +27,12 @@ pub(super) fn reconcile(db: &Connection, roster: &Roster, local: i64) -> Result<
     .runtime()?;
     db.execute("DELETE FROM dh_peers WHERE revision<>?1", [roster.revision])
         .runtime()?;
-    for m in roster.members.iter().filter(|m| !m.retired) {
+    for m in &roster.members {
+        db.execute("INSERT INTO dh_streams(peer,retired) VALUES(?1,?2) ON CONFLICT(peer) DO UPDATE SET retired=max(retired,excluded.retired)",params![m.slot,m.retired]).runtime()?;
+        if m.retired {
+            retire_stream(db, m.slot)?;
+            continue;
+        }
         db.execute(
             "INSERT INTO dh_peers(slot,alias,operator,revision) VALUES(?1,?2,?3,?4)
           ON CONFLICT(slot) DO UPDATE SET alias=excluded.alias,operator=excluded.operator",
@@ -61,7 +66,14 @@ pub(crate) fn agent_id(db: &Connection, local: &str) -> Result<Id> {
     .runtime()?
     .ok_or_else(invalid)
 }
-pub(super) fn export(db: &Connection, agent: &str, peer: i64, withdraw: bool) -> Result<()> {
+pub(crate) fn retire_stream(db: &Connection, peer: i64) -> Result<()> {
+    // A terminal report proves admission even if its receipt was lost.
+    db.execute("UPDATE dh_outbox SET state=CASE WHEN outcome IS NOT NULL THEN 'accepted' WHEN attempted=0 THEN 'undeliverable' ELSE 'uncertain' END,body=NULL WHERE peer=?1 AND state='queued_remote'", [peer]).runtime()?;
+    db.execute("DELETE FROM dh_outcomes WHERE peer=?1", [peer])
+        .runtime()?;
+    Ok(())
+}
+pub(crate) fn export(db: &Connection, agent: &str, peer: i64, withdraw: bool) -> Result<()> {
     let id: Id = agent.parse()?;
     if id.kind != Kind::Agent {
         return Err(invalid());
@@ -77,6 +89,12 @@ pub(super) fn export(db: &Connection, agent: &str, peer: i64, withdraw: bool) ->
         .runtime()?
         .ok_or_else(denied)?;
     let changed = if withdraw {
+        // Withdrawing and regranting before reconnect must not release old input.
+        db.execute(
+            "UPDATE dh_outbox SET skip=1 WHERE peer=?1 AND sender=?2 AND state='queued_remote'",
+            params![peer, local],
+        )
+        .runtime()?;
         db.execute(
             "DELETE FROM dh_exports WHERE audience=?1 AND agent=?2",
             params![peer, local],
@@ -367,6 +385,10 @@ impl Cut {
                 .runtime()?;
             }
         }
+        // Only a complete cut proves a grant loss. A partially transferred
+        // snapshot temporarily invalidates discovery, never queued delivery.
+        db.execute("UPDATE dh_outbox SET skip=1 WHERE state='queued_remote' AND peer=?1 AND skip=0
+            AND NOT EXISTS(SELECT 1 FROM dh_directory WHERE owner=?1 AND serial=dh_outbox.recipient)",[peer]).runtime()?;
         let count = db
             .query_row(
                 "SELECT count(*) FROM dh_directory WHERE owner=?1",
