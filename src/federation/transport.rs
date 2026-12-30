@@ -1,5 +1,6 @@
 //! TLS 1.3 peer streams. The authenticated certificate and the signed slot
 //! must agree before either side can deliver an application frame.
+use super::Attempts;
 use super::{
     Error, Result,
     authority::{Member, Roster},
@@ -11,12 +12,12 @@ use super::{
     directory,
     mail::{self, Traffic},
 };
-use crate::runtime::Shared;
+use crate::{locks::MutexExt, runtime::Shared};
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -141,17 +142,19 @@ struct Hello {
 // One bounded counter per signed slot. Slot zero is shared by inbound
 // handshakes that failed before we could authenticate their identity.
 #[derive(Default)]
-struct Outage(AtomicU64);
+struct Outage(std::sync::Mutex<Attempts>);
 impl Outage {
     fn failed(&self, slot: i64, phase: &'static str, error: &Error) {
-        let attempt = self.0.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-        if attempt.is_power_of_two() {
+        let mut counter = self.0.lock_or_panic();
+        if counter.sample(phase, Some(error), std::time::Instant::now(), slot == 0) {
+            let attempt = counter.count;
+            drop(counter);
             tracing::warn!(name:"federation.link_failed",peer_slot=slot, phase=phase, attempt=attempt,
                 code=error.code(),error=error as &(dyn std::error::Error+'static),decision="reconnect");
         }
     }
     fn recovered(&self, slot: i64) {
-        let count = self.0.swap(0, Ordering::Relaxed);
+        let count = std::mem::take(&mut *self.0.lock_or_panic()).count;
         if count > 0 {
             tracing::info!(name:"federation.link_restored",peer_slot=slot,count=count);
         }
@@ -170,37 +173,23 @@ impl Handshake {
     }
 }
 
-// Missing client certificates cannot be attributed to a signed slot.
-// After a minute without a failure report the next incident immediately.
 #[derive(Default)]
-struct Unauthenticated {
-    last: AtomicU64,
-    failures: Outage,
+struct ListenerFailures {
+    attempts: Attempts,
+    waiting_for_accept: bool,
 }
-impl Unauthenticated {
-    fn failed(&self, now: u64, phase: &'static str, error: &Error) {
-        let last = self.last.fetch_max(now, Ordering::Relaxed);
-        if now.saturating_sub(last) >= 60 {
-            self.failures.0.store(0, Ordering::Relaxed);
-        }
-        self.failures.failed(0, phase, error);
-    }
-}
-
-#[derive(Default)]
-struct ListenerFailures(u64);
 impl ListenerFailures {
     fn failed(&mut self, phase: &'static str, error: &Error) {
-        self.0 = self.0.saturating_add(1);
-        if self.0.is_power_of_two() {
+        self.waiting_for_accept |= phase == "accept";
+        if self.attempts.report(phase, Some(error)) {
             tracing::warn!(name:"federation.listener_unavailable",phase=phase,
-                attempt=self.0,code=error.code(),error=error as &(dyn std::error::Error+'static),decision="retry");
+                attempt=self.attempts.count,code=error.code(),error=error as &(dyn std::error::Error+'static),decision="retry");
         }
     }
-    fn recovered(&mut self) {
-        if self.0 > 0 {
-            tracing::info!(name:"federation.listener_restored",count=self.0);
-            self.0 = 0;
+    fn recovered(&mut self, accepted: bool) {
+        if self.attempts.count > 0 && (accepted || !self.waiting_for_accept) {
+            tracing::info!(name:"federation.listener_restored",count=self.attempts.count);
+            *self = Self::default();
         }
     }
 }
@@ -211,7 +200,7 @@ struct Session<'a> {
     hub: &'a Shared,
     phase: &'static str,
     health: &'a Outage,
-    deferred: Option<(i64, u64)>,
+    deferred: Option<(i64, Attempts)>,
 }
 struct Snapshots {
     outbound: directory::Publisher,
@@ -220,8 +209,7 @@ struct Snapshots {
 }
 pub(crate) struct Mesh {
     failures: Vec<Outage>,
-    unknown: Unauthenticated,
-    started: std::time::Instant,
+    unknown: Outage,
     roster: Roster,
     me: Member,
     accept: TlsAcceptor,
@@ -270,8 +258,7 @@ impl Mesh {
             .collect();
         Ok(Self {
             failures: roster.members.iter().map(|_| Outage::default()).collect(),
-            unknown: Unauthenticated::default(),
-            started: std::time::Instant::now(),
+            unknown: Outage::default(),
             roster,
             me,
             accept: Arc::new(server).into(),
@@ -423,8 +410,7 @@ impl Mesh {
         {
             health.failed(slot, phase, error);
         } else {
-            self.unknown
-                .failed(self.started.elapsed().as_secs(), phase, error);
+            self.unknown.failed(0, phase, error);
         }
     }
     async fn dial(&self, m: &Member, hub: &Shared) {
@@ -473,7 +459,7 @@ impl Mesh {
             tokio::select! {
                 ()=tokio::time::sleep_until(retry),if listener.is_none()=>{
                     match self.bind(){
-                        Ok(socket)=>{failures.recovered();listener=Some(socket);},
+                        Ok(socket)=>{failures.recovered(false);listener=Some(socket);},
                         Err(e)=>{
                             failures.failed("bind",&e);
                             retry=tokio::time::Instant::now()+Duration::from_millis(delay);
@@ -484,6 +470,7 @@ impl Mesh {
                 value=accept(listener.as_ref()),if listener.is_some() && peers.len()<self.roster.members.len()+16=>{
                     match value{
                         Ok((socket,_))=>{
+                            failures.recovered(true);
                             delay=250;
                             let mesh=self.clone();
                             let Some(hub)=hub.clone() else {continue;};
@@ -903,12 +890,16 @@ async fn slow_service_does_not_hold_other_peer_replies() {
 }
 
 #[test]
-fn unauthenticated_incidents_restart_sampling_after_quiet_period() {
-    let counter = Unauthenticated::default();
-    for t in 0..20 {
-        counter.failed(t, "tls", &denied());
+fn rebind_is_not_recovery_after_an_accept_error() {
+    let mut listener = ListenerFailures::default();
+    for n in 1..=3 {
+        listener.failed("accept", &denied());
+        listener.recovered(false);
+        assert_eq!(listener.attempts.count, n);
     }
-    assert_eq!(counter.failures.0.load(Ordering::Relaxed), 20);
-    counter.failed(79, "tls", &denied());
-    assert_eq!(counter.failures.0.load(Ordering::Relaxed), 1);
+    listener.recovered(true);
+    assert_eq!(listener.attempts.count, 0);
+    listener.failed("bind", &denied());
+    listener.recovered(false);
+    assert_eq!(listener.attempts.count, 0);
 }

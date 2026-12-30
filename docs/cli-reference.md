@@ -1798,10 +1798,12 @@ Closing its output pipe is treated as success when the next write detects it.
 Operational daemon rejection, including an agent being purged, exits 1; input,
 connection/protocol and other command errors exit 2. A daemon input rejection writes one final JSONL
 error record after any pages already printed, plus a human diagnostic and examples
-on stderr. Operational errors go only to stderr. Follow does not start or
-reconnect the daemon automatically. Resume explicitly using the last **complete,
-newline-terminated page's** cursor; discard a partial trailing line left by an
-interruption. Existing socket limits apply per I/O, not as an overall follow
+on stderr. Operational errors go only to stderr. For a qualified remote ID,
+follow retries a lost connection from its last flushed cursor. A confirmed
+owner read failure ends the stream with `remote_read_failed`. Check the owner's
+daemon logs before retrying. Follow never starts the daemon. For a local ID,
+resume explicitly using the last **complete, newline-terminated page's** cursor.
+Discard a partial trailing line left by an interruption. Existing socket limits apply per I/O, not as an overall follow
 deadline.
 
 ### Watch live output

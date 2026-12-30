@@ -1,4 +1,7 @@
 {
+  "remote_read_failed": [
+    "The owner could not read the requested data. Check the owner daemon logs."
+  ],
   "remote_refused": [
     "The owner could not complete this operation. This request ID is closed. Use a new ID for a new attempt."
   ],

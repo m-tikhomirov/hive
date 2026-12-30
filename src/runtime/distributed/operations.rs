@@ -63,6 +63,9 @@ impl Shared {
                 )),
                 result => Ok(result),
             },
+            Some(Answer::ReadFailed) if !may_commit => Err(Error::remote_read_failed(
+                "The owner could not read the requested data. Check the owner daemon logs.",
+            )),
             Some(Answer::Denied) => Err(denied()),
             Some(Answer::InvalidOffset) => Err(Error::invalid_artifact_offset(
                 "Offset must start at a UTF-8 boundary.",
@@ -81,6 +84,10 @@ impl Shared {
         peer: i64,
         op: Operation,
     ) -> Result<Answer> {
+        let read = !matches!(
+            op,
+            Operation::Prepare { .. } | Operation::Apply { .. } | Operation::Seal { .. }
+        );
         match tokio::time::timeout(std::time::Duration::from_secs(11), self.handle(peer, op)).await
         {
             Ok(Ok(reply)) => Ok(Answer::Operation(Box::new(reply))),
@@ -93,10 +100,19 @@ impl Shared {
                 "invalid_artifact_offset" => Answer::InvalidOffset,
                 "artifact_unavailable" => Answer::ArtifactUnavailable,
                 _ => {
+                    let failed = read
+                        && !matches!(
+                            error.code(),
+                            "daemon_unavailable" | "daemon_stopping" | "daemon_busy"
+                        );
                     tracing::warn!(name:"federation.operation_failed",peer_slot=peer,
                         phase="owner_operation",code=error.code(),
-                        error=&error as &(dyn std::error::Error+'static),decision="unavailable");
-                    Answer::Unavailable
+                        error=&error as &(dyn std::error::Error+'static),decision=if failed {"read_failed"} else {"unavailable"});
+                    if failed {
+                        Answer::ReadFailed
+                    } else {
+                        Answer::Unavailable
+                    }
                 }
             }),
             Err(cause) => {

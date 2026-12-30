@@ -1,6 +1,17 @@
 //! Public fields only. Authored content is shared with readers of the root.
 //! Never include the native Markdown, page seal, run or bridge record.
 use super::{Call, Id, Kind, Outcome, Right, Value, json};
+use comb_protocol::values::{ContentHash, RequestId, Slug};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mutation {
+    slug: Slug,
+    hash: ContentHash,
+    request_id: RequestId,
+    replayed: bool,
+}
 
 fn pick(raw: &Value, keys: &[&str]) -> Value {
     let mut out = json!({});
@@ -19,12 +30,13 @@ fn actor(call: &Call, v: &Value) -> Option<String> {
         && id.federation == call.claim.agent.federation)
         .then(|| id.to_string())
 }
-pub(super) enum Failure {
+enum Failure {
     Malformed,
+    Receipt(serde_json::Error),
     Oversized(usize),
 }
 
-pub(super) fn present(call: &Call, raw: &Value) -> Result<Outcome, Failure> {
+fn present(call: &Call, raw: &Value) -> Result<Outcome, Failure> {
     let store = &call.comb_id;
     let mut value = json!({"comb_id":store});
     match call.right {
@@ -90,17 +102,126 @@ pub(super) fn present(call: &Call, raw: &Value) -> Result<Outcome, Failure> {
                 "author_id":actor(call,&page["metadata"]["author"]),"timeline":timeline});
         }
         _ => {
-            value["slug"] = raw["slug"].clone();
-            value["hash"] = raw["hash"].clone();
-            value["replayed"] = raw["replayed"].clone();
+            let receipt: Mutation = hive_input::decode::object(raw).map_err(Failure::Receipt)?;
+            let operation = call.operation.as_ref().ok_or(Failure::Malformed)?;
+            if receipt.request_id.as_str() != operation.to_string() {
+                return Err(Failure::Malformed);
+            }
+            value["slug"] = json!(receipt.slug);
+            value["hash"] = json!(receipt.hash);
+            value["replayed"] = json!(receipt.replayed);
+            value["operation_id"] = json!(operation);
         }
     }
-    let bytes = crate::runtime::api::encoded_len(&value);
+    validate(call, &value)?;
+    Ok(Outcome::Success { value })
+}
+
+fn valid_slug(v: &Value) -> bool {
+    v.as_str().is_some_and(|s| s.parse::<Slug>().is_ok())
+}
+
+fn valid_hit(store: &Value, row: &Value) -> bool {
+    row["comb_id"] == *store
+        && valid_slug(&row["slug"])
+        && row["title"].is_string()
+        && row["type"].is_string()
+        && row["score"].is_number()
+        && row["matched_by"].is_string()
+        && row["unverified"].is_boolean()
+        && row["page_unverified"].is_boolean()
+        && match row["zone"].as_str() {
+            Some("compiled") => {
+                row["snippet"].is_string()
+                    && row["highlights"].is_array()
+                    && row["heading"].is_string()
+            }
+            Some("timeline") => ["snippet", "highlights", "heading"]
+                .iter()
+                .all(|k| row.get(k).is_none()),
+            _ => false,
+        }
+}
+
+// Both the owner (before settling the key) and origin (before returning
+// success) require the same public result for this exact operation.
+fn validate(call: &Call, value: &Value) -> Result<(), Failure> {
+    let bytes = crate::runtime::api::encoded_len(value);
     if bytes > 1024 * 1024 {
-        Err(Failure::Oversized(bytes))
-    } else {
-        Ok(Outcome::Success { value })
+        return Err(Failure::Oversized(bytes));
     }
+    if value["comb_id"] != json!(call.comb_id) {
+        return Err(Failure::Malformed);
+    }
+    let valid = if call.right == Right::Search {
+        matches!(value["mode"].as_str(), Some("text" | "vector" | "hybrid"))
+            && value["results"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().all(|r| valid_hit(&value["comb_id"], r)))
+    } else {
+        let slug = &value["slug"];
+        if !valid_slug(slug)
+            || (call.right != Right::Capture && *slug != call.arguments["slug"])
+            || value["hash"]
+                .as_str()
+                .is_none_or(|s| s.parse::<ContentHash>().is_err())
+        {
+            return Err(Failure::Malformed);
+        }
+        if call.right == Right::Get {
+            let page = &value["page"];
+            value["unverified"].is_boolean()
+                && page["compiled"].is_string()
+                && page["metadata"].is_object()
+                && page["timeline"].as_array().is_some_and(|items| {
+                    items.iter().all(|item| {
+                        let ev = &item["evidence"];
+                        ev["comb_id"] == value["comb_id"]
+                            && ev["slug"] == *slug
+                            && ev["hash"] == value["hash"]
+                            && (item["text"].is_null() || item["text"].is_string())
+                    })
+                })
+        } else {
+            value.as_object().is_some_and(|fields| fields.len() == 5)
+                && value["replayed"].is_boolean()
+                && call.operation.is_some()
+                && value["operation_id"] == json!(call.operation)
+        }
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(Failure::Malformed)
+    }
+}
+
+impl Failure {
+    fn report(self, peer: i64, writes: bool, phase: &'static str) -> Outcome {
+        let (code, bytes, outcome) = match self {
+            Self::Malformed => ("malformed", 0, Outcome::Unavailable),
+            Self::Receipt(error) => {
+                tracing::warn!(name:"federation.comb_receipt_invalid",peer_slot=peer,
+                    phase=phase,error=&error as &(dyn std::error::Error+'static),decision="uncertain");
+                return Outcome::Uncertain;
+            }
+            Self::Oversized(n) => ("result_too_large", n, Outcome::ResultTooLarge),
+        };
+        tracing::warn!(name:"federation.comb_projection_failed",peer_slot=peer,phase=phase,
+            code=code,bytes=bytes,decision=if writes {"uncertain"} else {"reject_result"});
+        if writes { Outcome::Uncertain } else { outcome }
+    }
+}
+pub(super) fn project(peer: i64, call: &Call, raw: &Value) -> Outcome {
+    present(call, raw).unwrap_or_else(|e| e.report(peer, call.right.writes(), "projection"))
+}
+pub(super) fn received(call: &Call, outcome: Outcome) -> Outcome {
+    if let Outcome::Success { value } = &outcome
+        && let Err(error) = validate(call, value)
+    {
+        return error.report(call.comb_id.issuer, call.right.writes(), "peer_reply");
+    }
+    outcome
 }
 
 #[test]
@@ -116,9 +237,9 @@ fn remote_projection_excludes_generated_timeline_content_and_index_excerpts() {
         },
         right: Right::Get,
         operation: None,
-        arguments: json!({}),
+        arguments: json!({"slug":"notes/example"}),
     };
-    let raw = json!({"page":{"compiled":"Summary","timeline":[
+    let raw = json!({"slug":"notes/example","hash":"a".repeat(64),"unverified":false,"page":{"compiled":"Summary","timeline":[
         {"metadata":{"consolidation":{}}, "text":"private payload"},
         {"metadata":{"source":"review:explicit-decision"}, "text":"private decision"},
         {"metadata":{}, "text":"Source payload (JSON): private"},
@@ -136,14 +257,62 @@ fn remote_projection_excludes_generated_timeline_content_and_index_excerpts() {
     let big = json!({"page":{"compiled":"x".repeat(1024 * 1024),"timeline":[]}});
     assert!(matches!(present(&call, &big), Err(Failure::Oversized(n)) if n > 1024 * 1024));
     call.right = Right::Search;
-    let raw = json!({"coverage":{"total":3,"rejected":2,"path":"private"},"fallback":true,
-        "results":[{"zone":"timeline","snippet":"private","highlights":["private"],"heading":"private"},
-                   {"zone":"compiled","snippet":"Summary"}]});
+    let hit = |zone: &str, text: &str| {
+        json!({"slug":"notes/example","title":"Example","type":"note",
+        "zone":zone,"snippet":text,"highlights":[],"heading":"heading","score":1.0,
+        "matched_by":"text","unverified":false,"page_unverified":false})
+    };
+    let raw = json!({"mode":"text","coverage":{"total":3,"rejected":2,"path":"private"},"fallback":null,
+        "results":[hit("timeline","private"),hit("compiled","Summary")]});
     let Ok(Outcome::Success { value }) = present(&call, &raw) else {
         panic!()
     };
     assert!(!value.to_string().contains("private"));
     assert_eq!(value["results"][1]["snippet"], "Summary");
     assert_eq!(value["coverage"]["rejected"], 2);
-    assert_eq!(value["fallback"], true);
+    assert!(value["fallback"].is_null());
+}
+
+#[test]
+fn write_receipts_must_match_both_ends_before_success() {
+    let id = |tag| format!("dh1.{}.1.{tag}.1", "a".repeat(32)).parse().unwrap();
+    let call = Call {
+        comb_id: id("c"),
+        claim: super::Claim {
+            agent: id("a"),
+            execution: id("e"),
+            turn: id("t"),
+            role: "worker".into(),
+        },
+        right: Right::Append,
+        operation: Some(id("o")),
+        arguments: json!({"slug":"notes/example"}),
+    };
+    let raw = json!({"slug":"notes/example","hash":"a".repeat(64),"request_id":call.operation,"replayed":true});
+    let Outcome::Success { value } = project(1, &call, &raw) else {
+        panic!()
+    };
+    assert!(validate(&call, &value).is_ok());
+    assert!(matches!(project(1, &call, &json!({})), Outcome::Uncertain));
+    for field in ["hash", "slug", "request_id", "replayed"] {
+        let mut bad = raw.clone();
+        bad[field] = json!("wrong");
+        assert!(matches!(project(1, &call, &bad), Outcome::Uncertain));
+    }
+    for field in ["comb_id", "slug", "operation_id", "hash", "replayed"] {
+        let mut bad = value.clone();
+        bad[field] = Value::Null;
+        assert!(matches!(
+            received(&call, Outcome::Success { value: bad }),
+            Outcome::Uncertain
+        ));
+    }
+    let mut get = call;
+    get.right = Right::Get;
+    get.operation = None;
+    let value = json!({"body":"x".repeat(1024*1024)});
+    assert!(matches!(
+        received(&get, Outcome::Success { value }),
+        Outcome::ResultTooLarge
+    ));
 }

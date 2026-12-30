@@ -183,6 +183,7 @@ pub(crate) enum Answer {
     Operation(Box<super::operations::Reply>),
     InvalidOffset,
     ArtifactUnavailable,
+    ReadFailed,
     Denied,
     Unavailable,
     Expired,

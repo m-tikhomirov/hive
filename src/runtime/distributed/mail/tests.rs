@@ -307,7 +307,7 @@ fn capacity_and_publication_retries_count_only_the_blocked_sequence() {
     let mut deferred = None;
     Blocked::Mailbox.record(2, 17, &mut deferred);
     Blocked::PublicationGate.record(2, 17, &mut deferred);
-    assert_eq!(deferred, Some((17, 2)));
+    assert_eq!(deferred.as_ref().map(|(s, c)| (*s, c.count)), Some((17, 2)));
     Blocked::Mailbox.record(2, 18, &mut deferred);
-    assert_eq!(deferred, Some((18, 1)));
+    assert_eq!(deferred.as_ref().map(|(s, c)| (*s, c.count)), Some((18, 1)));
 }

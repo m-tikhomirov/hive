@@ -226,7 +226,14 @@ impl Shared {
             return Ok(v);
         }
         *phase = "service";
-        let mut outcome = invoke(peer, &call, &op, admission.binding, admission.record).await?;
+        let mut outcome = invoke(
+            peer,
+            &call,
+            &op,
+            admission.earlier_uncertainty,
+            (admission.binding, admission.record),
+        )
+        .await?;
         if let Some(id) = call.operation {
             // A previous submission without a durable rejection could have
             // succeeded. Only the service receipt may resolve that ambiguity.
@@ -264,8 +271,8 @@ async fn invoke(
     peer: i64,
     call: &Call,
     op: &comb_protocol::service::Operation,
-    binding: Binding,
-    path: PathBuf,
+    previous_uncertainty: bool,
+    (binding, path): (Binding, PathBuf),
 ) -> Result<Outcome> {
     let connection = tokio::task::spawn_blocking(move || {
         if Binding::read(&path)? != binding {
@@ -310,7 +317,7 @@ async fn invoke(
             )
             .await;
             match result {
-                Ok(v) => project(peer, call, &v),
+                Ok(v) => projection::project(peer, call, &v),
                 Err(e) if e.code == comb_protocol::ErrorCode::ResultRemoved => Outcome::Removed,
                 Err(e) if e.file_committed || e.code == comb_protocol::ErrorCode::Uncertain => {
                     tracing::warn!(name:"federation.comb_reply_failed",peer_slot=peer,phase="service_reply",
@@ -326,32 +333,25 @@ async fn invoke(
                     tracing::warn!(name:"federation.comb_connection_failed",peer_slot=peer,phase=phase, code=e.code.as_str(),error=&e as &(dyn std::error::Error+'static),decision="reject_call");
                     Outcome::Unavailable
                 }
-                Err(e) => {
-                    let answer = refusal(e.code);
-                    if matches!(answer, Outcome::Unavailable) {
-                        tracing::warn!(name:"federation.comb_reply_failed",peer_slot=peer,phase="service_reply",
-                            code=e.code.as_str(),error=&e as &(dyn std::error::Error+'static),decision="unavailable");
-                    }
-                    answer
-                }
+                Err(e) => service_refusal(peer, &e, previous_uncertainty),
             }
         }
     })
 }
-fn project(peer: i64, call: &Call, raw: &Value) -> Outcome {
-    let failure = match projection::present(call, raw) {
-        Ok(outcome) => return outcome,
-        Err(error) => error,
-    };
-    let (code, bytes, outcome) = match failure {
-        projection::Failure::Malformed => ("malformed", 0, Outcome::Unavailable),
-        projection::Failure::Oversized(n) => ("result_too_large", n, Outcome::ResultTooLarge),
-    };
-    // A projection failure cannot undo an acknowledged write.
-    let writes = call.right.writes();
-    tracing::warn!(name:"federation.comb_projection_failed",peer_slot=peer,phase="projection",
-        code=code,bytes=bytes,decision=if writes {"uncertain"} else {"reject_result"});
-    if writes { Outcome::Uncertain } else { outcome }
+fn service_refusal(peer: i64, e: &comb_protocol::Error, previous_uncertainty: bool) -> Outcome {
+    let answer = refusal(e.code);
+    if previous_uncertainty || matches!(answer, Outcome::Unavailable | Outcome::Forbidden) {
+        let decision = if previous_uncertainty {
+            "retain_uncertainty"
+        } else if matches!(answer, Outcome::Forbidden) {
+            "forbidden"
+        } else {
+            "unavailable"
+        };
+        tracing::warn!(name:"federation.comb_reply_failed",peer_slot=peer,phase="service_reply",
+                            code=e.code.as_str(),error=e as &(dyn std::error::Error+'static),decision=decision);
+    }
+    answer
 }
 fn refusal(code: comb_protocol::ErrorCode) -> Outcome {
     use comb_protocol::ErrorCode as Code;

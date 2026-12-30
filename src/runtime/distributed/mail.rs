@@ -1,6 +1,7 @@
 //! Only the owning daemon writes its mailbox. No network operation runs in
 //! a writer job, and the transport sees only committed packets and receipts.
 use super::*;
+use crate::federation::Attempts;
 use crate::runtime::attachments::Attachment;
 use crate::{
     federation::{
@@ -536,7 +537,7 @@ impl Shared {
         &self,
         peer: i64,
         env: Envelope,
-        deferred: &mut Option<(i64, u64)>,
+        deferred: &mut Option<(i64, Attempts)>,
     ) -> Result<Receipt> {
         let mut blocked = parcels::Blocked::Mailbox;
         let receipt = if env
@@ -556,15 +557,15 @@ impl Shared {
             return Ok(receipt);
         }
         // Revocation may resolve a busy transfer with a fileless skip.
-        if let Some((seq, count)) = *deferred
-            && seq == receipt.key.seq
+        if let Some((seq, attempts)) = deferred.as_ref()
+            && *seq == receipt.key.seq
         {
             let decision = if receipt.decision == Decision::Accepted {
                 "accepted"
             } else {
                 "rejected"
             };
-            tracing::info!(name:"federation.transfer_resolved",peer_slot=peer,sequence=seq,count=count,decision=decision);
+            tracing::info!(name:"federation.transfer_resolved",peer_slot=peer,sequence=*seq,count=attempts.count,decision=decision);
             *deferred = None;
         }
         Ok(receipt)

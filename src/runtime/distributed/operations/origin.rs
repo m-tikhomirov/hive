@@ -337,7 +337,7 @@ impl Shared {
                 let fallback = matches!(op, Operation::Status { .. });
                 return match self.rpc(peer, op).await {
                     Ok(Reply::View { value }) => Ok(Some(Route::Reply(value))),
-                    Err(_) if fallback => Ok(None),
+                    Err(error) if fallback && error.code() != "remote_read_failed" => Ok(None),
                     Err(e) => Err(e),
                     _ => Err(denied()),
                 };

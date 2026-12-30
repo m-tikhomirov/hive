@@ -322,28 +322,27 @@ impl Blocked {
         }
     }
 
-    pub(super) fn record(&self, peer: i64, seq: i64, deferred: &mut Option<(i64, u64)>) {
-        let (sequence, attempt) = deferred.get_or_insert((seq, 0));
+    pub(super) fn record(&self, peer: i64, seq: i64, deferred: &mut Option<(i64, Attempts)>) {
+        let (sequence, counter) = deferred.get_or_insert_with(|| (seq, Attempts::default()));
         if *sequence != seq {
             *sequence = seq;
-            *attempt = 0;
+            *counter = Attempts::default();
         }
-        *attempt = attempt.saturating_add(1);
-        if !attempt.is_power_of_two() {
-            return;
-        }
-        let phase = match self {
-            Self::Mailbox => "mailbox_capacity",
-            Self::PublicationGate => "publication_gate",
-            Self::Filesystem(error) => {
-                tracing::warn!(name:"federation.transfer_deferred",peer_slot=peer,
-                    sequence=seq,attempt=*attempt,phase="filesystem",
-                    error=error as &(dyn std::error::Error+'static),decision="retry");
-                return;
-            }
+        let (phase, error) = match self {
+            Self::Mailbox => ("mailbox_capacity", None),
+            Self::PublicationGate => ("publication_gate", None),
+            Self::Filesystem(error) => ("filesystem", Some(error)),
         };
-        tracing::warn!(name:"federation.transfer_deferred",peer_slot=peer,
-            sequence=seq,attempt=*attempt,phase=phase,decision="retry");
+        if counter.report(phase, error) {
+            if let Some(error) = error {
+                tracing::warn!(name:"federation.transfer_deferred",peer_slot=peer,
+                    sequence=seq,attempt=counter.count,phase=phase,
+                    error=error as &(dyn std::error::Error+'static),decision="retry");
+            } else {
+                tracing::warn!(name:"federation.transfer_deferred",peer_slot=peer,
+                    sequence=seq,attempt=counter.count,phase=phase,decision="retry");
+            }
+        }
     }
 }
 

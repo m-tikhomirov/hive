@@ -283,6 +283,7 @@ errors! {
     DaemonBinaryMismatch => daemon_binary_mismatch,
     IncompatibleProtocol => incompatible_protocol,
     RemoteRefused => remote_refused,
+    RemoteReadFailed => remote_read_failed,
     ReplayUnavailable => replay_unavailable,
     SessionMismatch => session_mismatch,
     ShardOutputLimit => shard_output_limit,

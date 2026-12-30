@@ -37,6 +37,14 @@ impl Follower {
                     }
                 }
                 Outcome::Failed {
+                    code: ErrorCode::RemoteReadFailed,
+                    reply,
+                    ..
+                } => {
+                    self.send(Update::Refused(reply));
+                    return false;
+                }
+                Outcome::Failed {
                     code: ErrorCode::UnknownAgent,
                     ..
                 } => {

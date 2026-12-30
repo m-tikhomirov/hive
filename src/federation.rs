@@ -6,6 +6,8 @@ pub(crate) mod id;
 pub(crate) mod knowledge;
 pub(crate) mod mail;
 pub(crate) mod operations;
+mod retries;
+pub(crate) use retries::Attempts;
 #[cfg(test)]
 mod tests;
 mod transport;

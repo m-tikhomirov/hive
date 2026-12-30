@@ -271,7 +271,7 @@ impl Shared {
             self.dispatch_probe(
                 peer,
                 Lookup::Knowledge {
-                    call: Box::new(call),
+                    call: Box::new(call.clone()),
                 },
             )
             .await
@@ -283,7 +283,7 @@ impl Shared {
             Some(Answer::Knowledge(Outcome::ResultTooLarge)) if right.writes() => {
                 Outcome::Uncertain
             }
-            Some(Answer::Knowledge(outcome)) => outcome,
+            Some(Answer::Knowledge(outcome)) => projection::received(&call, outcome),
             _ if right.writes() => Outcome::Uncertain,
             _ => Outcome::Unavailable,
         };
