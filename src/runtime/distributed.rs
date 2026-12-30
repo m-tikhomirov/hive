@@ -130,7 +130,15 @@ fn prepare(
                 return scope.list(a, owner).map(Route::Reply);
             }
             if !a.node.is_missing() || !a.directory_after.is_missing() {
-                return Err(invalid());
+                return Err(Op::Agents.error(
+                    hive_input::Code::ConflictingArguments,
+                    if a.node.is_missing() {
+                        "/directory_after"
+                    } else {
+                        "/node"
+                    },
+                    "omit directory options with parent, auth or stalled selectors",
+                ));
             }
         }
         Request::Status(a) => {
@@ -185,13 +193,33 @@ impl<'a> Scope<'a> {
         }
         Ok(id)
     }
+    fn member(&self, slot: i64) -> Result<bool> {
+        self.db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM dh_peers WHERE slot=?1)",
+                [slot],
+                |r| r.get(0),
+            )
+            .runtime()
+    }
     fn list(&self, args: &AgentsArgs, owner: Option<&str>) -> Result<Value> {
         use super::api::pagination::{number, rows};
-        if number(&args.after, 0, "/after").map_err(|_| invalid())? != 0 {
-            return Err(invalid());
+        use hive_input::Code;
+        let page =
+            |e: super::api::pagination::InvalidPage| Op::Agents.error(e.code, e.field, e.expected);
+        if number(&args.after, 0, "/after").map_err(page)? != 0
+            || !args.after.is_missing()
+                && (!args.node.is_missing() || !args.directory_after.is_missing())
+        {
+            return Err(Op::Agents.error(
+                Code::ConflictingArguments,
+                "/after",
+                "omit after for the enrolled directory and use directory_after to continue",
+            ));
         }
-        let n = rows(number(&args.limit, 200, "/limit").map_err(|_| invalid())?)
-            .map_err(|_| invalid())?;
+        let n = number(&args.limit, 200, "/limit")
+            .and_then(rows)
+            .map_err(page)?;
         let limit = i64::try_from(n).map_err(|e| invalid().with_source(e))?;
         let alias = args
             .node
@@ -204,9 +232,22 @@ impl<'a> Scope<'a> {
                     })
                     .optional()
                     .runtime()?
-                    .ok_or_else(invalid)
+                    .ok_or_else(|| {
+                        Op::Agents.error(
+                            Code::InvalidValue,
+                            "/node",
+                            "an active alias listed by hivectl nodes",
+                        )
+                    })
             })
             .transpose()?;
+        let bad_cursor = || {
+            Op::Agents.error(
+                Code::InvalidValue,
+                "/directory_after",
+                "the last qualified agent ID on the previous directory page for this node",
+            )
+        };
         let cursor = args
             .directory_after
             .optional(
@@ -214,12 +255,15 @@ impl<'a> Scope<'a> {
                 "/directory_after",
                 "the last ID in the previous directory page",
             )?
-            .map(|s| self.parse(s, Kind::Agent))
+            .map(|s| {
+                self.parse(s, Kind::Agent)
+                    .map_err(|e| bad_cursor().with_source(e))
+            })
             .transpose()?;
-        if let (Some(filter), Some(cursor)) = (filter, cursor.as_ref())
-            && cursor.issuer != filter
+        if let Some(cursor) = &cursor
+            && (filter.is_some_and(|slot| slot != cursor.issuer) || !self.member(cursor.issuer)?)
         {
-            return Err(invalid());
+            return Err(bad_cursor());
         }
         let (slot, serial) = cursor.map_or((0, 0), |id| (id.issuer, id.serial));
         let mut agents = self.rows(owner, filter, (slot, serial), limit + 1)?;

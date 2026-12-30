@@ -82,7 +82,7 @@ impl FromStr for Id {
         let issuer = number(fields.next().ok_or_else(invalid)?)?;
         let kind = Kind::parse(fields.next().ok_or_else(invalid)?)?;
         let serial = number(fields.next().ok_or_else(invalid)?)?;
-        if fields.next().is_some() {
+        if issuer > 96 || fields.next().is_some() {
             return Err(invalid());
         }
         Ok(Self {
@@ -135,22 +135,72 @@ pub(crate) fn qualified(s: &str, kind: Kind) -> bool {
     let mut fields = s.split('.');
     fields.next() == Some("local")
         && fields.next().is_some_and(valid_network)
-        && fields.next().is_some_and(|n| number(n).is_ok())
+        && fields
+            .next()
+            .is_some_and(|n| number(n).is_ok_and(|slot| slot <= 96))
         && fields.next() == Some(kind.code())
         && fields.next().is_some_and(canonical_uuid)
         && fields.next().is_none()
+}
+fn offline_id(
+    s: &str,
+    kind: Kind,
+    expected: &'static str,
+) -> std::result::Result<String, hive_input::validate::Violation> {
+    if s.parse::<Id>().is_ok_and(|id| id.kind == kind) {
+        Ok(s.to_owned())
+    } else {
+        Err(hive_input::validate::Violation::invalid(expected))
+    }
+}
+pub(super) fn export_agent(
+    s: &str,
+) -> std::result::Result<String, hive_input::validate::Violation> {
+    offline_id(
+        s,
+        Kind::Agent,
+        "a qualified dh1 agent ID from federation lookup",
+    )
+}
+pub(super) fn message(s: &str) -> std::result::Result<String, hive_input::validate::Violation> {
+    offline_id(
+        s,
+        Kind::Message,
+        "the qualified dh1 message ID of a pending send",
+    )
+}
+pub(super) fn comb(s: &str) -> std::result::Result<String, hive_input::validate::Violation> {
+    offline_id(
+        s,
+        Kind::Comb,
+        "the qualified dh1 Comb ID from federation export-comb",
+    )
+}
+pub(crate) fn valid_alias(s: &str) -> bool {
+    (1..=63).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+pub(crate) fn alias(s: &str) -> std::result::Result<String, hive_input::validate::Violation> {
+    if valid_alias(s) {
+        Ok(s.to_owned())
+    } else {
+        Err(hive_input::validate::Violation::invalid(
+            "a node alias of 1 to 63 ASCII letters, digits or hyphens",
+        ))
+    }
 }
 pub(crate) fn approval(s: &str) -> std::result::Result<String, hive_input::validate::Violation> {
     if qualified(s, Kind::Approval) {
         return Ok(s.into());
     }
     hive_input::clap::parsers::uuid(s)
+        .map_err(|e| e.with_expected("a UUID or a dh1/local approval ID copied unchanged"))
 }
 pub(crate) fn artifact(s: &str) -> std::result::Result<String, hive_input::validate::Violation> {
     if qualified(s, Kind::Artifact) {
         return Ok(s.into());
     }
     hive_input::clap::parsers::uuid(s)
+        .map_err(|e| e.with_expected("a UUID or a dh1/local artifact ID copied unchanged"))
 }
 
 #[cfg(test)]
@@ -161,6 +211,7 @@ mod tests {
         let fed = "0723bf3207f7441582cdbb7dcf848cd4";
         for bad in [
             "0.a.1",
+            "97.a.1",
             "01.a.1",
             "+1.a.1",
             "1.a.-2",
@@ -172,8 +223,8 @@ mod tests {
         ] {
             assert!(format!("dh1.{fed}.{bad}").parse::<Id>().is_err());
         }
-        let max = format!("dh1.{fed}.{}.t.{}", i64::MAX, i64::MAX);
-        assert_eq!(max.len(), 78);
+        let max = format!("dh1.{fed}.96.t.{}", i64::MAX);
+        assert_eq!(max.len(), 61);
         assert_eq!(max.parse::<Id>().unwrap().to_string(), max);
         assert!(max.to_uppercase().parse::<Id>().is_err());
         assert!(uuid::Uuid::new_v4().to_string().parse::<Id>().is_err());

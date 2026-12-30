@@ -81,18 +81,30 @@ fn parse_record<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 pub(crate) const PRIVATE_MARKER: &str = ".hive-federation-private";
 fn prepare_private(dir: &Path) -> Result<Lock> {
     state::directory(dir)?;
+    check_empty(dir)?;
     let guard = exclusive(dir)?;
+    check_empty(dir)?;
     let marker = dir.join(PRIVATE_MARKER);
     if !marker.try_exists().map_err(Error::state_io_from)? {
-        for item in std::fs::read_dir(dir).map_err(Error::state_io_from)? {
-            if item.map_err(Error::state_io_from)?.file_name() != "lock" {
-                return Err(invalid());
-            }
-        }
         files::write(&marker, b"private\n", false).map_err(Error::state_io_from)?;
     }
     state::check_path(&marker, false)?;
     Ok(guard)
+}
+fn check_empty(dir: &Path) -> Result<()> {
+    for item in std::fs::read_dir(dir).map_err(Error::state_io_from)? {
+        let entry = item.map_err(Error::state_io_from)?;
+        match entry.file_name().to_str() {
+            Some("lock") => state::check_path(&entry.path(), false)?,
+            Some(PRIVATE_MARKER)
+                if files::read(&entry.path())
+                    .map_err(Error::state_io_from)?
+                    .as_deref()
+                    == Some(b"private\n") => {}
+            _ => return Err(invalid()),
+        }
+    }
+    Ok(())
 }
 fn exclusive(dir: &Path) -> Result<Lock> {
     state::check_path(dir, true)?;

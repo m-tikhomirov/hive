@@ -146,7 +146,7 @@ impl Complete {
 #[derive(clap::Args)]
 pub(super) struct Output {
     #[arg(value_parser = crate::federation::id::artifact)]
-    /// Artifact UUID returned by a large-output event.
+    /// Artifact ID (local UUID or qualified ID) returned by a large-output event.
     id: String,
     #[arg(long, default_value_t = 0)]
     /// UTF-8 byte offset into the artifact (default 0).
@@ -172,7 +172,7 @@ impl Output {
 #[derive(clap::Args)]
 pub(super) struct Agents {
     /// Filter the distributed directory by signed node alias.
-    #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new(), conflicts_with_all=["stalled","parent","auth","after"])]
+    #[arg(long,value_parser=crate::federation::id::alias, conflicts_with_all=["stalled","parent","auth","after"])]
     node: Option<String>,
     /// Continue a distributed page from `next_directory_after`.
     #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new(), conflicts_with_all=["stalled","parent","auth","after"])]
@@ -222,7 +222,12 @@ impl Agents {
                 .map_or(Input::Missing, Input::from),
             after: self
                 .after
-                .or_else(|| self.stalled.is_none().then_some(0))
+                .or_else(|| {
+                    (self.stalled.is_none()
+                        && self.node.is_none()
+                        && self.directory_after.is_none())
+                    .then_some(0)
+                })
                 .map_or(Input::Missing, Input::from),
             limit: self
                 .limit

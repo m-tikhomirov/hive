@@ -54,7 +54,7 @@ enum ShowCommand {
     /// Inspect one pending or closed approval question.
     Show {
         #[arg(value_parser = crate::federation::id::approval)]
-        /// Approval question UUID.
+        /// Approval question ID (local UUID or qualified ID).
         approval_id: String,
     },
 }
@@ -68,7 +68,7 @@ enum ShowCommand {
 ))]
 pub(super) struct RespondArgs {
     #[arg(value_parser = crate::federation::id::approval)]
-    /// Approval question UUID.
+    /// Approval question ID (local UUID or qualified ID).
     approval_id: String,
     #[arg(long)]
     /// Accept the question, optionally supplying form data.

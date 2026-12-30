@@ -37,9 +37,13 @@ pub(super) const ROWS: &[Row] = &[
         Reject("bad"),
     ),
     ("federation update|federation retire", "slot", Reject("0")),
-    ("federation admit|federation update", "alias", Reject("")),
-    ("federation skip", "message", Reject("")),
-    ("federation retire-comb", "comb_id", Reject("")),
+    (
+        "federation admit|federation update",
+        "alias",
+        Reject("bad_name"),
+    ),
+    ("federation skip", "message", Reject("bad-id")),
+    ("federation retire-comb", "comb_id", Reject("bad-id")),
     #[cfg(feature = "comb")]
     (
         "federation export-comb",
@@ -54,7 +58,7 @@ pub(super) const ROWS: &[Row] = &[
     ("federation join", "authority_key", Reject("")),
     ("agents", "after limit stalled", Reject("bad")),
     ("federation lookup", "agent", Reject("not-a-uuid")),
-    ("federation export", "agent to", Reject("")),
+    ("federation export", "agent to", Reject("bad_name")),
     ("agents", "parent auth node directory_after", Reject("")),
     ("agents", "stalled_after", Reject("invalid-json")),
     ("approvals", "limit timeout", Reject("bad")),

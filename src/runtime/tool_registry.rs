@@ -51,7 +51,7 @@ pub(super) fn tools_for(
                 let mut definition = json!({"type":"function","name":tool.name,"description":tool.description,"inputSchema":tool.input_schema});
                 if shared {
                     let schema = &mut definition["inputSchema"];
-                    schema["properties"]["comb_id"] = json!({"type":"string","description":"Exact remote ID returned by hive_combs. Omission selects only a configured local Comb."});
+                    schema["properties"]["comb_id"] = json!({"type":"string","description":"Exact remote ID returned by hive_combs. Remote requests allow 64 KiB including the envelope. Omission selects only a configured local Comb."});
                     if reviewer.is_none() {
                         if let Some(properties) = schema["properties"].as_object_mut() {
                             properties.remove("run");

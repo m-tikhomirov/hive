@@ -25,6 +25,36 @@ pub(super) fn for_command(command: &clap::Command, path: &str) -> Vec<FieldRule<
         expected,
         received: Received::Public,
     }));
+    for (id, expected) in [
+        (
+            "node",
+            "a node alias of 1 to 63 ASCII letters, digits or hyphens",
+        ),
+        (
+            "alias",
+            "a node alias of 1 to 63 ASCII letters, digits or hyphens",
+        ),
+        (
+            "to",
+            "a node alias of 1 to 63 ASCII letters, digits or hyphens",
+        ),
+        ("message", "a qualified dh1 message ID of a pending send"),
+        (
+            "comb_id",
+            "a qualified dh1 Comb ID from federation export-comb",
+        ),
+        ("agent", "a qualified dh1 agent ID from federation lookup"),
+    ] {
+        if has(command, id)
+            && (id == "node" || path.starts_with("federation ") && path != "federation lookup")
+        {
+            result.push(FieldRule {
+                id,
+                expected,
+                received: Received::Omit,
+            });
+        }
+    }
     if path == "agents" {
         result.push(FieldRule {
             id: "stalled_after",

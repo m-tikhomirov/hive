@@ -86,6 +86,13 @@ fn bound(value: u64, min: u64, max: u64, expected: &'static str) -> Result<u64, 
     }
 }
 
+pub(crate) fn before(value: &Input<u64>) -> Result<Option<u64>, InvalidPage> {
+    match value {
+        Input::Missing | Input::Invalid(serde_json::Value::Null) => Ok(None),
+        value => number(value, 0, "/before").map(Some),
+    }
+}
+
 pub(crate) fn number(
     value: &Input<u64>,
     default: u64,

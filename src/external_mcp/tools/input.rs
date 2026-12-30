@@ -154,12 +154,27 @@ impl Context {
         } else {
             let mut args = AgentsArgs::default();
             if self.args.contains_key("node") {
-                args.node = self.text("node")?.into();
+                let alias = self.text("node")?;
+                if !crate::federation::id::valid_alias(&alias) {
+                    return Err(self.argument(
+                        Code::InvalidValue,
+                        "node",
+                        "a node alias of 1 to 63 ASCII letters, digits or hyphens",
+                    ));
+                }
+                args.node = alias.into();
             }
             if self.args.contains_key("directory_after") {
                 args.directory_after = self.text("directory_after")?.into();
             }
             if self.args.contains_key("after") {
+                if !args.node.is_missing() || !args.directory_after.is_missing() {
+                    return Err(self.argument(
+                        Code::ConflictingArguments,
+                        "after",
+                        "omit with node or directory_after",
+                    ));
+                }
                 args.after = Input::Valid(self.decode("after", None)?);
             }
             if let Some(raw) = self.args.get("limit") {

@@ -28,6 +28,7 @@ pub struct Binding {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Generation {
+    #[serde(deserialize_with = "hive_input::decode::object")]
     binding: Binding,
     pid: u32,
     birth: (u64, u64),

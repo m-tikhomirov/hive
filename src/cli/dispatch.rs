@@ -43,7 +43,10 @@ struct Invocation {
 
 impl Invocation {
     fn new(Prepared { cli, content }: Prepared) -> Result<Self> {
-        let root = cli.state_root()?;
+        let root = match &cli.command {
+            Command::Federation { command } if command.offline() => PathBuf::new(),
+            _ => cli.state_root()?,
+        };
         // Allocate one request identity before local or remote routing.
         let request_id = cli
             .command
@@ -144,8 +147,18 @@ impl Invocation {
             Command::Resume(args) => Request::Resume(args.request()),
             Command::Interrupt(args) => Request::Interrupt(args.request()),
         };
+        self.run_read(request)
+    }
+    fn run_read(&self, request: Request) -> Result<CommandOutcome> {
         self.announce_remote_key(&request)?;
-        remote_response(&self.root, &self.request_id, request)
+        let outcome = remote_response(&self.root, &self.request_id, request)?;
+        if matches!(self.cli.command, Command::Live(_))
+            && outcome.success
+            && outcome.value["live"]["remote"] == true
+        {
+            return Err(super::live::remote_unsupported());
+        }
+        Ok(outcome)
     }
 
     // Report generated keys before any delivery attempt, even if the local

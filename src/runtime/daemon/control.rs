@@ -327,15 +327,15 @@ async fn read_request(read: tokio::net::unix::OwnedReadHalf) -> Result<IncomingR
     )
     .await
     .map_err(|cause| invalid_request().with_source(cause))??;
-    let request_data: Value =
-        serde_json::from_str(&line).map_err(|cause| invalid_request().with_source(cause))?;
+    let request_data: Value = hive_input::decode::json_value(line.as_bytes())
+        .map_err(|cause| invalid_request().with_source(cause))?;
     // The current outer protocol is strict; operation argument handling retains
     // its existing exact raw fingerprint and actionable validation semantics.
     if !request_data.is_object() {
         return Err(invalid_request());
     }
-    let request_data: ControlInput =
-        serde_json::from_str(&line).map_err(|cause| invalid_request().with_source(cause))?;
+    let request_data: ControlInput = serde_json::from_value(request_data)
+        .map_err(|cause| invalid_request().with_source(cause))?;
     if !crate::compatibility::CONTROL_RANGE.contains(request_data.protocol) {
         return Err(Error::IncompatibleProtocol {
             message: format!(

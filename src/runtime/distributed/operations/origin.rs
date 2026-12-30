@@ -1,6 +1,46 @@
 use super::*;
 use api::pagination::{number, rows};
 
+fn remote_spawn_fields(request: &RequestEnvelope, args: &api::SpawnArgs) -> Result<()> {
+    use hive_input::Code;
+    for (field, present) in [
+        ("/from_agent", !args.from_agent.is_missing()),
+        ("/cwd", !args.cwd.is_missing()),
+        ("/preset", !args.preset.is_missing()),
+        ("/attachments", !args.attachments.is_missing()),
+        ("/provider", !args.provider.is_missing()),
+        ("/auth", !args.auth.is_missing()),
+        ("/instructions", !args.instructions.is_missing()),
+        ("/model", !args.model.is_missing()),
+        ("/effort", !args.effort.is_missing()),
+        ("/options", !args.options.is_missing()),
+        ("/config", !args.config.is_missing()),
+        ("/api_fallback", !args.api_fallback.is_missing()),
+        ("/one_shot", !args.one_shot.is_missing()),
+    ] {
+        if present {
+            return Err(Op::Spawn.error(
+                Code::ConflictingArguments,
+                field,
+                "omit this local-only option for a remote spawn",
+            ));
+        }
+    }
+    if !args.lifetime.is_missing() && args.lifetime.copied() != Some(Lifetime::Independent) {
+        return Err(Op::Spawn.error(
+            Code::InvalidValue,
+            "/lifetime",
+            "independent for remote workers",
+        ));
+    }
+    request.remote_fields(
+        Op::Spawn,
+        &[
+            "node", "project", "role", "body", "name", "sandbox", "lifetime",
+        ],
+    )
+}
+
 enum Start {
     Local,
     Read(i64, Operation),
@@ -167,6 +207,7 @@ impl Origin {
         if let Some(prior) = self.prior(core)? {
             return Ok(prior);
         }
+        remote_spawn_fields(request, a)?;
         let alias = a.node.required(Op::Spawn, "/node")?;
         let peer = scope
             .db
@@ -177,24 +218,13 @@ impl Origin {
             )
             .optional()
             .runtime()?
-            .ok_or_else(denied)?;
-        let raw = request.clone().into_raw();
-        if raw.as_object().ok_or_else(invalid)?.keys().any(|k| {
-            !matches!(
-                k.as_str(),
-                "op" | "node"
-                    | "project"
-                    | "role"
-                    | "body"
-                    | "name"
-                    | "sandbox"
-                    | "lifetime"
-                    | "request_id"
-            )
-        }) || !a.lifetime.is_missing() && a.lifetime.copied() != Some(Lifetime::Independent)
-        {
-            return Err(denied());
-        }
+            .ok_or_else(|| {
+                Op::Spawn.error(
+                    hive_input::Code::InvalidValue,
+                    "/node",
+                    "an active remote alias listed by hivectl nodes",
+                )
+            })?;
         let change = Change::Spawn {
             project: a.project.required(Op::Spawn, "/project")?.into(),
             role: a.role.required(Op::Spawn, "/role")?.into(),
@@ -204,6 +234,36 @@ impl Origin {
                 .sandbox
                 .optional(Op::Spawn, "/sandbox", "a supported sandbox mode")?
                 .copied(),
+        };
+        Ok(Start::Prepare(peer, self.authorize(core, peer, change)?))
+    }
+    fn mutation(&self, core: &Core, request: &RequestEnvelope, id: Id) -> Result<Start> {
+        let peer = id.issuer;
+        let r = &request.request;
+        if let Some(prior) = self.prior(core)? {
+            return Ok(prior);
+        }
+        let change = match r {
+            Request::Respond(a) if id.kind == Kind::Approval => {
+                request
+                    .remote_fields(Op::Control, &["approval_id", "action", "content", "reason"])?;
+                crate::runtime::core::approvals::check_response(a)?;
+                Change::Respond { args: a.clone() }
+            }
+            _ if id.kind == Kind::Agent => {
+                request.remote_fields(Op::Control, &["target"])?;
+                Change::Control {
+                    target: id,
+                    action: match r {
+                        Request::Stop(_) => Permission::Stop,
+                        Request::Resume(_) => Permission::Resume,
+                        Request::Interrupt(_) => Permission::Interrupt,
+                        Request::Terminate(_) => Permission::Terminate,
+                        _ => return Err(denied()),
+                    },
+                }
+            }
+            _ => return Err(denied()),
         };
         Ok(Start::Prepare(peer, self.authorize(core, peer, change)?))
     }
@@ -226,60 +286,81 @@ impl Origin {
                     .optional(Op::Attach, "/before", "event cursor")?
                     .copied();
                 if before == Some(0) || before.is_some() && after.is_some() {
-                    return Err(invalid());
+                    return Err(Op::Attach.error(
+                        hive_input::Code::InvalidValue,
+                        "/before",
+                        "a positive cursor without after",
+                    ));
                 }
                 Operation::Attach {
                     target: id,
                     after,
                     before,
-                    limit: rows(number(&a.limit, 100, "/limit")?)?,
+                    limit: number(&a.limit, 100, "/limit")
+                        .and_then(rows)
+                        .map_err(|e| Op::Attach.error(e.code, e.field, e.expected))?,
                 }
             }
             Request::Read(a) if id.kind == Kind::Agent => Operation::History {
                 target: id,
-                after: crate::convert::capped_i64(number(&a.after, 0, "/after")?),
-                limit: crate::convert::capped_i64(rows(number(&a.limit, 100, "/limit")?)?),
+                after: i64::try_from(
+                    number(&a.after, 0, "/after").map_err(|e| e.for_request(&request.request))?,
+                )
+                .map_err(|e| {
+                    Op::Read
+                        .error(
+                            hive_input::Code::OutOfRange,
+                            "/after",
+                            "an event cursor no larger than 9223372036854775807",
+                        )
+                        .with_source(e)
+                })?,
+                limit: crate::convert::capped_i64(
+                    number(&a.limit, 100, "/limit")
+                        .and_then(rows)
+                        .map_err(|e| e.for_request(&request.request))?,
+                ),
             },
-            Request::Approvals(a) if id.kind == Kind::Agent => {
-                let opts = a.options()?;
-                Operation::Approvals {
-                    target: id,
-                    all: opts.all,
-                    limit: crate::convert::capped_i64(opts.limit),
-                    after: opts
-                        .after
-                        .map(|c| -> Result<_> {
-                            Ok((crate::convert::capped_i64(c.created_at), c.id.parse()?))
-                        })
-                        .transpose()?,
-                }
-            }
+            Request::Approvals(a) if id.kind == Kind::Agent => approval_list(a, id)?,
             Request::Approval(_) if id.kind == Kind::Approval => Operation::Approval { id },
-            r => {
-                if let Some(prior) = self.prior(core)? {
-                    return Ok(prior);
-                }
-                let change = match r {
-                    Request::Respond(a) if id.kind == Kind::Approval => {
-                        Change::Respond { args: a.clone() }
-                    }
-                    _ if id.kind == Kind::Agent => Change::Control {
-                        target: id,
-                        action: match r {
-                            Request::Stop(_) => Permission::Stop,
-                            Request::Resume(_) => Permission::Resume,
-                            Request::Interrupt(_) => Permission::Interrupt,
-                            Request::Terminate(_) => Permission::Terminate,
-                            _ => return Err(denied()),
-                        },
-                    },
-                    _ => return Err(denied()),
-                };
-                return Ok(Start::Prepare(peer, self.authorize(core, peer, change)?));
-            }
+            _ => return self.mutation(core, request, id),
         };
+        if !Scope::read(core.store().distributed())?.member(peer)? {
+            return Err(denied());
+        }
         Ok(Start::Read(peer, op))
     }
+}
+fn approval_list(a: &api::ApprovalsArgs, id: Id) -> Result<Operation> {
+    let peer = id.issuer;
+    let opts = a.options()?;
+    Ok(Operation::Approvals {
+        target: id.clone(),
+        all: opts.all,
+        limit: crate::convert::capped_i64(opts.limit),
+        after: opts
+            .after
+            .map(|c| -> Result<_> {
+                let cursor =
+                    c.id.parse::<Id>()
+                        .map_err(|e| bad_approval_cursor().with_source(e))?;
+                if cursor.issuer != peer
+                    || cursor.federation != id.federation
+                    || cursor.kind != Kind::Approval
+                {
+                    return Err(bad_approval_cursor());
+                }
+                Ok((crate::convert::capped_i64(c.created_at), cursor))
+            })
+            .transpose()?,
+    })
+}
+fn bad_approval_cursor() -> Error {
+    api::ApprovalInput::List.error(
+        hive_input::Code::InvalidValue,
+        "/after/id",
+        "the previous approval cursor from this agent's owner",
+    )
 }
 fn address(request: &Request) -> Option<&str> {
     match request {
@@ -380,13 +461,15 @@ impl Shared {
                 }
             }
         };
-        self.finish_operation(peer, token, intent).await
+        self.finish_operation(peer, token, intent, &args.request)
+            .await
     }
     async fn finish_operation(
         &self,
         peer: i64,
         token: Token,
         intent: Option<Intent>,
+        expected: &Request,
     ) -> Result<Option<Route>> {
         let op = match intent {
             Some(intent) => Operation::Apply {
@@ -410,7 +493,7 @@ impl Shared {
         // After Apply/Seal, a local failure cannot tell us that nothing
         // happened. Preserve the original key until a decision is durable.
         let view = decision
-            .view(&token.id, peer)
+            .view(&token.id, peer, expected)
             .map_err(|error| unconfirmed(peer, "decision", error))?;
         let saved = self
             .with(move |core| {
@@ -455,7 +538,29 @@ fn finished(value: Value) -> Result<Option<Route>> {
     }
 }
 impl Decision {
-    fn view(self, operation: &Id, peer: i64) -> Result<Value> {
+    fn agrees(&self, request: &Request) -> bool {
+        match (self, request) {
+            (Self::Refused { .. }, _) | (Self::Spawned { .. }, Request::Spawn(_)) => true,
+            (Self::Answered { approval_id, .. }, Request::Respond(a)) => {
+                a.approval_id.as_str() == Some(approval_id.to_string().as_str())
+            }
+            (Self::Control { agent_id, action }, r) => {
+                address(r) == Some(agent_id.to_string().as_str())
+                    && matches!(
+                        (action, r),
+                        (Permission::Interrupt, Request::Interrupt(_))
+                            | (Permission::Terminate, Request::Terminate(_))
+                            | (Permission::Resume, Request::Resume(_))
+                            | (Permission::Stop, Request::Stop(_))
+                    )
+            }
+            _ => false,
+        }
+    }
+    fn view(self, operation: &Id, peer: i64, expected: &Request) -> Result<Value> {
+        if !self.agrees(expected) {
+            return Err(denied());
+        }
         let check = |id: &Id, kind| {
             id.federation == operation.federation && id.issuer == peer && id.kind == kind
         };
@@ -485,4 +590,40 @@ impl Decision {
             _ => return Err(denied()),
         })
     }
+}
+
+#[test]
+fn apply_and_seal_require_the_original_request_identity() {
+    let id = |kind, serial| Id {
+        kind,
+        serial,
+        issuer: 2,
+        federation: "c".repeat(32),
+    };
+    let target = id(Kind::Agent, 1);
+    let request = RequestEnvelope::new(json!({"op":"stop","target":target})).request;
+    let op = id(Kind::Operation, 1);
+    let control = |serial, action| Decision::Control {
+        agent_id: id(Kind::Agent, serial),
+        action,
+    };
+    control(1, Permission::Stop).view(&op, 2, &request).unwrap();
+    assert!(control(2, Permission::Stop).view(&op, 2, &request).is_err());
+    assert!(
+        control(1, Permission::Resume)
+            .view(&op, 2, &request)
+            .is_err()
+    );
+    let answer = |serial| Decision::Answered {
+        approval_id: id(Kind::Approval, serial),
+        recipient: target.clone(),
+        message_id: None,
+    };
+    assert!(answer(1).view(&op, 2, &request).is_err());
+    let request = RequestEnvelope::new(
+        json!({"op":"respond","approval_id":id(Kind::Approval,1),"action":"accept"}),
+    )
+    .request;
+    assert!(answer(2).view(&op, 2, &request).is_err());
+    answer(1).view(&op, 2, &request).unwrap();
 }

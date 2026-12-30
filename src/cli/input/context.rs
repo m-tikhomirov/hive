@@ -214,7 +214,7 @@ impl<'a> Context<'a> {
     }
     pub(in crate::cli) fn json(self, bytes: &[u8], cap: usize) -> Result<serde_json::Value> {
         self.size(bytes.len(), cap)?;
-        serde_json::from_slice(bytes).map_err(|cause| {
+        hive_input::decode::json_value(bytes).map_err(|cause| {
             self.invalid(
                 Code::InvalidJson,
                 "Input is not valid JSON.",

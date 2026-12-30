@@ -1,5 +1,6 @@
 {
   "remote_read_failed": [
+    "The owner returned an invalid or mismatched remote view.",
     "The owner could not read the requested data. Check the owner daemon logs."
   ],
   "remote_refused": [
@@ -207,6 +208,7 @@
     "XDG paths must be absolute."
   ],
   "invalid_request": [
+    "Remote Comb requests are limited to 64 KiB including the envelope. Shorten the text.",
     "The owner rejected these arguments. This request ID is closed. Use a new ID for a new attempt.",
     "The remote operation is no longer permitted. This request ID is closed. Use a new ID for a new attempt.",
     "Distributed Hive operation is not permitted by this node.",
@@ -509,6 +511,8 @@
     "Requested reasoning effort is absent from the model catalog."
   ],
   "unsupported_operation": [
+    "This installation is not enrolled. Run hivectl federation join before managing membership.",
+    "Live cursors are local. Use hivectl read AGENT_ID --follow or hivectl attach AGENT_ID for a remote agent.",
     "Native sandbox diagnostics are for external callers only.",
     "This Claude branch could not verify its copied conversation history; the branch was refused.",
     "Corpus provider has no steering support.",

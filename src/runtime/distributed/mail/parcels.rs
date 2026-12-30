@@ -27,13 +27,45 @@ impl Send {
             return Err(denied());
         }
         self.request.request.caller_policy(&self.caller)?;
-        core.store()
-            .prior_protocol(self.caller.name(), &self.id, &self.fingerprint, 3)
+        let prior =
+            core.store()
+                .prior_protocol(self.caller.name(), &self.id, &self.fingerprint, 3)?;
+        if prior.is_none() {
+            self.request.remote_fields(
+                Op::Send,
+                &["target", "body", "mode", "delay_seconds", "attachments"],
+            )?;
+            let Request::Send(args) = &self.request.request else {
+                return Err(invalid());
+            };
+            if !matches!(args.delivery_mode()?, None | Some(DeliveryMode::NextTurn)) {
+                return Err(Op::Send.error(
+                    hive_input::Code::ConflictingArguments,
+                    "/mode",
+                    "next_turn for a remote message",
+                ));
+            }
+            if !args.delay_seconds.is_missing() {
+                return Err(Op::Send.error(
+                    hive_input::Code::ConflictingArguments,
+                    "/delay_seconds",
+                    "omit delay for a remote message",
+                ));
+            }
+        }
+        Ok(prior)
     }
     fn plan(&self, core: &Core, paths: Vec<PathBuf>) -> Result<Export> {
         let scope = Scope::read(core.store().distributed())?;
         scope.verify(&self.to, self.to.issuer, Kind::Agent)?;
-        if paths.len() > crate::limits::MAX_FILES || !scope.granted(self.caller.name(), &self.to)? {
+        if paths.len() > crate::limits::MAX_FILES {
+            return Err(Op::Send.error(
+                hive_input::Code::OutOfRange,
+                "/attachments",
+                "at most 10 remote attachments",
+            ));
+        }
+        if !scope.granted(self.caller.name(), &self.to)? {
             return Err(denied());
         }
         let from = scope.sender(self.caller.name())?;

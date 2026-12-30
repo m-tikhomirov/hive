@@ -259,3 +259,43 @@ fn message_constraints_reject_before_dispatch_and_preserve_redirect_calls() {
     assert_eq!(value["code"], "out_of_range");
     assert_eq!(value["field"], "--timeout");
 }
+
+#[test]
+fn remote_spawn_rejects_local_options_before_reading_the_payload() {
+    for option in [
+        vec!["--one-shot"],
+        vec!["--attach", "absent"],
+        vec!["--auth", "main"],
+        vec!["--provider", "codex"],
+        vec!["--model", "test"],
+        vec!["--effort", "low"],
+        vec!["--option", "x=y"],
+        vec!["--native-config", "absent"],
+        vec!["--instructions-file", "absent"],
+        vec!["--no-api-fallback"],
+    ] {
+        let mut args = vec![
+            "hivectl",
+            "spawn",
+            "worker",
+            "--node",
+            "beta",
+            "--project",
+            "api",
+            "--body-file",
+            "absent",
+        ];
+        args.extend(option);
+        assert_eq!(error(&args)["code"], "conflicting_arguments", "{args:?}");
+    }
+    let bad = error(&[
+        "hivectl",
+        "federation",
+        "update",
+        "--authority",
+        "private",
+        "--slot",
+        "1",
+    ]);
+    assert_eq!(bad["code"], "missing_argument");
+}

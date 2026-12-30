@@ -121,8 +121,93 @@ fn valid_slug(v: &Value) -> bool {
     v.as_str().is_some_and(|s| s.parse::<Slug>().is_ok())
 }
 
+fn only(v: &Value, fields: &[&str]) -> bool {
+    v.as_object()
+        .is_some_and(|m| m.keys().all(|key| fields.contains(&key.as_str())))
+}
+fn optional_actor(call: &Call, v: &Value) -> bool {
+    v.is_null()
+        || v.as_str().is_some_and(|s| {
+            s.parse::<Id>().is_ok_and(|id| {
+                id.kind == Kind::Agent
+                    && id.issuer == call.claim.agent.issuer
+                    && id.federation == call.claim.agent.federation
+            })
+        })
+}
+fn valid_page(call: &Call, v: &Value) -> bool {
+    let p = &v["page"];
+    let m = &p["metadata"];
+    only(v, &["comb_id", "slug", "hash", "unverified", "page"])
+        && v["unverified"].is_boolean()
+        && only(p, &["author_id", "metadata", "timeline", "compiled"])
+        && p["compiled"].is_string()
+        && p.get("author_id")
+            .is_some_and(|id| optional_actor(call, id))
+        && only(m, &["title", "type", "tags", "aliases"])
+        && ["title", "type"].iter().all(|field| m[*field].is_string())
+        && ["tags", "aliases"].iter().all(|field| {
+            m.get(*field).is_none_or(|a| {
+                a.as_array()
+                    .is_some_and(|tags| tags.iter().all(Value::is_string))
+            })
+        })
+        && p["timeline"].as_array().is_some_and(|entries| {
+            entries.iter().all(|item| {
+                let e = &item["evidence"];
+                only(item, &["text", "source", "at", "agent_id", "evidence"])
+                    && item
+                        .get("text")
+                        .is_some_and(|t| t.is_null() || t.is_string())
+                    && item
+                        .get("agent_id")
+                        .is_some_and(|i| optional_actor(call, i))
+                    && item["source"].is_string()
+                    && item["at"]
+                        .as_str()
+                        .is_some_and(|at| at.parse::<comb_protocol::values::Timestamp>().is_ok())
+                    && only(e, &["comb_id", "slug", "hash", "id"])
+                    && e["comb_id"] == v["comb_id"]
+                    && e["slug"] == v["slug"]
+                    && e["hash"] == v["hash"]
+                    && e["id"]
+                        .as_str()
+                        .is_some_and(|id| id.parse::<comb_protocol::values::EvidenceId>().is_ok())
+            })
+        })
+}
+fn valid_search(v: &Value) -> bool {
+    only(v, &["comb_id", "mode", "results", "coverage", "fallback"])
+        && matches!(v["mode"].as_str(), Some("text" | "vector" | "hybrid"))
+        && v.get("fallback")
+            .is_some_and(|f| f.is_null() || f.is_string())
+        && v.get("coverage").is_none_or(|c| {
+            only(c, &["total", "embedded", "pending", "rejected"])
+                && c.as_object()
+                    .is_some_and(|fields| fields.values().all(Value::is_u64))
+        })
+        && v["results"]
+            .as_array()
+            .is_some_and(|hits| hits.iter().all(|row| valid_hit(&v["comb_id"], row)))
+}
 fn valid_hit(store: &Value, row: &Value) -> bool {
-    row["comb_id"] == *store
+    only(
+        row,
+        &[
+            "comb_id",
+            "title",
+            "type",
+            "slug",
+            "score",
+            "matched_by",
+            "zone",
+            "unverified",
+            "page_unverified",
+            "snippet",
+            "highlights",
+            "heading",
+        ],
+    ) && row["comb_id"] == *store
         && valid_slug(&row["slug"])
         && row["title"].is_string()
         && row["type"].is_string()
@@ -133,7 +218,12 @@ fn valid_hit(store: &Value, row: &Value) -> bool {
         && match row["zone"].as_str() {
             Some("compiled") => {
                 row["snippet"].is_string()
-                    && row["highlights"].is_array()
+                    && row["highlights"].as_array().is_some_and(|ranges| {
+                        ranges.iter().all(|r| {
+                            r.as_array()
+                                .is_some_and(|a| a.len() == 2 && a.iter().all(Value::is_u64))
+                        })
+                    })
                     && row["heading"].is_string()
             }
             Some("timeline") => ["snippet", "highlights", "heading"]
@@ -154,10 +244,7 @@ fn validate(call: &Call, value: &Value) -> Result<(), Failure> {
         return Err(Failure::Malformed);
     }
     let valid = if call.right == Right::Search {
-        matches!(value["mode"].as_str(), Some("text" | "vector" | "hybrid"))
-            && value["results"]
-                .as_array()
-                .is_some_and(|rows| rows.iter().all(|r| valid_hit(&value["comb_id"], r)))
+        valid_search(value)
     } else {
         let slug = &value["slug"];
         if !valid_slug(slug)
@@ -169,19 +256,7 @@ fn validate(call: &Call, value: &Value) -> Result<(), Failure> {
             return Err(Failure::Malformed);
         }
         if call.right == Right::Get {
-            let page = &value["page"];
-            value["unverified"].is_boolean()
-                && page["compiled"].is_string()
-                && page["metadata"].is_object()
-                && page["timeline"].as_array().is_some_and(|items| {
-                    items.iter().all(|item| {
-                        let ev = &item["evidence"];
-                        ev["comb_id"] == value["comb_id"]
-                            && ev["slug"] == *slug
-                            && ev["hash"] == value["hash"]
-                            && (item["text"].is_null() || item["text"].is_string())
-                    })
-                })
+            valid_page(call, value)
         } else {
             value.as_object().is_some_and(|fields| fields.len() == 5)
                 && value["replayed"].is_boolean()
@@ -239,17 +314,39 @@ fn remote_projection_excludes_generated_timeline_content_and_index_excerpts() {
         operation: None,
         arguments: json!({"slug":"notes/example"}),
     };
-    let raw = json!({"slug":"notes/example","hash":"a".repeat(64),"unverified":false,"page":{"compiled":"Summary","timeline":[
+    let mut raw = json!({"slug":"notes/example","hash":"a".repeat(64),"unverified":false,"page":{"compiled":"Summary","timeline":[
         {"metadata":{"consolidation":{}}, "text":"private payload"},
         {"metadata":{"source":"review:explicit-decision"}, "text":"private decision"},
         {"metadata":{}, "text":"Source payload (JSON): private"},
         {"metadata":{"actor":{"role":"private"}}, "text":"Authored"}
     ]},"markdown":"private"});
+    raw["page"]["metadata"] = json!({"title":"Example","type":"note"});
+    for entry in raw["page"]["timeline"].as_array_mut().unwrap() {
+        entry["metadata"]["id"] = json!(comb_protocol::values::EvidenceId::generate());
+        entry["metadata"]["at"] = json!(comb_protocol::values::Timestamp::now());
+        if entry["metadata"]["source"].is_null() {
+            entry["metadata"]["source"] = json!("test");
+        }
+    }
     let Ok(Outcome::Success { value }) = present(&call, &raw) else {
         panic!()
     };
     assert!(!value.to_string().contains("private"));
     assert_eq!(value["page"]["timeline"][3]["text"], "Authored");
+    for pointer in ["/page/metadata", "/page/timeline/0/evidence", "/page"] {
+        let mut forged = value.clone();
+        forged.pointer_mut(pointer).unwrap()["bridge"] = json!("private");
+        assert!(matches!(
+            received(&call, Outcome::Success { value: forged }),
+            Outcome::Unavailable
+        ));
+    }
+    let mut forged = value.clone();
+    forged["page"]["timeline"][0]["agent_id"] = json!(format!("dh1.{}.2.a.1", "a".repeat(32)));
+    assert!(matches!(
+        received(&call, Outcome::Success { value: forged }),
+        Outcome::Unavailable
+    ));
     assert!(matches!(
         present(&call, &json!({})),
         Err(Failure::Malformed)
@@ -271,6 +368,14 @@ fn remote_projection_excludes_generated_timeline_content_and_index_excerpts() {
     assert_eq!(value["results"][1]["snippet"], "Summary");
     assert_eq!(value["coverage"]["rejected"], 2);
     assert!(value["fallback"].is_null());
+    for pointer in ["", "/results/0", "/coverage"] {
+        let mut forged = value.clone();
+        forged.pointer_mut(pointer).unwrap()["markdown"] = json!("private");
+        assert!(matches!(
+            received(&call, Outcome::Success { value: forged }),
+            Outcome::Unavailable
+        ));
+    }
 }
 
 #[test]

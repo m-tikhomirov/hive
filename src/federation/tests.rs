@@ -715,3 +715,82 @@ fn native_turn_alias_can_only_repeat_for_the_same_claim() {
         r#"["agent","exec","one"]"#
     );
 }
+
+#[test]
+fn key_and_authority_directories_never_mix() {
+    for reverse in [false, true] {
+        let base = test_directory();
+        let dir = base.path().join("private");
+        let init = Command::Init {
+            authority: dir.clone(),
+        };
+        let keygen = Command::Keygen {
+            identity: dir.clone(),
+        };
+        let (first, second) = if reverse {
+            (&keygen, &init)
+        } else {
+            (&init, &keygen)
+        };
+        run(base.path(), first).unwrap();
+        assert!(run(base.path(), second).is_err());
+        assert_ne!(
+            dir.join("key.json").exists(),
+            dir.join("authority.json").exists()
+        );
+    }
+    let base = test_directory();
+    let dir = base.path().join("private");
+    state::directory(&dir).unwrap();
+    std::fs::write(dir.join("unrelated"), b"preserve").unwrap();
+    assert!(prepare_private(&dir).is_err());
+    assert!(!dir.join("lock").exists());
+    assert!(!dir.join(PRIVATE_MARKER).exists());
+}
+
+#[test]
+fn invalid_enrollment_never_opens_a_new_state_root() {
+    let n = Network::new(1);
+    let root = n.dir.path().join("new-state");
+    let dir = n.dir.path().join("key1");
+    for (authority_key, roster) in [
+        ("malformed".to_owned(), n.roster.clone()),
+        (B64.encode([0u8; 32]), n.roster.clone()),
+        (n.key.clone(), n.dir.path().join("missing")),
+    ] {
+        let error = run(
+            &root,
+            &Command::Join {
+                authority_key,
+                identity: dir.clone(),
+                roster,
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(error, Error::Input { .. }), "{error:?}");
+        assert!(!root.exists());
+    }
+    assert!(run(&root, &Command::Pause).is_err());
+    assert!(!root.exists());
+    let before = std::fs::read(n.authority.join("authority.json")).unwrap();
+    let update = Command::Update {
+        authority: n.authority.clone(),
+        slot: 1,
+        alias: None,
+        address: None,
+        certificate: None,
+    };
+    assert!(run(&root, &update).is_err());
+    assert_eq!(
+        before,
+        std::fs::read(n.authority.join("authority.json")).unwrap()
+    );
+    let refresh = Command::Refresh {
+        roster: n.roster.clone(),
+        new_key: None,
+    };
+    assert!(matches!(
+        run(&n.roots[0], &refresh),
+        Err(Error::Input { .. })
+    ));
+}

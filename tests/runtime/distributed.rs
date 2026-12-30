@@ -5,12 +5,17 @@ mod mesh;
 
 pub(super) fn ctl(f: &Harness, args: &[&str]) -> Value {
     let mut command = support::command(cli_binary());
-    let result = command
-        .arg("--state-dir")
-        .arg(&f.root)
-        .args(args)
-        .output()
-        .unwrap();
+    if !matches!(
+        args,
+        [
+            "federation",
+            "init" | "keygen" | "admit" | "update" | "roster" | "retire",
+            ..
+        ]
+    ) {
+        command.arg("--state-dir").arg(&f.root);
+    }
+    let result = command.args(args).output().unwrap();
     assert!(
         result.status.success(),
         "{}: {} {}",
@@ -221,10 +226,7 @@ fn disconnected_send_resumes_exactly_one_external_call() {
     let message = receipt["message_id"].as_str().unwrap();
     let request = json!({"op":"message_result","message_id":message});
     assert_eq!(a.ok(request.clone())["outcome"], "pending");
-    assert_eq!(
-        a.ok(json!({"op":"messages","target":target}))["messages"][0]["id"],
-        message
-    );
+    remote_receipts(&a, &target, message);
     a.shutdown();
     b.start();
     a.start();
@@ -943,5 +945,128 @@ fn snapshots_cross_nodes_only_with_both_grants_and_replay_without_the_source() {
     for rejected in [&manual, &quota] {
         let state = a.ok(json!({"op":"message_result","message_id":rejected["message_id"]}));
         assert_eq!(state["outcome"], "cancelled", "{state}");
+    }
+}
+
+fn remote_receipts(a: &Harness, target: &str, message: &str) {
+    assert_eq!(
+        a.ok(json!({"op":"messages","target":target}))["messages"][0]["id"],
+        message
+    );
+    let page = ctl(a, &["messages", target, "--limit", "20"]);
+    assert_eq!(page["messages"][0]["id"], message);
+    assert_eq!(
+        a.ok(json!({"op":"messages","target":target,"before":null})),
+        page
+    );
+
+    for (request, field) in [
+        (
+            json!({"op":"messages","target":target,"before":"bad"}),
+            "/before",
+        ),
+        (
+            json!({"op":"messages","target":target,"limit":201}),
+            "/limit",
+        ),
+        (json!({"op":"agents","limit":201}), "/limit"),
+        (json!({"op":"agents","after":1}), "/after"),
+        (json!({"op":"agents","after":0,"node":"beta"}), "/after"),
+        (json!({"op":"agents","node":"unknown"}), "/node"),
+        (
+            json!({"op":"send","target":target,"delay_second":4,"body":"typo"}),
+            "/op",
+        ),
+        (
+            json!({"op":"send","target":target,"delay_seconds":4,"body":"late"}),
+            "/delay_seconds",
+        ),
+    ] {
+        let value = a.call(request);
+        assert_eq!(value["error"]["field"], field, "{value}");
+    }
+}
+
+#[test]
+fn malformed_federation_options_never_create_the_state_root() {
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    let root = tmp.path().join("absent");
+    let state = root.to_str().unwrap();
+    for (args, field) in [
+        (
+            vec![
+                "--state-dir",
+                state,
+                "federation",
+                "join",
+                "--identity",
+                "absent",
+                "--roster",
+                "absent",
+                "--authority-key",
+                "PRIVATE",
+            ],
+            "--authority-key",
+        ),
+        (
+            vec![
+                "--state-dir",
+                state,
+                "federation",
+                "skip",
+                "--message",
+                "PRIVATE",
+            ],
+            "--message",
+        ),
+        (
+            vec![
+                "--state-dir",
+                state,
+                "federation",
+                "export",
+                "--agent",
+                "PRIVATE",
+                "--to",
+                "master",
+            ],
+            "--agent",
+        ),
+        (
+            vec![
+                "federation",
+                "admit",
+                "--authority",
+                state,
+                "--alias",
+                "node",
+                "--address",
+                "0.0.0.0:0",
+                "--certificate",
+                "PRIVATE",
+            ],
+            "--address",
+        ),
+        (
+            vec![
+                "federation",
+                "update",
+                "--authority",
+                state,
+                "--slot",
+                "1",
+                "--certificate",
+                "PRIVATE",
+            ],
+            "--certificate",
+        ),
+    ] {
+        let output = support::command(cli_binary()).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["error"]["field"], field, "{value}");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("PRIVATE"));
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("PRIVATE"));
+        assert!(!root.exists());
     }
 }

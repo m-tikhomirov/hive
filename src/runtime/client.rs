@@ -16,7 +16,8 @@ mod protocol;
 pub(in crate::runtime) fn admit_request(version: u32, request: &api::Request) -> Result<()> {
     if version < 3
         && (matches!(request,api::Request::Agents(a) if !a.node.is_missing() || !a.directory_after.is_missing())
-            || matches!(request,api::Request::Spawn(a) if !a.node.is_missing() || !a.project.is_missing()))
+            || matches!(request,api::Request::Spawn(a) if !a.node.is_missing() || !a.project.is_missing())
+            || matches!(request, api::Request::Batch(a) if a.operations.get().is_some_and(|items| items.iter().any(api::BatchItem::requires_v3))))
     {
         return Err(crate::federation::requires_v3());
     }
@@ -93,7 +94,10 @@ impl<'a> Client<'a> {
             return Ok(reply);
         }
         match self.negotiate()? {
-            protocol::Selection::Use(version) => self.exchange(version, id, &raw),
+            protocol::Selection::Use(version) => {
+                admit_request(version, &request)?;
+                self.exchange(version, id, &raw)
+            }
             protocol::Selection::Refused(reply) => Ok(reply),
         }
     }
@@ -127,6 +131,7 @@ impl<'a> Client<'a> {
                 protocol::Selection::Refused(reply) => return Ok(reply),
             },
         };
+        admit_request(version, args)?;
         let (line, value) = self.receive(version, id, args).or_else(|error| {
             tracing::warn!(name: "gc.transport_retry",
                  error = &error as &(dyn std::error::Error + 'static),
@@ -401,4 +406,22 @@ fn live_contract(protocol: u32, path: &str) {
         path,
         &serde_json::json!({"requests": requests, "replies": replies}),
     );
+}
+
+#[test]
+fn negotiated_mutations_never_drop_remote_destinations() {
+    let remote = serde_json::json!({"op":"spawn","node":"beta","project":"api","cwd":"/valid","request_id":"k","body":"review"});
+    for raw in [
+        remote.clone(),
+        serde_json::json!({"op":"batch","operations":[remote]}),
+    ] {
+        let args = api::RequestEnvelope::new(raw);
+        for version in [1, 2] {
+            assert_eq!(
+                admit_request(version, &args.request).unwrap_err().code(),
+                "incompatible_protocol"
+            );
+        }
+        admit_request(3, &args.request).unwrap();
+    }
 }

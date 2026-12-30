@@ -473,11 +473,6 @@ impl Shared {
         let Request::Send(args) = &request.request else {
             return Err(invalid());
         };
-        if !matches!(args.delivery_mode()?, None | Some(DeliveryMode::NextTurn))
-            || !args.delay_seconds.is_missing()
-        {
-            return Err(invalid());
-        }
         let text = args.body.required(Op::Send, "/body")?.to_owned();
         let paths = args
             .attachments

@@ -8,7 +8,6 @@ use super::{
 use crate::error::Result;
 use crate::runtime::api::InputContext as Op;
 use api::pagination::{bytes, number, rows};
-use serde_json::Value;
 
 #[derive(Clone)]
 pub(super) struct VerificationContext {
@@ -108,10 +107,7 @@ pub(super) fn dispatch(
         Request::Messages(args) => queries
             .messages(
                 args.target.required(Op::Messages, "/target")?,
-                match &args.before {
-                    api::Input::Missing | api::Input::Invalid(Value::Null) => None,
-                    value => Some(number(value, 0, "/before").map_err(page_error)?),
-                },
+                api::pagination::before(&args.before).map_err(page_error)?,
                 rows(number(&args.limit, HISTORY_PAGE_ROWS, "/limit").map_err(page_error)?)
                     .map_err(page_error)?,
             )

@@ -25,6 +25,17 @@ pub struct Violation {
     expected: String,
 }
 impl Violation {
+    /// Construct a value violation using only a public, static expectation.
+    pub fn invalid(expected: &'static str) -> Self {
+        violation(Code::InvalidValue, expected)
+    }
+
+    #[must_use]
+    pub fn with_expected(mut self, expected: &'static str) -> Self {
+        self.expected = expected.into();
+        self
+    }
+
     pub fn code(&self) -> Code {
         self.code
     }

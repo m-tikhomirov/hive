@@ -105,6 +105,25 @@ impl RequestEnvelope {
         self.control_protocol = protocol;
         self
     }
+    /// Called on a fresh remote request only, after replay resolution.
+    pub(in crate::runtime) fn remote_fields(
+        &self,
+        context: super::InputContext,
+        allowed: &[&str],
+    ) -> Result<()> {
+        if !self.raw.as_object().is_some_and(|fields| {
+            fields.keys().all(|name| {
+                matches!(name.as_str(), "op" | "request_id") || allowed.contains(&name.as_str())
+            })
+        }) {
+            return Err(context.error(
+                hive_input::Code::UnknownArgument,
+                "/op",
+                "only documented fields for this remote operation",
+            ));
+        }
+        Ok(())
+    }
     pub(in crate::runtime) fn into_raw(self) -> Value {
         self.raw
     }
@@ -129,6 +148,12 @@ pub(crate) struct BatchOperation {
 }
 
 impl BatchItem {
+    // Inspect only destination selectors here. Batch items are validated
+    // sequentially by the daemon after protocol negotiation.
+    pub(crate) fn requires_v3(&self) -> bool {
+        self.0.get("node").is_some() || self.0.get("project").is_some()
+    }
+
     pub(crate) fn operation_for(&self, envelope: &RequestEnvelope) -> Result<BatchOperation> {
         let mut operation = self.operation()?;
         operation.request.control_protocol = envelope.control_protocol;

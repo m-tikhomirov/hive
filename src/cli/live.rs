@@ -114,6 +114,12 @@ fn emit(output: &mut impl Write, value: &Value) -> std::result::Result<bool, Err
     }
 }
 
+pub(super) fn remote_unsupported() -> Error {
+    Error::unsupported_operation(
+        "Live cursors are local. Use hivectl read AGENT_ID --follow or hivectl attach AGENT_ID for a remote agent.",
+    )
+}
+
 fn attach(root: &Path, args: &Live, output: &mut impl Write) -> Result<Step> {
     loop {
         match call(root, &args.request())? {
@@ -121,6 +127,9 @@ fn attach(root: &Path, args: &Live, output: &mut impl Write) -> Result<Step> {
             Reply::Failed(failure) => return Ok(Step::Stop(Some(failure))),
             Reply::Value(value) => {
                 let metadata: super::views::AttachMetadata<'_> = super::views::read(&value);
+                if metadata.live["remote"] == true && metadata.live["agent_id"] == args.target {
+                    return Err(remote_unsupported());
+                }
                 let live = cursor(&metadata.live)?
                     .ok_or_else(|| Error::daemon_protocol_error("Attach returned no cursor."))?;
                 return Ok(match emit(output, &value) {

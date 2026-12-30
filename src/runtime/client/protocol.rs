@@ -198,6 +198,29 @@ mod tests {
     }
 
     #[test]
+    fn remote_mutations_never_reach_negotiated_older_daemons() {
+        let remote = json!({"op":"spawn","node":"beta","project":"api","role":"reviewer","cwd":"/tmp","request_id":"k","body":"review"});
+        for raw in [remote.clone(), json!({"op":"batch","operations":[remote]})] {
+            for (version, refusal) in [
+                (1, legacy_error()),
+                (
+                    2,
+                    json!({"error":{"code":"incompatible_protocol","message":
+                "Unsupported control protocol. Hive 0.2.1 supports 1 through 2; update the CLI or daemon to a compatible build."}}),
+                ),
+            ] {
+                let requests = serve(vec![Some(refusal), Some(ping(version))], |client| {
+                    assert_eq!(
+                        client.request("mutation", &raw).unwrap_err().code(),
+                        "incompatible_protocol"
+                    );
+                });
+                assert!(requests.iter().all(|v| v["args"]["op"] == "ping"));
+            }
+        }
+    }
+
+    #[test]
     fn directory_arguments_are_never_downgraded() {
         for raw in [
             json!({"op":"agents","node":"beta"}),

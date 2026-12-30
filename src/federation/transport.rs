@@ -4,7 +4,7 @@ use super::Attempts;
 use super::{
     Error, Result,
     authority::{Member, Roster},
-    binary, decode, denied, encode,
+    binary, denied, encode,
     enrollment::Key,
     invalid,
 };
@@ -731,7 +731,20 @@ async fn send(
         .map_err(Error::state_io_from)?;
     stream.flush().await.map_err(Error::state_io_from)
 }
-async fn receive<T: serde::de::DeserializeOwned>(
+// Strict versioned frames use named objects at every depth, except actual
+// tuples. Serde alone accepts positional arrays for named structs.
+fn wire_record<T: serde::de::DeserializeOwned + Serialize>(bytes: &[u8]) -> Result<T> {
+    let raw = hive_input::decode::json_value(bytes).map_err(|e| invalid().with_source(e))?;
+    let parsed = T::deserialize(&raw).map_err(|e| invalid().with_source(e))?;
+    if !raw.is_object()
+        || serde_json::to_value(&parsed).map_err(|e| invalid().with_source(e))? != raw
+    {
+        return Err(invalid());
+    }
+    Ok(parsed)
+}
+
+async fn receive<T: serde::de::DeserializeOwned + Serialize>(
     stream: &mut (impl tokio::io::AsyncRead + Unpin),
     limit: usize,
 ) -> Result<T> {
@@ -745,7 +758,7 @@ async fn receive<T: serde::de::DeserializeOwned>(
         .read_exact(&mut bytes)
         .await
         .map_err(Error::state_io_from)?;
-    decode(&bytes)
+    wire_record(&bytes)
 }
 
 #[cfg(test)]
@@ -902,4 +915,17 @@ fn rebind_is_not_recovery_after_an_accept_error() {
     listener.failed("bind", &denied());
     listener.recovered(false);
     assert_eq!(listener.attempts.count, 0);
+}
+
+#[test]
+fn frames_require_unique_keys_and_nested_named_objects() {
+    let raw = serde_json::json!({"type":"traffic","receipt":null,"confirmation":null,"answer":null,
+        "envelope":{"key":{"seq":1,"id":format!("dh1.{}.2.m.1","a".repeat(32)),"digest":"x"},"letter":null},
+        "outcome":null,"lookup":null});
+    wire_record::<Frame>(&encode(&raw).unwrap()).unwrap();
+    let mut array = raw.clone();
+    array["envelope"]["key"] = serde_json::json!([1, raw["envelope"]["key"]["id"], "x"]);
+    assert!(wire_record::<Frame>(&encode(&array).unwrap()).is_err());
+    let duplicate = raw.to_string().replace("\"seq\":1", "\"seq\":2,\"seq\":1");
+    assert!(wire_record::<Frame>(duplicate.as_bytes()).is_err());
 }

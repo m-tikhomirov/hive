@@ -54,6 +54,9 @@ pub(super) fn field(request: &Request, error: &hive_input::InputError) -> Option
         (Request::Agents(_) | Request::Read(_), "/after") => "--after",
         (Request::Messages(_), "/before") => "--before",
         (Request::Output(_), "/offset") => "--offset",
+        (Request::Agents(_) | Request::Spawn(_), "/node") => "--node",
+        (Request::Agents(_), "/directory_after") => "--directory-after",
+        (Request::Spawn(_), "/project") => "--project",
         (Request::Agents(_), "/parent") => "--parent",
         (Request::Agents(_), "/stalled_seconds") => "--stalled",
         (

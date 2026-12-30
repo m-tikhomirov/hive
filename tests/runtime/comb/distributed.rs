@@ -97,7 +97,7 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
     assert_eq!(offline["error"]["operation_id"], operation);
     assert_eq!(offline["error"]["file_committed"], true);
     let late = "components/later";
-    let missing = json!({"comb_id":id,"slug":late,"text":"Arrived","source":"commit:late","request_id":"later","run":null});
+    let missing = json!({"comb_id":id,"slug":late,"text":"Arrived","source":"commit:late","request_id":"later"});
     let never_sent = hosted(&a, &agent, "comb_append", missing.clone(), false);
     assert_eq!(never_sent["error"]["file_committed"], false, "{never_sent}");
     assert_eq!(never_sent["error"]["code"], "comb_unavailable");
@@ -195,7 +195,7 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
         &a,
         &agent,
         "comb_put",
-        json!({"comb_id":id,"slug":late,"markdown":"---\ntitle: Later\n---\nCreated", "request_id":"new","expected_hash":null}),
+        json!({"comb_id":id,"slug":late,"markdown":"---\ntitle: Later\n---\nCreated", "request_id":"new"}),
     );
     let now = remote_tool(&a, &agent, "comb_append", missing);
     assert_eq!(now["operation_id"], miss["error"]["operation_id"]);

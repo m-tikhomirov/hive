@@ -20,6 +20,14 @@ pub(in crate::runtime) struct Export {
     pub paths: Vec<PathBuf>,
 }
 
+fn bad_source() -> crate::error::Error {
+    crate::runtime::api::InputContext::Send.error(
+        hive_input::Code::InvalidFile,
+        "/attachments",
+        "an unchanged regular file with one link at a canonical path in the authorized export root",
+    )
+}
+
 fn exact(path: &Path) -> Result<()> {
     let canonical = path.canonicalize().map_err(|e| denied().with_source(e))?;
     if canonical.as_os_str() != path.as_os_str()
@@ -33,13 +41,9 @@ fn exact(path: &Path) -> Result<()> {
 }
 
 impl Export {
-    pub(in crate::runtime) fn capture(self) -> Result<(String, Vec<Transfer>)> {
-        exact(&self.root)?;
-        if !self.root.is_dir() || self.paths.is_empty() || self.paths.len() > super::MAX_FILES {
-            return Err(denied());
-        }
+    fn exclusions(&self) -> Result<(files::Exclusions, Vec<(u64, u64)>)> {
         let mut excluded = files::Exclusions::new(&self.private, &self.private)?;
-        for file in self.credentials {
+        for file in &self.credentials {
             excluded.protect(file.parent().ok_or_else(denied)?)?;
             // Also protect the target directory of a configured credential symlink.
             match file.canonicalize() {
@@ -56,6 +60,15 @@ impl Export {
                 Err(e) => return Err(denied().with_source(e)),
             }
         }
+        Ok((excluded, private_files))
+    }
+
+    pub(in crate::runtime) fn capture(self) -> Result<(String, Vec<Transfer>)> {
+        exact(&self.root)?;
+        if !self.root.is_dir() || self.paths.is_empty() || self.paths.len() > super::MAX_FILES {
+            return Err(denied());
+        }
+        let (excluded, private_files) = self.exclusions()?;
         if let Some(path) = &self.workspace {
             exact(path)?;
         }
@@ -70,8 +83,9 @@ impl Export {
             {
                 return Err(denied());
             }
-            exact(&path)?;
-            let mut source = files::SourceFile::open(&path, &excluded)?;
+            exact(&path).map_err(|e| bad_source().with_source(e))?;
+            let mut source = files::SourceFile::open(&path, &excluded)
+                .map_err(|e| bad_source().with_source(e))?;
             let meta = source
                 .file
                 .metadata()
@@ -79,10 +93,18 @@ impl Export {
             if source.path.as_os_str() != path.as_os_str()
                 || self.configs.contains(&path)
                 || private_files.contains(&(meta.dev(), meta.ino()))
-                || meta.nlink() != 1
-                || meta.len() > crate::convert::usize_u64(left)
             {
                 return Err(denied());
+            }
+            if meta.nlink() != 1 {
+                return Err(bad_source());
+            }
+            if meta.len() > crate::convert::usize_u64(left) {
+                return Err(crate::runtime::api::InputContext::Send.error(
+                    hive_input::Code::OutOfRange,
+                    "/attachments",
+                    "at most 256 KiB total per remote message",
+                ));
             }
             let name = path
                 .file_name()
@@ -94,7 +116,9 @@ impl Export {
                 .file
                 .read_exact(&mut bytes)
                 .map_err(|e| denied().with_source(e))?;
-            source.unchanged()?;
+            source
+                .unchanged()
+                .map_err(|e| bad_source().with_source(e))?;
             if source
                 .file
                 .metadata()

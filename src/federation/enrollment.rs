@@ -5,8 +5,10 @@ use super::{
     damaged, denied, exclusive, invalid, json, load, save, state, transport,
 };
 use super::{encode, files};
+use crate::cli::federation_input as input;
 use crate::sqlite::RuntimeResult as _;
 use base64::Engine as _;
+use hive_input::Code;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{cell::RefCell, os::unix::fs::MetadataExt, sync::Arc};
 
@@ -203,16 +205,108 @@ fn pointer(root: &Path) -> PathBuf {
     root.join("federation/binding.json")
 }
 
-fn join(root: &Path, db: &Connection, dir: &Path, roster: &Path, authority: &str) -> Result<Value> {
-    let _guard = exclusive(dir)?;
-    let key: Key = load(&dir.join("key.json"))?;
-    let signed: Signed = load(roster)?;
-    let list = signed.verify(authority)?;
+fn selected_roster(command: &'static str, roster: &Path) -> Result<Signed> {
+    let bad = || {
+        input(
+            command,
+            "--roster",
+            Code::InvalidFile,
+            "a private mode-0600 signed roster from federation roster",
+        )
+    };
+    let bytes = files::read(roster)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::InvalidData
+                || e.kind() == std::io::ErrorKind::InvalidInput
+                || crate::os::input_path_error(&e)
+            {
+                bad().with_source(e)
+            } else {
+                Error::state_io_from(e)
+            }
+        })?
+        .ok_or_else(bad)?;
+    let signed: Signed = super::parse_record(&bytes).map_err(|e| {
+        if e.code() == "newer_format" {
+            e
+        } else {
+            bad().with_source(e)
+        }
+    })?;
+    let payload = super::binary(&signed.payload).map_err(|e| bad().with_source(e))?;
+    let _: Roster = super::parse_record(&payload).map_err(|e| {
+        if e.code() == "newer_format" {
+            e
+        } else {
+            bad().with_source(e)
+        }
+    })?;
+    if super::binary(&signed.signature)
+        .map_err(|e| bad().with_source(e))?
+        .len()
+        != 64
+    {
+        return Err(bad());
+    }
+    Ok(signed)
+}
+
+fn bad_identity() -> Error {
+    input(
+        "federation join",
+        "--identity",
+        Code::InvalidPath,
+        "a dedicated keygen directory admitted to this roster, outside and separate from the state root",
+    )
+}
+fn join_identity(root: &Path, dir: &Path) -> Result<(PathBuf, PathBuf)> {
+    let directory = files::absolute(dir).map_err(|e| bad_identity().with_source(e))?;
+    let state_path = files::absolute(root).map_err(Error::state_io_from)?;
+    if directory.starts_with(&state_path) || state_path.starts_with(&directory) {
+        return Err(bad_identity());
+    }
+    state::check_path(dir, true).map_err(|e| bad_identity().with_source(e))?;
+    let path = dir.join("key.json");
+    if !path.try_exists().map_err(Error::state_io_from)? {
+        return Err(bad_identity());
+    }
+    Ok((directory, path))
+}
+fn join(root: &Path, dir: &Path, roster: &Path, authority: &str) -> Result<Value> {
+    let signed = selected_roster("federation join", roster)?;
+    let list = signed.verify(authority).map_err(|e| {
+        input(
+            "federation join",
+            "--authority-key",
+            Code::InvalidValue,
+            "the verified key of the authority that signed this roster",
+        )
+        .with_source(e)
+    })?;
+    let (directory, path) = join_identity(root, dir)?;
+    let key: Key = load(&path)?;
     let me = list
         .members
         .iter()
         .find(|m| m.certificate == key.certificate && m.generation == 1 && !m.retired)
-        .ok_or_else(invalid)?;
+        .ok_or_else(bad_identity)?;
+    transport::Mesh::new(&key, list.clone(), me.slot)?;
+    // No state creation or maintenance lock until the selected inputs agree.
+    // Use the verified roster snapshot, and recheck the identity under its lock.
+    let _maintenance = crate::runtime::maintenance_lock(root)?;
+    let _guard = exclusive(dir)?;
+    let locked: Key = load(&path)?;
+    if locked.secret != key.secret
+        || locked.certificate != key.certificate
+        || dir.canonicalize().map_err(Error::state_io_from)? != directory
+    {
+        return Err(damaged());
+    }
+    let path = root.join("runtime/runtime.sqlite");
+    if enrollment_present(root)? && !state::database::check_files(&path)? {
+        return Err(damaged());
+    }
+    let db = &crate::runtime::open_for_enrollment(&path)?;
     if me.operator
         && db
             .query_row("SELECT EXISTS(SELECT 1 FROM agents)", [], |r| {
@@ -232,7 +326,6 @@ fn join(root: &Path, db: &Connection, dir: &Path, roster: &Path, authority: &str
         paused: false,
         fenced: false,
     };
-    transport::Mesh::new(&entry.key, list.clone(), me.slot)?;
     // A retry can finish either side of the root pointer publication.
     if entry.path().try_exists().map_err(Error::state_io_from)? {
         let existing: Anchor = load(&entry.path())?;
@@ -490,6 +583,25 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
     if matches!(cmd, Command::Doctor) {
         return nodes(root);
     }
+    if let Command::Join {
+        identity,
+        roster,
+        authority_key,
+    } = cmd
+    {
+        return join(root, identity, roster, authority_key);
+    }
+    if !enrollment_present(root)? {
+        let path = root.join("runtime/runtime.sqlite");
+        if state::database::check_files(&path)?
+            && has_evidence(&state::database::read_connection(&path)?)?
+        {
+            return Err(damaged());
+        }
+        return Err(Error::unsupported_operation(
+            "This installation is not enrolled. Run hivectl federation join before managing membership.",
+        ));
+    }
     if let Command::Lookup { agent } = cmd {
         let _admission = state::State::new(root.to_owned())?.admission()?;
         let anchor = inspect(root)?.ok_or_else(denied)?;
@@ -501,8 +613,7 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
         return Ok(json!({"agent_id":id}));
     }
     let _guard = crate::runtime::maintenance_lock(root)?;
-    let enrolled = enrollment_present(root)?;
-    if !enrolled && !matches!(cmd, Command::Join { .. }) {
+    if !enrollment_present(root)? {
         return Err(damaged());
     }
     if matches!(cmd, Command::Fence) {
@@ -515,18 +626,10 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
         return view(&anchor);
     }
     let path = root.join("runtime/runtime.sqlite");
-    if enrolled && !state::database::check_files(&path)? {
+    if !state::database::check_files(&path)? {
         return Err(damaged());
     }
     let db = crate::runtime::open_for_enrollment(&path)?;
-    if let Command::Join {
-        identity,
-        roster,
-        authority_key,
-    } = cmd
-    {
-        return join(root, &db, identity, roster, authority_key);
-    }
     let binding: Binding = load(&pointer(root))?;
     let _identity = exclusive(&binding.directory)?;
     let mut anchor = read(root)?;
@@ -616,9 +719,28 @@ fn refresh(
     roster: &Path,
     new_key: Option<&Path>,
 ) -> Result<()> {
-    let signed: Signed = load(roster)?;
-    let updated = signed.verify(&binding.authority)?;
+    let signed = selected_roster("federation refresh", roster)?;
+    let updated = signed.verify(&binding.authority).map_err(|e| {
+        input(
+            "federation refresh",
+            "--roster",
+            Code::InvalidFile,
+            "a roster signed by the enrolled authority",
+        )
+        .with_source(e)
+    })?;
     let old = anchor.roster()?;
+    if updated.federation == old.federation
+        && (updated.revision < old.revision
+            || (updated.revision == old.revision && signed.payload == anchor.signed.payload))
+    {
+        return Err(input(
+            "federation refresh",
+            "--roster",
+            Code::InvalidValue,
+            "a newer signed roster revision than the installed one",
+        ));
+    }
     if updated.revision <= old.revision
         || updated.federation != old.federation
         || updated.members.len() < old.members.len()

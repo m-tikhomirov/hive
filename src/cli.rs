@@ -393,6 +393,17 @@ impl Command {
     }
 }
 
+pub(crate) fn federation_input(
+    command: &'static str,
+    field: &'static str,
+    code: hive_input::Code,
+    expected: &str,
+) -> Error {
+    input::Context::new(command, field)
+        .invalid(code, "Invalid federation arguments.", expected)
+        .error
+}
+
 struct CommandOutcome {
     value: serde_json::Value,
     success: bool,

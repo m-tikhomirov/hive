@@ -1,5 +1,5 @@
 //! Runtime state ownership, operations and agent lifecycle transitions.
-mod approvals;
+pub(super) mod approvals;
 mod control;
 mod messaging;
 mod spawn;

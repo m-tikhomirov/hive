@@ -100,7 +100,19 @@ impl Follower {
             let detail = match &progress.approval {
                 Some(id) => {
                     match self.read(&observe::value(Observation::Approval { approval_id: id })) {
-                        Outcome::Ok(reply) => Some(views::read::<Detail>(&reply).approval),
+                        Outcome::Ok(reply) => {
+                            let approval = views::read::<Detail>(&reply).approval;
+                            if self.target.starts_with("dh1.")
+                                && (approval["id"] != *id || approval["agent_id"] != self.target)
+                            {
+                                return self.send(problem(Outcome::Failed {
+                                    code: ErrorCode::DaemonProtocol,
+                                    message: "Approval does not match the attached agent.".into(),
+                                    reply: Value::Null,
+                                }));
+                            }
+                            Some(approval)
+                        }
                         // Keep the previous card; the next reply fetches it again.
                         Outcome::Transport
                         | Outcome::Failed {

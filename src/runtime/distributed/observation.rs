@@ -280,12 +280,24 @@ impl Scope<'_> {
         match request {
             Request::Send(_) if id.kind == Kind::Agent => Ok(Action::Send(id)),
             Request::Messages(a) if id.kind == Kind::Agent => {
-                let before = number(&a.before, i64::MAX as u64, "/before")?;
-                let limit = rows(number(&a.limit, 100, "/limit")?)?;
+                let before = crate::runtime::api::pagination::before(&a.before)
+                    .map_err(|e| e.for_request(request))?
+                    .unwrap_or(i64::MAX as u64);
+                let limit = number(&a.limit, 100, "/limit")
+                    .and_then(rows)
+                    .map_err(|e| e.for_request(request))?;
                 self.history(
                     caller.name(),
                     &id,
-                    i64::try_from(before).map_err(|e| invalid().with_source(e))?,
+                    i64::try_from(before).map_err(|e| {
+                        Op::Messages
+                            .error(
+                                hive_input::Code::OutOfRange,
+                                "/before",
+                                "a message cursor no larger than 9223372036854775807",
+                            )
+                            .with_source(e)
+                    })?,
                     limit,
                 )
                 .map(Action::History)
@@ -293,8 +305,10 @@ impl Scope<'_> {
             Request::Output(a) if id.kind == Kind::Artifact && caller.is_human() => {
                 Ok(Action::Range(
                     id,
-                    number(&a.offset, 0, "/offset")?,
-                    bytes(number(&a.limit, 65536, "/limit")?)?,
+                    number(&a.offset, 0, "/offset").map_err(|e| e.for_request(request))?,
+                    number(&a.limit, 65536, "/limit")
+                        .and_then(bytes)
+                        .map_err(|e| e.for_request(request))?,
                 ))
             }
             _ => Err(denied()),

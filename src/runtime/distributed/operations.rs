@@ -16,6 +16,7 @@ use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 mod origin;
 mod owner;
+mod received;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -48,6 +49,11 @@ fn busy() -> Error {
 impl Shared {
     pub(super) async fn rpc(&self, peer: i64, op: Operation) -> Result<Reply> {
         let may_commit = matches!(op, Operation::Apply { .. } | Operation::Seal { .. });
+        let read = if may_commit || matches!(op, Operation::Prepare { .. }) {
+            None
+        } else {
+            Some(op.clone())
+        };
         match self
             .probe(
                 peer,
@@ -58,7 +64,11 @@ impl Shared {
             .await
         {
             Some(Answer::Operation(reply)) => match *reply {
-                Reply::ClosedApproval => Err(Error::approval_closed(
+                Reply::View { value } if !may_commit => {
+                    received::check(read.as_ref().ok_or_else(denied)?, &value)?;
+                    Ok(Reply::View { value })
+                }
+                Reply::ClosedApproval if !may_commit => Err(Error::approval_closed(
                     "This approval is no longer pending.",
                 )),
                 result => Ok(result),
@@ -268,6 +278,9 @@ impl Refusal {
         match error.code() {
             "no_active_turn" => Self::NoTurn,
             "invalid_response" => Self::InvalidResponse,
+            _ if matches!(error, Error::Input { input, .. } if matches!(input.field(), "/action"|"/reason"|"/content")) => {
+                Self::InvalidResponse
+            }
             "approval_closed" => Self::Closed,
             "agent_busy" => Self::Busy,
             "agent_releasing" => Self::Releasing,

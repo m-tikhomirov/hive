@@ -246,7 +246,7 @@ impl Shared {
                             .remove("request_id");
                     }
                     if crate::runtime::api::encoded_len(&call) > 65536 {
-                        return Err(invalid());
+                        return Err(crate::error::Error::invalid_request("Remote Comb requests are limited to 64 KiB including the envelope. Shorten the text."));
                     }
                     Ok((call, allowed))
                 })
@@ -392,10 +392,7 @@ fn parse_remote(name: &str, args: &mut Value) -> comb::Result<(Right, Id, Option
             "Remote search cannot include a graph report.",
         ),
     ] {
-        if disabled
-            && let Some(v) = args.as_object_mut().and_then(|m| m.remove(field))
-            && !v.is_null()
-        {
+        if disabled && args.get(field).is_some() {
             return Err(comb::Error::new("invalid_request", message));
         }
     }
@@ -516,4 +513,18 @@ fn refusal_releases_one_attempt_and_preserves_failed_accounting() {
     assert_eq!(release_remote(&db, "o").unwrap(), 0);
     assert!(local.release(&db).is_err());
     assert!(release_remote(&db, "o").is_err());
+}
+
+#[test]
+fn remote_disabled_fields_cannot_be_removed_by_sending_null() {
+    for (name, field) in [
+        ("comb_get", "run"),
+        ("comb_put", "expected_hash"),
+        ("comb_search", "graph"),
+    ] {
+        let mut args = json!({"comb_id":format!("dh1.{}.1.c.7","a".repeat(32)),"slug":"notes/example",field:null});
+        let error = parse_remote(name, &mut args).unwrap_err();
+        assert_eq!(json!(error)["code"], "invalid_request");
+        assert!(args.get(field).is_some());
+    }
 }

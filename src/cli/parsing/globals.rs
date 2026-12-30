@@ -81,7 +81,17 @@ pub(in crate::cli) fn consumes(path: &str, argument: &str) -> bool {
                         | "tui"
                 )
         }
-        "state_dir" => !matches!(path, "version" | "config check"),
+        "state_dir" => !matches!(
+            path,
+            "version"
+                | "config check"
+                | "federation init"
+                | "federation keygen"
+                | "federation admit"
+                | "federation update"
+                | "federation retire"
+                | "federation roster"
+        ),
         "codex_bin" | "claude_bin" | "agy_bin" => {
             auth_probe
                 || matches!(

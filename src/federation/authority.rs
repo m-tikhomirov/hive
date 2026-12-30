@@ -30,7 +30,7 @@ pub(crate) enum Command {
         #[arg(long)]
         authority: PathBuf,
         /// Unique node name of 1 to 63 ASCII letters, digits or hyphens.
-        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        #[arg(long,value_parser=id::alias)]
         alias: String,
         /// Reachable IP address and nonzero port on the private network.
         #[arg(long)]
@@ -43,6 +43,7 @@ pub(crate) enum Command {
         operator: bool,
     },
     /// Rename a node, change its address or rotate its key.
+    #[command(group(clap::ArgGroup::new("change").args(["alias","address","certificate"]).required(true).multiple(true)))]
     Update {
         /// Private offline membership ledger directory.
         #[arg(long)]
@@ -54,7 +55,7 @@ pub(crate) enum Command {
         #[arg(long)]
         address: Option<SocketAddr>,
         /// Replacement display alias. Stable references retain the numeric slot.
-        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        #[arg(long,value_parser=id::alias)]
         alias: Option<String>,
         /// Public certificate returned by keygen on this installation.
         #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
@@ -112,16 +113,16 @@ pub(crate) enum Command {
     /// Permanently retire an exported Comb ID.
     RetireComb {
         /// Qualified Comb ID issued by this installation.
-        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        #[arg(long,value_parser=id::comb)]
         comb_id: String,
     },
     /// Share one local agent with a peer or withdraw that grant while stopped.
     Export {
         /// Qualified ID of a local agent from the agent directory.
-        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        #[arg(long,value_parser=id::export_agent)]
         agent: String,
         /// Alias of the peer entitled to discover and contact this agent.
-        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        #[arg(long,value_parser=id::alias)]
         to: String,
         /// Remove this export and its messaging rights.
         #[arg(long)]
@@ -130,7 +131,7 @@ pub(crate) enum Command {
     /// Skip an outstanding stream head by its qualified message ID while stopped.
     Skip {
         /// Origin-issued ID of the oldest pending message on this stream.
-        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        #[arg(long,value_parser=id::message)]
         message: String,
     },
     /// Translate one historical local UUID into a qualified local agent ID.
@@ -191,15 +192,8 @@ impl Roster {
         for (i, m) in self.members.iter().enumerate() {
             if usize::try_from(m.slot) != Ok(i + 1)
                 || m.generation == 0
-                || m.alias.is_empty()
-                || m.alias.len() > 63
-                || !m
-                    .alias
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                || m.address.port() == 0
-                || m.address.ip().is_unspecified()
-                || m.address.ip().is_multicast()
+                || !id::valid_alias(&m.alias)
+                || !valid_address(&m.address)
                 || !keys.insert(super::transport::public_key(&m.certificate)?)
                 || (!m.retired && (!names.insert(&m.alias) || !addresses.insert(m.address)))
             {
@@ -304,6 +298,9 @@ impl Ledger {
                     ..
                 } = cmd
                 {
+                    if alias.is_none() && address.is_none() && certificate.is_none() {
+                        return Err(invalid());
+                    }
                     if let Some(name) = alias {
                         m.alias.clone_from(name);
                     }
@@ -340,7 +337,89 @@ fn authority(dir: &Path) -> Result<(Lock, PathBuf)> {
     let lock = exclusive(dir)?;
     Ok((lock, dir.join("authority.json")))
 }
+fn valid_address(a: &SocketAddr) -> bool {
+    let ip = a.ip().to_canonical();
+    a.port() != 0
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && !matches!(ip, std::net::IpAddr::V4(ip) if ip.is_broadcast())
+}
+
+impl Command {
+    pub(crate) fn offline(&self) -> bool {
+        matches!(
+            self,
+            Self::Init { .. }
+                | Self::Keygen { .. }
+                | Self::Admit { .. }
+                | Self::Update { .. }
+                | Self::Retire { .. }
+                | Self::Roster { .. }
+        )
+    }
+    fn validate(&self) -> Result<()> {
+        use crate::cli::federation_input as input;
+        use hive_input::Code;
+        let (command, address, cert) = match self {
+            Self::Admit {
+                address,
+                certificate,
+                ..
+            } => ("federation admit", Some(address), Some(certificate)),
+            Self::Update {
+                address,
+                alias,
+                certificate,
+                ..
+            } => {
+                if address.is_none() && alias.is_none() && certificate.is_none() {
+                    return Err(input(
+                        "federation update",
+                        "--alias",
+                        Code::MissingArgument,
+                        "provide --alias, --address or --certificate",
+                    ));
+                }
+                ("federation update", address.as_ref(), certificate.as_ref())
+            }
+            Self::Join { authority_key, .. } => {
+                if !B64.decode(authority_key).is_ok_and(|key| key.len() == 32) {
+                    return Err(input(
+                        "federation join",
+                        "--authority-key",
+                        Code::InvalidValue,
+                        "the Base64-encoded 32-byte authority key from federation init",
+                    ));
+                }
+                return Ok(());
+            }
+            _ => return Ok(()),
+        };
+        if address.is_some_and(|addr| !valid_address(addr)) {
+            return Err(input(
+                command,
+                "--address",
+                Code::InvalidValue,
+                "a specific unicast IP address and a port from 1 to 65535",
+            ));
+        }
+        if let Some(cert) = cert {
+            super::transport::validate_certificate(cert).map_err(|e| {
+                input(
+                    command,
+                    "--certificate",
+                    Code::InvalidValue,
+                    "the public certificate from federation keygen",
+                )
+                .with_source(e)
+            })?;
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn command(root: &Path, cmd: &Command) -> Result<Value> {
+    cmd.validate()?;
     match cmd {
         Command::Init { authority: dir } => {
             let _guard = super::prepare_private(dir)?;

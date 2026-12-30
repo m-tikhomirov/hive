@@ -328,6 +328,40 @@ fn answer_body(
     Ok(body)
 }
 
+/// Validate the answer before reserving a remote operation. Only the
+/// authorized owner can match the specific outstanding form.
+pub(in crate::runtime) fn check_response(args: &api::RespondArgs) -> Result<ApprovalAction> {
+    let action = response_action(args)?;
+    response_reason(action, &args.reason)?;
+    match &args.content {
+        Input::Missing => {}
+        _ if action != ApprovalAction::Accept => {
+            return Err(ApprovalInput::Respond.error(
+                Code::ConflictingArguments,
+                "/content",
+                "omit content unless action is accept",
+            ));
+        }
+        Input::Valid(value) if value.is_object() => {
+            if api::encoded_len(value) > approvals::RESPONSE_BYTES {
+                return Err(ApprovalInput::Respond.error(
+                    Code::OutOfRange,
+                    "/content",
+                    "at most 61440 serialized JSON bytes",
+                ));
+            }
+        }
+        _ => {
+            return Err(ApprovalInput::Respond.error(
+                Code::InvalidValue,
+                "/content",
+                "a JSON object matching the pending approval form",
+            ));
+        }
+    }
+    Ok(action)
+}
+
 fn response_action(args: &api::RespondArgs) -> Result<ApprovalAction> {
     args.action.copied().ok_or_else(|| {
         ApprovalInput::Respond.error(
