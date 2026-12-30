@@ -494,7 +494,7 @@ Comb's bundled llama-server are selected through Comb itself, with
 services, Comb reachability/backfill and bundled/installed skill copies. It
 prints a JSON report with repair commands and a stderr summary; error checks
 produce an unsuccessful exit. `hivectl version` prints one text line with the package
-version and build variant, for example `Hive 0.2.0 (comb)`. `hivectl version --json`
+version and build variant, for example `Hive 0.3.0 (comb)`. `hivectl version --json`
 reports `product`, `product_version`, `commit` and `compiled_features` as JSON.
 `commit` is the checkout HEAD captured during compilation, or `null` for an archive
 without Git; it does not certify an unmodified checkout. Both forms
@@ -698,7 +698,13 @@ private identity directory outside backups and a reachable, specific address
 on your private network. Keep the signing authority on an offline account.
 Use new, empty directories for the signing authority and each key. Hive excludes
 these private directories from file attachments. Never share them. Transfer only the public certificate,
-authority verification key and signed roster. Keep record files mode 0600.
+authority verification key and signed roster. Write each roster to a new
+filename in an existing directory you own. Keep record files mode 0600.
+
+For Tailscale, use each machine’s stable private IP address in `--address`.
+Each peer needs a direct route to the other peer’s chosen TCP port. Hive checks
+the signed roster and authenticates the peer on the connection. SSH is optional
+for copying the public files. Never copy a private node key to another machine.
 
 The authority issues up to 96 slots including retired ones. Never restore it
 from an older copy. If the ledger is lost or rolled back, stop admissions,

@@ -25,6 +25,11 @@ pub const STATE: Entry = Entry {
             number: 2,
             fingerprint: "212432b13ae7cb63f993ba2d1bf780d198546eb2acf6173456057e88cd5cce2d",
         },
+        Released {
+            product_version: "0.3.0",
+            number: 3,
+            fingerprint: "47885bab73e53f0d508c5b239e4a84537205345ef88a2b7bb68655feaa88d142",
+        },
     ],
 };
 pub const SHELL: Entry = Entry {
@@ -45,6 +50,11 @@ pub const SHELL: Entry = Entry {
         },
         Released {
             product_version: "0.2.1",
+            number: 1,
+            fingerprint: "b7f35d9daff4bed6b351e83d1ebd9213bbe7594aa04b2591beb2216f37539bc7",
+        },
+        Released {
+            product_version: "0.3.0",
             number: 1,
             fingerprint: "b7f35d9daff4bed6b351e83d1ebd9213bbe7594aa04b2591beb2216f37539bc7",
         },
@@ -70,6 +80,11 @@ pub const CONTROL: Entry = Entry {
             product_version: "0.2.1",
             number: 2,
             fingerprint: "ffaafcff4f5c0ef4f3a6de9621aad24bb721ffd682d18d29f81f940f1e37c255",
+        },
+        Released {
+            product_version: "0.3.0",
+            number: 3,
+            fingerprint: "654b1bfa7f925489c2c3c2fd931f997f334a946636e73619bb36fdbd2a6ec85a",
         },
     ],
 };
@@ -144,6 +159,11 @@ pub const AGENT_CATALOG: Entry = Entry {
             number: 2,
             fingerprint: "0912e0990d38dd63cd5d0a5dd7b904bb1f691d4ed22ee3b265ec6b3268deb1d4",
         },
+        Released {
+            product_version: "0.3.0",
+            number: 3,
+            fingerprint: "1783c54219f0f8646e6f1096faab06865656b1fc0a81cf593de967b81decd8cd",
+        },
     ],
 };
 pub const CONTROL_PROTOCOL: u32 = CONTROL.current;
@@ -170,6 +190,11 @@ pub const COLLECTOR: Entry = Entry {
             number: 1,
             fingerprint: "bfaa8c1d7ddf988855254f748d66bd424f05528a4a7cc5cace04fd0f341dafd0",
         },
+        Released {
+            product_version: "0.3.0",
+            number: 1,
+            fingerprint: "bfaa8c1d7ddf988855254f748d66bd424f05528a4a7cc5cace04fd0f341dafd0",
+        },
     ],
 };
 pub const CONTROLLER_EXPORT: Entry = Entry {
@@ -193,22 +218,43 @@ pub const CONTROLLER_EXPORT: Entry = Entry {
             number: 1,
             fingerprint: "be049fa30c3c9d4f1da820300c53edf260be6f08bcc7ca3639ce7953b75f28a3",
         },
+        Released {
+            product_version: "0.3.0",
+            number: 1,
+            fingerprint: "be049fa30c3c9d4f1da820300c53edf260be6f08bcc7ca3639ce7953b75f28a3",
+        },
     ],
 };
-const fn distributed_format(name: &'static str) -> Entry {
+const fn distributed_format(name: &'static str, fingerprint: &'static str) -> Entry {
     Entry {
         name,
         current: 1,
         minimum: 1,
         maximum: 1,
-        released: &[],
+        released: &[Released {
+            product_version: "0.3.0",
+            number: 1,
+            fingerprint,
+        }],
     }
 }
 pub const FORMATS: &[Entry] = &[
-    distributed_format("federation_authority"),
-    distributed_format("federation_roster"),
-    distributed_format("federation_identity"),
-    distributed_format("peer_protocol"),
+    distributed_format(
+        "federation_authority",
+        "acc98aba357b288daaee9db618dc023ee517e13b8e23b1b93bdf8ebaa9f14317",
+    ),
+    distributed_format(
+        "federation_roster",
+        "9962524288b601216bf7c7bb6d1eee84be8fa222abb929520a1ab767dfda8d98",
+    ),
+    distributed_format(
+        "federation_identity",
+        "36794805198f0c65ac57af2b9dd383c62ca86efb0c72cc32a974d7c25cf73d13",
+    ),
+    distributed_format(
+        "peer_protocol",
+        "75dddcfdb511596d723769cb750ef82624793013465f2bbd26c1263dcc837205",
+    ),
     STATE,
     COLLECTOR,
     CONTROLLER_EXPORT,

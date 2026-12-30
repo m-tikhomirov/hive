@@ -49,7 +49,7 @@ ROOT_FILES = {
 }
 RELEASE_CORPUS = {
     f"compat/{version}/{name}"
-    for version in ("0.1.0", "0.2.0", "0.2.1")
+    for version in ("0.1.0", "0.2.0", "0.2.1", "0.3.0")
     for name in (
         "corpus.json",
         "provider",

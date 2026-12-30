@@ -62,7 +62,7 @@ Use the provider ID in configuration and with `hivectl spawn --provider`.
 
 For source installation and supported systems, see [installation](docs/platforms-and-installation.md).
 For an incompatible state directory, follow [fresh-state setup](docs/platforms-and-installation.md#incompatible-state).
-Upgrading from 0.1.0 requires an offline state upgrade. Follow the [service and state upgrade steps](docs/setup.md#upgrade-and-uninstall).
+Upgrading from Hive 0.1.0 or 0.2.x requires an offline state upgrade. Follow the [service and state upgrade steps](docs/setup.md#upgrade-and-uninstall).
 
 | Part | Install choice | Included capability |
 | --- | --- | --- |
@@ -71,10 +71,10 @@ Upgrading from 0.1.0 requires an offline state upgrade. Follow the [service and 
 | Comb | `--comb` | Standalone knowledge server, text search and HTTP embeddings |
 
 Install Hive for macOS Apple Silicon or Linux arm64. Linux x86_64 archives are
-experimental while notebook acceptance is pending:
+experimental. Both Linux builds require glibc 2.35 or newer.
 
 ```sh
-HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.2.1
+HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.3.0
 curl -fsSLO "$HIVE_RELEASE/install.sh"
 sh install.sh --from "$HIVE_RELEASE" --prefix "$HOME/.local" --comb
 # Core Hive plus standalone Comb:
@@ -136,7 +136,7 @@ batch targeting a held agent is rejected atomically.
 Install the current release with `curl` and follow the setup wizard:
 
 ```sh
-HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.2.1
+HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.3.0
 curl -fsSLO "$HIVE_RELEASE/install.sh"
 sh install.sh --from "$HIVE_RELEASE" --comb
 export PATH="$HOME/.local/bin:$PATH"
@@ -188,7 +188,8 @@ This human viewer also works while the daemon is stopped. See the
 ## Distributed Hive
 
 To discover agents on other machines, [enroll each installation](docs/cli-reference.md#distributed-hive-membership)
-and choose which agents to share with each peer. Run `hivectl nodes` to
+on a private network such as Tailscale. Choose which agents to share with
+each peer. Run `hivectl nodes` to
 check connectivity and `hivectl agents --node linux-03` to see that node’s
 shared agents. Copy the full ID for `hivectl status`. Names can repeat across
 machines. Each agent keeps its own conversation on its home machine.
@@ -201,6 +202,12 @@ shared with your operator. Remote views resume from the last displayed
 event after a disconnect. File sharing is off by default. Both machines
 must [allow the transfer](docs/cli-reference.md#attachments-between-nodes)
 before the recipient can receive a snapshot.
+
+Workers communicate directly. An optional operator node can
+[launch and manage workers or answer approvals](docs/cli-reference.md#remote-projects-and-controls)
+with explicit grants. To let one machine use another’s knowledge, configure
+[remote Comb access](docs/cli-reference.md#an-agent-on-one-node-uses-comb-on-another).
+The Comb service, model and credentials stay on the owner’s machine.
 
 ## Agent settings
 
@@ -470,17 +477,18 @@ Hive relies on each provider’s native execution policy. All hosted agents can 
   0.163.0 in `workspace-write` on macOS was denied by the native sandbox before
   connecting (`EPERM`). Linux socket access remains unverified; do not rely on
   this macOS result as a cross-platform restriction.
-- Visibility is flat. Any hosted agent can message, rename, reconfigure,
-  terminate or spawn any agent through its `hive_*` tools. Parent links record
-  delegation and lifetime, not permissions.
+- Local visibility is flat. Hosted agents can message and control other agents on
+  the same installation. Parent links record delegation and lifetime. Between
+  installations, the owner chooses what to export and which actions to grant.
+  Treat exported conversations, approvals, files and Comb text as disclosures
+  to the receiving machine.
 - Questions and approvals (`hive_ask`) are questions to a human, not a
   permission boundary.
 - Agents on one login share that provider account and its limits.
 - The state directory, its credentials and the control socket are private to
   your user account. Anyone who can act as that user controls every agent.
 
-Restricting which agents may contact each other (isolated graphs) is not
-implemented.
+Hive does not isolate groups of agents within a single installation.
 
 For work that needs unrestricted filesystem, network or Git access:
 

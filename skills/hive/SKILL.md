@@ -2,7 +2,7 @@
 name: hive
 description: Coordinate a team of persistent coding agents through Hive. Use when a task calls for Hive delegation, reviews, messaging, conversation branching, human questions, or management of Hive agents.
 metadata:
-  version: "0.2.1"
+  version: "0.3.0"
   hive-agent-catalog: "3"
 ---
 
@@ -273,10 +273,15 @@ logs or Comb. See [API-key profiles](../../docs/cli-reference.md#api-key-profile
 
 ## Shared project knowledge
 
-Comb tools require an Comb-capable Hive build and a configured binding. Core
+Comb tools require a Comb-capable Hive build and a configured binding. Core
 builds omit these tools and `hive_evidence`; do not try to invoke them. A saved
 agent reported as `held_for_build: "comb"` needs the capable build restored; its
 queued messages remain durable. A call or wait can return `held` immediately.
+
+If `hive_combs` is available, call it with `{}` to see permitted remote
+knowledge roots. Pass the chosen `comb_id` on every remote operation. Omitting
+it selects the local binding. Reuse the same request ID when retrying a write.
+Do not copy credentials or retry a failed remote write against another root.
 
 When the agent has `comb_*` tools, use `comb_search` before relying on project
 knowledge and `comb_get` to inspect the relevant page, sources and verification

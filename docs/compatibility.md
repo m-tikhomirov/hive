@@ -17,8 +17,11 @@ executable bytes. Feature suffixes remain visible in `--version` output.
 
 The JSON also reports owned `formats` and `shared_formats`, including each
 format's current number, supported range and declared-release fingerprints.
-The lists cover 0.1.0, 0.2.0 and 0.2.1. The two 0.2 releases use identical formats and protocols. Hive 0.2.0 declares format 2 for the agent
-state, control protocol and agent tool catalog. The other formats remain at 1.
+Hive 0.1.0 uses state, control protocol and agent tool catalog version 1.
+Hive 0.2.0 and 0.2.1 use version 2 for those three contracts. Hive 0.3.0
+uses version 3 and introduces version 1 of the federation authority, roster,
+identity and peer protocol. Comb formats and its service protocol stay at 1.
+
 State roots have a required `format`
 marker; the runtime database also carries its application identity and format.
 Comb keeps its root marker in `.comb/format`. Connection, collector, service
@@ -60,7 +63,7 @@ replacing an unknown vector-cache format or damaged authoritative root files.
 
 ## Connections and running binaries
 
-This development build introduces control protocol 3 and hosted tool catalog 3
+Hive 0.3.0 introduces control protocol 3 and hosted tool catalog 3
 for Distributed Hive. Protocols 1 and 2 and saved conversations with earlier
 catalogs retain their local namespace. Use protocol 3 to address enrolled agents.
 Hive accepts control protocols 1, 2 and 3. Comb socket requests use protocol 1.

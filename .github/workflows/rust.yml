@@ -31,6 +31,12 @@ jobs:
           - {name: hive-log, package: hive-log, flags: ''}
           - {name: hive-input, package: hive-input, flags: ''}
           - {name: hive-input-clap, package: hive-input, flags: '--features clap'}
+        # A release needs the third native archive set. The ordinary matrix
+        # continues to test both operating systems on every push.
+        include: >-
+          ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.release_cut) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/hive-')))
+            && '[{"os":"ubuntu-22.04-arm","variant":{"name":"hive","package":"hive","flags":""}}]'
+            || '[{}]') }}
     runs-on: ${{ matrix.os }}
     env:
       # Bound concurrent native fixture starts on both CI platforms.
@@ -195,6 +201,10 @@ jobs:
           export HIVE_NATIVE_CLAUDE="$RUNNER_TEMP/hive-native-claude/node_modules/.bin/claude"
           "$HIVE_NATIVE_CLAUDE" --version
           "$HIVE_TEST_RUNNER" env HIVE_NATIVE_CLAUDE="$HIVE_NATIVE_CLAUDE" cargo test --release --locked -p hive --test runtime native_sandbox::claude_sandbox_acceptance_without_authentication -- --ignored --exact --nocapture
+      - name: Eleven-node distributed routing and reconnects
+        if: matrix.variant.name == 'hive' && ((github.event_name == 'workflow_dispatch' && inputs.release_cut) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/hive-')))
+        run: |
+          cargo test --release --locked -p hive --test runtime -- --ignored --exact distributed::mesh::ten_workers_and_operator_exchange_all_routes --nocapture
       - name: Assemble and exercise installed native release parts
         if: matrix.variant.name == 'hive'
         run: |
@@ -206,7 +216,7 @@ jobs:
       - name: Synthetic corpus and checksum-pinned released binary comparisons
         if: matrix.variant.name == 'hive'
         env:
-          RELEASE_CUT: ${{ github.event_name == 'workflow_dispatch' && inputs.release_cut && 'true' || 'false' }}
+          RELEASE_CUT: ${{ ((github.event_name == 'workflow_dispatch' && inputs.release_cut) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/hive-'))) && 'true' || 'false' }}
         run: |
           # The final core build overwrites target/release/hivectl. Use the
           # frozen default Hive and Comb, never a core or test-produced image.
