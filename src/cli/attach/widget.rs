@@ -18,6 +18,14 @@ pub(in crate::cli) struct View {
     commands: Sender<Command>,
 }
 
+impl Drop for View {
+    fn drop(&mut self) {
+        // A queued command may outlive its view, even when the whole
+        // terminal session is closing before the worker receives a reply.
+        self.app.report_pending();
+    }
+}
+
 impl View {
     /// Start following `target`; the first frame shows "Connecting".
     pub(in crate::cli) fn open(root: &Path, target: &str, mode: Mode) -> Self {

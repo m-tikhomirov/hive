@@ -175,3 +175,20 @@ fn without_listed_names_the_commands_show_their_arguments() {
     assert_eq!(app.status, "usage: /effort EFFORT");
     assert!(card_text(&app).is_none());
 }
+
+#[test]
+fn unconfirmed_id_survives_a_new_result_in_narrow_views() {
+    use crate::cli::attach::view;
+    let mut app = app("running", false);
+    let id = "f200ccdc-72c6-4a18-95aa-d1c108be3263";
+    app.done(1, "interrupt", Err(Failure::exhausted(Some(id))));
+    assert!(!app.status.contains(&id[..8]));
+    app.done(2, "send", Ok(views::CommandReply { agent_id: None }));
+    assert_eq!(app.status, "send: ok");
+    for width in [28, 58, 60] {
+        let (lines, _) = view::transcript(app.model.as_ref().unwrap(), width, 100);
+        let shown = lines.iter().map(ToString::to_string).collect::<String>();
+        assert!(shown.contains(id), "{shown}");
+        assert!(shown.contains("interrupt"));
+    }
+}

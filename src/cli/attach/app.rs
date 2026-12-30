@@ -159,7 +159,7 @@ pub(super) struct App {
     /// An open `/model` or `/effort` picker, shown in the card's place.
     picker: Option<Picker>,
     actions: u64,
-    in_flight: Vec<u64>,
+    in_flight: Vec<(u64, Option<String>)>,
     last_esc: Option<Instant>,
     quit_armed: bool,
     /// Tab cycling through the view commands that match `prefix`: the typed
@@ -371,8 +371,23 @@ impl App {
         }
     }
 
+    // These are only the view's own generated UUIDs. The CLI replays
+    // held diagnostics after it restores the terminal.
+    fn unconfirmed(id: &str, phase: &'static str) {
+        tracing::warn!(name:"federation.view_write_unconfirmed",request_id=id,
+            phase=phase,decision="reuse_request_id");
+    }
+
+    pub(super) fn report_pending(&self) {
+        for (_, id) in &self.in_flight {
+            if let Some(id) = id {
+                Self::unconfirmed(id, "view_closed");
+            }
+        }
+    }
+
     fn done(&mut self, action: u64, label: &str, result: Result<views::CommandReply, Failure>) {
-        self.in_flight.retain(|pending| *pending != action);
+        self.in_flight.retain(|(pending, _)| *pending != action);
         self.status = match result {
             Ok(reply) => match reply.agent_id {
                 Some(id) if label == "spawn" || label == "branch" => {
@@ -380,7 +395,17 @@ impl App {
                 }
                 _ => format!("{label}: ok"),
             },
-            Err(error) if error.retry_id.is_some() => format!("{error} ({label})"),
+            Err(error) if error.retry_id.is_some() => {
+                if let Some(id) = &error.retry_id {
+                    Self::unconfirmed(id, "retry_exhausted");
+                }
+                if let Some(model) = &mut self.model {
+                    model.note(format!("{label} {error}"));
+                    "Unconfirmed. See transcript for retry ID.".to_owned()
+                } else {
+                    "Unconfirmed. See the warning on exit for the retry ID.".to_owned()
+                }
+            }
             Err(error) => format!("{label} failed: {error}"),
         };
     }

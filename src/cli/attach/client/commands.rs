@@ -108,12 +108,7 @@ pub(super) fn retry(
     mut call: impl FnMut(&str) -> Outcome,
     mut wait: impl FnMut(u32),
 ) -> Result<Value, Failure> {
-    let remote = ["target", "approval_id"].iter().any(|field| {
-        request
-            .get(field)
-            .and_then(Value::as_str)
-            .is_some_and(|id| id.starts_with("dh1."))
-    });
+    let remote = remote_write(request);
     for attempt in 0..RETRY_LIMIT {
         match call(id) {
             Outcome::Ok(reply) => return Ok(reply),
@@ -128,4 +123,13 @@ pub(super) fn retry(
         }
     }
     Err(Failure::exhausted(remote.then_some(id)))
+}
+
+pub(in crate::cli::attach) fn remote_write(request: &Value) -> bool {
+    ["target", "approval_id"].iter().any(|field| {
+        request
+            .get(field)
+            .and_then(Value::as_str)
+            .is_some_and(|id| id.starts_with("dh1."))
+    })
 }

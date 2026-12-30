@@ -4,6 +4,7 @@
 //! Accepted writes drain independently, retaining their stable retry IDs.
 mod commands;
 mod failure;
+pub(super) use commands::remote_write;
 #[cfg(test)]
 use commands::retry;
 use commands::{deliver, problem};

@@ -407,7 +407,11 @@ impl Shared {
         if token != confirmed {
             return Err(busy());
         }
-        let view = decision.view(&token.id, peer)?;
+        // After Apply/Seal, a local failure cannot tell us that nothing
+        // happened. Preserve the original key until a decision is durable.
+        let view = decision
+            .view(&token.id, peer)
+            .map_err(|error| unconfirmed(peer, "decision", error))?;
         let saved = self
             .with(move |core| {
                 core.atomic(|core| {
@@ -431,9 +435,15 @@ impl Shared {
                     Ok(view)
                 })
             })
-            .await?;
+            .await
+            .map_err(|error| unconfirmed(peer, "save_decision", error))?;
         finished(saved)
     }
+}
+fn unconfirmed(peer: i64, phase: &'static str, error: Error) -> Error {
+    tracing::warn!(name:"federation.operation_unconfirmed",peer_slot=peer,phase=phase,code=error.code(),
+        error=&error as &(dyn std::error::Error+'static),decision="reuse_request_id");
+    busy().with_source(error)
 }
 fn finished(value: Value) -> Result<Option<Route>> {
     if let Some(reason) = value.get("refused") {

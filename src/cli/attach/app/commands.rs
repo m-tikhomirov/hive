@@ -272,11 +272,13 @@ impl App {
             return;
         }
         self.actions += 1;
-        self.in_flight.push(self.actions);
+        let id = uuid::Uuid::new_v4().to_string();
+        let remote_id = super::super::client::remote_write(&request).then(|| id.clone());
+        self.in_flight.push((self.actions, remote_id));
         self.status = format!("{label}…");
         self.commands.push(Command::Write {
             action: self.actions,
-            id: uuid::Uuid::new_v4().to_string(),
+            id,
             label: label.to_owned(),
             request,
         });

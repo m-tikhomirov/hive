@@ -387,8 +387,9 @@ to read it; any text already streamed into the view stays visible.
 
 Every write is sent once, with its own request ID. A retry after a lost reply
 reuses that ID, so the daemon answers it instead of acting twice. If the
-view shows `unconfirmed` for a remote action, use the same `hivectl` command
-on the same machine with identical arguments and the displayed `--request-id`.
+view reports an unconfirmed remote action, find its full `--request-id` in
+the transcript. The view also logs a warning with the ID on exit. Retry on
+the same machine with the original `hivectl` command, arguments and ID.
 Repeating the keystroke creates a new request that could affect a later turn.
 
 ## hivectl panes

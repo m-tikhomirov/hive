@@ -16,7 +16,7 @@ impl Failure {
             message,
         }
     }
-    pub(super) fn exhausted(remote: Option<&str>) -> Self {
+    pub(in crate::cli::attach) fn exhausted(remote: Option<&str>) -> Self {
         Self {
             code: Some(ErrorCode::DaemonUnavailable),
             retry_id: remote.map(str::to_owned),
