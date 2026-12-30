@@ -440,6 +440,10 @@ fn remote_controls_and_approvals_retry_only_unconfirmed_writes_with_original_key
         assert!(error.to_string().contains("unconfirmed"));
         assert!(error.to_string().contains("--request-id original"));
         assert_eq!(error.retry_id.as_deref(), Some("original"));
+        assert_eq!(
+            error.retry_diagnostic(),
+            Some(("retry_exhausted", ErrorCode::DaemonUnavailable.as_str()))
+        );
         let refused = retry(
             "final",
             &request,
@@ -479,5 +483,16 @@ fn local_failure_on_retry_cannot_erase_uncertainty() {
         )
         .unwrap_err();
         assert_eq!(error.retry_id.as_deref(), expected);
+        assert_eq!(error.code, Some(code));
+        if expected.is_some() {
+            assert_eq!(
+                error.retry_diagnostic(),
+                Some(("retry_failed", "database_error"))
+            );
+            assert!(error.to_string().contains("database_error"));
+            assert!(!error.to_string().contains("failure"));
+        } else {
+            assert!(error.retry_diagnostic().is_none());
+        }
     }
 }

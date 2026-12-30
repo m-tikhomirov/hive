@@ -194,6 +194,24 @@ fn unconfirmed_id_survives_a_new_result_in_narrow_views() {
 }
 
 #[test]
+fn stopped_retry_keeps_the_actual_error_and_key_in_the_transcript() {
+    let mut app = app("running", false);
+    app.act(
+        "interrupt",
+        json!({"op":"interrupt","target":"dh1.0723bf3207f7441582cdbb7dcf848cd4.2.a.7"}),
+    );
+    let (action, pending) = &app.in_flight[0];
+    let key = pending.as_ref().unwrap().id.clone();
+    let failure = Failure::unconfirmed(&key, crate::error::ErrorCode::Database);
+    app.done(*action, "interrupt", Err(failure));
+    assert!(app.in_flight.is_empty());
+    let (lines, _) = crate::cli::attach::view::transcript(app.model.as_ref().unwrap(), 28, 100);
+    let shown = lines.iter().map(ToString::to_string).collect::<String>();
+    assert!(shown.contains("database_error"), "{shown}");
+    assert!(shown.contains(&key), "{shown}");
+}
+
+#[test]
 fn pending_remote_diagnostics_keep_action_and_target_together_without_free_text() {
     let view = "dh1.0723bf3207f7441582cdbb7dcf848cd4.2.a.7";
     let other = "dh1.0723bf3207f7441582cdbb7dcf848cd4.3.a.8";

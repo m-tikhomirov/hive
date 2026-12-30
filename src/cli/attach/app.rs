@@ -187,14 +187,14 @@ impl PendingRemote {
             agent,
         })
     }
-    fn report(&self, phase: &'static str) {
+    fn report(&self, phase: &'static str, code: Option<&'static str>) {
         if let Some(agent) = &self.agent {
             let agent_id = agent.to_string();
             tracing::warn!(name:"federation.view_write_unconfirmed",request_id=self.id,
-                method=self.method,agent_id=agent_id,phase=phase,decision="reuse_request_id");
+                method=self.method,agent_id=agent_id,phase=phase,code=code,decision="reuse_request_id");
         } else {
             tracing::warn!(name:"federation.view_write_unconfirmed",request_id=self.id,
-                method=self.method,phase=phase,decision="reuse_request_id");
+                method=self.method,phase=phase,code=code,decision="reuse_request_id");
         }
     }
 }
@@ -429,7 +429,7 @@ impl App {
     pub(super) fn report_pending(&self) {
         for (_, item) in &self.in_flight {
             if let Some(item) = item {
-                item.report("view_closed");
+                item.report("view_closed", None);
             }
         }
     }
@@ -440,9 +440,10 @@ impl App {
             .iter()
             .position(|(pending, _)| *pending == action)
             && let (_, Some(item)) = self.in_flight.swap_remove(index)
-            && result.as_ref().is_err_and(|error| error.retry_id.is_some())
+            && let Err(error) = &result
+            && let Some((phase, code)) = error.retry_diagnostic()
         {
-            item.report("retry_exhausted");
+            item.report(phase, Some(code));
         }
         self.status = match result {
             Ok(reply) => match reply.agent_id {

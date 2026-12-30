@@ -121,14 +121,14 @@ pub(super) fn retry(
             // before looking up that attempt is not an owner refusal.
             Outcome::Failed {
                 code:
-                    ErrorCode::Database
+                    code @ (ErrorCode::Database
                     | ErrorCode::StateIo
                     | ErrorCode::Internal
                     | ErrorCode::DaemonStopping
                     | ErrorCode::DaemonBusy
-                    | ErrorCode::DaemonProtocol,
+                    | ErrorCode::DaemonProtocol),
                 ..
-            } if remote && attempt > 0 => return Err(Failure::exhausted(Some(id))),
+            } if remote && attempt > 0 => return Err(Failure::unconfirmed(id, code)),
             Outcome::Failed { code, message, .. } => {
                 return Err(Failure::refused(code, message));
             }
