@@ -84,6 +84,7 @@
     "Daemon has not become ready; inspect its log before retrying."
   ],
   "daemon_stopping": [
+    "Distributed Hive peer service stopped unexpectedly.",
     "Agent wake registry is unavailable.",
     "Background owner did not finish normally.",
     "Daemon is shutting down.",
@@ -95,6 +96,8 @@
     "Start the Hive daemon for this state directory first."
   ],
   "database_error": [
+    "Scheduled message changed before activation.",
+    "Artifact identity is already reserved.",
     "Agent record is outside released state format 1.",
     "Cannot access the runtime database.",
     "Cannot compact runtime storage.",
@@ -137,6 +140,7 @@
     "hivectl tui needs a terminal for stdin and stdout; use hivectl live for scripts."
   ],
   "internal_error": [
+    "Invalid artifact data.",
     "Invalid frozen Hive database schema.",
     "Invalid tool input metadata.",
     "Request filesystem preflight facts are missing."
@@ -184,6 +188,8 @@
     "XDG paths must be absolute."
   ],
   "invalid_request": [
+    "Distributed Hive operation is not permitted by this node.",
+    "Invalid Distributed Hive identity, membership or operation.",
     "A bounded model and effort are required.",
     "A metadata namespace permits exactly one native probe.",
     "A standalone metadata probe is required.",
@@ -470,6 +476,7 @@
     "No configured role has that name."
   ],
   "unsafe_state": [
+    "Distributed Hive enrollment cannot be verified. Keep the original identity and state offline until reconciled.",
     "Native session cleanup requires owned regular files without symlinks or extra hard links.",
     "State must be private, owned by this user, and contain no symlinked managed paths.",
     "The control socket path is not a socket."
@@ -500,7 +507,8 @@
   ],
   "unsupported_schema": [
     "Database schema is not the released Hive format 1.",
-    "Hive state format 1 requires an upgrade. Stop its daemon and run hivectl state upgrade.",
+    "Database schema is not the released Hive format 2.",
+    "This Hive state requires an upgrade. Stop its daemon and run hivectl state upgrade.",
     "The state marker and database format disagree. Retain this directory unchanged.",
     "Unsupported Hive database format. Use a new state directory; development schemas are not migrated.",
     "Unsupported credential namespace layout. Use a new state directory; retained ownership evidence was not modified.",

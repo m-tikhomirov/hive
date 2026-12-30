@@ -1,7 +1,35 @@
 [
   {
-    "current": 2,
-    "maximum": 2,
+    "current": 1,
+    "maximum": 1,
+    "minimum": 1,
+    "name": "federation_authority",
+    "released": []
+  },
+  {
+    "current": 1,
+    "maximum": 1,
+    "minimum": 1,
+    "name": "federation_roster",
+    "released": []
+  },
+  {
+    "current": 1,
+    "maximum": 1,
+    "minimum": 1,
+    "name": "federation_identity",
+    "released": []
+  },
+  {
+    "current": 1,
+    "maximum": 1,
+    "minimum": 1,
+    "name": "peer_protocol",
+    "released": []
+  },
+  {
+    "current": 3,
+    "maximum": 3,
     "minimum": 1,
     "name": "state",
     "released": [

@@ -591,6 +591,56 @@ fn codex_replacement_isolates_unreadable_metadata_without_rewriting_it() {
 }
 
 #[test]
+fn replacement_and_diagnostics_survive_damaged_standalone_state() {
+    for damaged in ["format", "runtime/runtime.sqlite", "runtime"] {
+        let f = Fixture::new();
+        f.register(Provider::Codex);
+        let target = f.state.root.join(damaged);
+        if damaged == "runtime" {
+            hive::state::private_file(&target, true).unwrap();
+        } else if damaged != "format" {
+            hive::state::directory(&f.state.root.join("runtime")).unwrap();
+            hive::state::private_file(&target, true).unwrap();
+        }
+        fs::write(&target, b"damaged").unwrap();
+        let destination = f.tmp.path().join("replacement");
+        let out = login_pty_args(
+            &f,
+            &[
+                "repair",
+                "codex-main",
+                "--reauthenticate",
+                "--new-state-dir",
+                destination.to_str().unwrap(),
+            ],
+            false,
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert_eq!(terminal_report(&out)["outcome"], "generation_replaced");
+        assert_eq!(fs::read(&target).unwrap(), b"damaged");
+        assert!(!f.state.root.join("native-probes").exists());
+        let command = f.command();
+        let args: Vec<_> = command.get_args().collect();
+        let out = support::command(env!("CARGO_BIN_EXE_hivectl"))
+            .args(&args[..args.len() - 1])
+            .arg("doctor")
+            .output()
+            .unwrap();
+        let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let checks = value["checks"].as_array().unwrap();
+        assert!(
+            checks.iter().any(|c| c["name"] == "auth:codex-main"),
+            "{value}"
+        );
+        assert!(!checks.iter().any(|c| c["name"] == "federation"), "{value}");
+    }
+}
+
+#[test]
 fn join_wait_timeout_is_rejected_before_state_access() {
     let temp = tempfile::tempdir().unwrap();
     let state = temp.path().join("unused-state");

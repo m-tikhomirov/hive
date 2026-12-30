@@ -105,10 +105,10 @@ WHERE recipient = ?1
     AND schedule_integrity IS NULL
 ";
 
-pub(super) const INSERT_CONTINUATION: &str = "\nINSERT OR IGNORE INTO messages(id, sender, \
+pub(super) const INSERT_CONTINUATION: &str = "\nINSERT INTO messages(id, sender, \
     recipient, body, state, redirect, kind, continuation_root,\n        \
     continuation_attempt)\nVALUES (?1, 'hive', ?2, ?3, 'accepted', 1, 'continuation', ?4, \
-    ?5)\n";
+    ?5)\nON CONFLICT(id) DO NOTHING\n";
 
 pub(super) const INSERT_CONTINUATION_DELIVERY: &str = r"
 INSERT INTO deliveries(message_id)

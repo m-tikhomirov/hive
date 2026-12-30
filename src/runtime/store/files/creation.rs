@@ -12,13 +12,25 @@ impl Barriers for Publication {
     }
 }
 
-pub(super) fn open(path: &Path) -> Result<Connection> {
+pub(crate) fn open(path: &Path) -> Result<Connection> {
     // The helper's final raw descriptor close must precede every same-process
     // SQLite opener. Hold admission through connection configuration as well.
     let _admission = database_admission();
     if check_files(path)? {
         sync_parent(path, &Publication)?;
     } else {
+        if path
+            .parent()
+            .filter(|p| p.file_name().is_some_and(|v| v == "runtime"))
+            .and_then(Path::parent)
+            .map(crate::federation::enrollment_present)
+            .transpose()?
+            .unwrap_or(false)
+        {
+            return Err(Error::unsafe_state(
+                "Distributed Hive enrollment cannot be verified. Keep the original identity and state offline until reconciled.",
+            ));
+        }
         publish(path, &Publication)?;
     }
     let flags = rusqlite::OpenFlags::default() & !rusqlite::OpenFlags::SQLITE_OPEN_CREATE;

@@ -73,6 +73,10 @@ impl Invocation {
             Command::Logs(_) | Command::Attach(_) | Command::Panes(_) | Command::Tui(_) => {
                 unreachable!("views")
             }
+            Command::Nodes => return crate::federation::nodes(&self.root).map(CommandOutcome::ok),
+            Command::Federation { command } => {
+                return crate::federation::run(&self.root, command).map(CommandOutcome::ok);
+            }
             Command::Doctor => return self.doctor(),
             Command::Mcp => unreachable!("stdio dispatch precedes ordinary JSON commands"),
             Command::Auth { command } => {
@@ -246,6 +250,7 @@ impl Invocation {
         let profile = super::auth::selection::profile(&config, auth, "verify-steering", "--auth")?;
         super::auth::selection::steering(profile)?;
         runtime::validate_steering_selection(profile, model, effort)?;
+        crate::federation::require_worker(&self.root)?;
         let binary = crate::process::executable(&self.cli.claude_bin)?;
         let value = runtime::verify(
             &config,

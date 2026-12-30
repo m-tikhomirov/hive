@@ -93,6 +93,11 @@ impl Store {
     }
     pub fn begin(&self) -> Result<()> {
         let depth = self.transaction_depth.get();
+        if depth == 0
+            && let Some(node) = &self.installation
+        {
+            node.ensure_capacity(&self.connection)?;
+        }
         #[cfg(test)]
         if depth == 0 {
             self.test_hooks.sql("begin", &self.connection).runtime()?;

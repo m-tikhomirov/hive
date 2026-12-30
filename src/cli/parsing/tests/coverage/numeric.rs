@@ -16,6 +16,8 @@ type Boundary = (
 const BOUNDS: &[Boundary] = &[
     ("@global", "probe_timeout", "1", "300", "301"),
     ("@global", "login_timeout", "1", "3600", "3601"),
+    ("federation update", "slot", "1", "96", "97"),
+    ("federation retire", "slot", "1", "96", "97"),
     ("agents", "after", "0", U64_MAX, U64_OVER),
     ("agents", "limit", "1", "200", "201"),
     (

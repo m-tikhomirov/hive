@@ -33,8 +33,9 @@ ORDER BY name
 ";
 
 // Both initialization and validation execute this single current definition.
+pub(crate) const DISTRIBUTED: &str = include_str!("../distributed.sql");
 pub(crate) static SCHEMA: std::sync::LazyLock<String> =
-    std::sync::LazyLock::new(|| assemble(include_str!("../schema.sql")));
+    std::sync::LazyLock::new(|| assemble(include_str!("../schema.sql")) + DISTRIBUTED);
 
 fn pending(prefix: &str) -> String {
     format!("{prefix}state = 'accepted' AND {prefix}mode = 'next-turn'")

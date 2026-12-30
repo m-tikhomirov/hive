@@ -24,6 +24,12 @@ pub use admission::MigrationOwnership;
 pub use migration::UpgradeReport;
 mod controller;
 mod format;
+
+/// A released pre-federation installation has no operator role. Checking that
+/// fact must not require running a new binary's upgrade during installer planning.
+pub(crate) fn predates_federation(root: &Path) -> Result<bool> {
+    Ok(matches!(format::migration_marker(root)?, Some(1 | 2)))
+}
 mod generations;
 mod identity;
 mod index;

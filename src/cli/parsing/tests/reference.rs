@@ -23,6 +23,11 @@ const ANCHORS: &[guide::Anchor] = &[
         "cli",
         "Google Antigravity capabilities",
     ),
+    (
+        "nodes|federation|federation init|federation keygen|federation admit|federation update|federation retire|federation roster|federation join|federation refresh|federation pause|federation resume|federation fence|federation doctor",
+        "cli",
+        "Distributed Hive membership",
+    ),
     ("state|state status|state upgrade", "cli", "State upgrades"),
     (
         "auth|auth list|auth status|auth login|auth groups|auth usage|models|verify-steering",

@@ -1,4 +1,4 @@
-use super::{State, database::migration::upgrade::Upgrade, format};
+use super::{State, database::migration::upgrade::Upgrade};
 use crate::{
     compatibility,
     error::{Error, Result},
@@ -29,19 +29,20 @@ impl State {
         let current = compatibility::STATE.current;
         let version = owner.format();
         let barriers = super::journal::Boundary(&root.join(hive_setup_support::migration::PENDING));
-        let steps = if version == format::RELEASED_V1 || pending.is_some() {
-            vec![(format::RELEASED_V1, current)]
+        let from = pending.as_ref().map_or(version, |r| r.from);
+        let steps = if from < current {
+            vec![(from, current)]
         } else {
             Vec::new()
         };
         let status = if let Some(receipt) = pending {
-            if (receipt.from, receipt.to) != (format::RELEASED_V1, current) {
+            if !matches!(receipt.from, 1 | 2) || receipt.to != current {
                 return Err(Error::recovery_required(
                     "A pending migration needs its registered released-format reader; retain \
                         this directory and its backups.",
                 ));
             }
-            let step = Upgrade::inspect(&root)?;
+            let step = Upgrade::inspect(&root, from)?;
             if dry_run {
                 engine
                     .inspect_pending(&step)
@@ -53,8 +54,8 @@ impl State {
                     .map_err(Error::state_io_from)?;
                 "recovered"
             }
-        } else if version == format::RELEASED_V1 {
-            let step = Upgrade::inspect(&root)?;
+        } else if version < current {
+            let step = Upgrade::inspect(&root, from)?;
             if dry_run {
                 step.validate_before(&root).map_err(Error::state_io_from)?;
                 "upgrade_required"

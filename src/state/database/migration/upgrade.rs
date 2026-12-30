@@ -1,4 +1,4 @@
-//! Move the released Hive database to format 2 on the engine's private stage.
+//! Move the released Hive database to format 3 on the engine's private stage.
 use super::{queries, schema, validate};
 use crate::{sqlite::RuntimeResult as _, state::format};
 use hive_setup_support::{files, migration::Step};
@@ -12,12 +12,13 @@ pub(in crate::state) const DATABASE: &str = "runtime/runtime.sqlite";
 
 pub(in crate::state) struct Upgrade {
     database: bool,
+    from: u32,
 }
 
 impl Upgrade {
-    pub(in crate::state) fn inspect(root: &Path) -> crate::error::Result<Self> {
+    pub(in crate::state) fn inspect(root: &Path, from: u32) -> crate::error::Result<Self> {
         let database = super::super::check_files(&root.join(DATABASE))?;
-        Ok(Self { database })
+        Ok(Self { database, from })
     }
 
     fn validate_database(&self, root: &Path, version: u32) -> io::Result<()> {
@@ -36,11 +37,11 @@ impl Upgrade {
 
 impl Step for Upgrade {
     fn from(&self) -> u32 {
-        format::RELEASED_V1
+        self.from
     }
 
     fn to(&self) -> u32 {
-        2
+        crate::compatibility::STATE.current
     }
 
     fn files(&self, _root: &Path) -> io::Result<Vec<PathBuf>> {
@@ -89,27 +90,30 @@ impl Step for Upgrade {
 
     fn transform(&self, staged: &Path) -> io::Result<()> {
         if self.database {
-            rebuild(&staged.join(DATABASE), self.to()).map_err(io::Error::other)?;
+            rebuild(&staged.join(DATABASE), self.from(), self.to()).map_err(io::Error::other)?;
         }
         files::write(&staged.join("format"), format::BYTES, true)
     }
 }
 
-fn rebuild(path: &Path, version: u32) -> crate::error::Result<()> {
+fn rebuild(path: &Path, from: u32, version: u32) -> crate::error::Result<()> {
     let canonical = schema::reference()?;
     let mut db = Connection::open(path).runtime()?;
     db.pragma_update(None, "foreign_keys", false).runtime()?;
     let tx = db.transaction().runtime()?;
-    let mut definitions = canonical.prepare(queries::DEFINITION).runtime()?;
-    for &(table, columns) in queries::REBUILT_TABLES {
-        let definition: String = definitions.query_row([table], |row| row.get(0)).runtime()?;
-        tx.execute_batch(&queries::rebuild_table(table, columns, &definition))
-            .runtime()?;
+    if from == format::RELEASED_V1 {
+        let mut definitions = canonical.prepare(queries::DEFINITION).runtime()?;
+        for &(table, columns) in queries::REBUILT_TABLES {
+            let definition: String = definitions.query_row([table], |row| row.get(0)).runtime()?;
+            tx.execute_batch(&queries::rebuild_table(table, columns, &definition))
+                .runtime()?;
+        }
+        for name in queries::REBUILT_DEPENDENTS {
+            let definition: String = definitions.query_row([name], |row| row.get(0)).runtime()?;
+            tx.execute_batch(&definition).runtime()?;
+        }
     }
-    for name in queries::REBUILT_DEPENDENTS {
-        let definition: String = definitions.query_row([name], |row| row.get(0)).runtime()?;
-        tx.execute_batch(&definition).runtime()?;
-    }
+    tx.execute_batch(schema::queries::DISTRIBUTED).runtime()?;
     tx.pragma_update(None, "user_version", version).runtime()?;
     integrity(&tx).map_err(crate::error::Error::state_io_from)?;
     schema::validate(&tx)?;

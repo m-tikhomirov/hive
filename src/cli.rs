@@ -185,6 +185,13 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// List the signed membership of this installation.
+    Nodes,
+    /// Manage Distributed Hive membership and offline enrollment.
+    Federation {
+        #[command(subcommand)]
+        command: crate::federation::Command,
+    },
     /// Read private daemon diagnostics as JSONL without contacting the daemon.
     Logs(logs::Logs),
     /// Configure providers, Comb, skills and per-user login services.

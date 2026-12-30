@@ -1,0 +1,498 @@
+use super::*;
+use crate::runtime::{open_for_enrollment, test_directory};
+use std::collections::HashSet;
+use tokio::net::{TcpListener, TcpStream};
+
+struct Network {
+    _dir: tempfile::TempDir,
+    roots: Vec<PathBuf>,
+    key: String,
+    roster: PathBuf,
+    authority: PathBuf,
+}
+impl Network {
+    fn new(count: usize) -> Self {
+        Self::with_operator(count, false)
+    }
+    fn with_operator(count: usize, operator: bool) -> Self {
+        Self::using(count, operator, None)
+    }
+    fn using(count: usize, operator: bool, address: Option<SocketAddr>) -> Self {
+        let dir = test_directory();
+        let home = dir.path().canonicalize().unwrap();
+        let authority = home.join("ledger");
+        let roster = home.join("roster.json");
+        let create = run(
+            &home,
+            &Command::Init {
+                authority: authority.clone(),
+            },
+        )
+        .unwrap();
+        let key = create["authority_key"].as_str().unwrap().to_owned();
+        let mut roots = vec![];
+        for n in 1..=count {
+            let identity = home.join(format!("key{n}"));
+            let public = run(&home, &Command::Keygen { identity }).unwrap();
+            let cert = public["certificate"].as_str().unwrap().to_owned();
+            let admit = Command::Admit {
+                authority: authority.clone(),
+                alias: format!("worker-{n}"),
+                address: address
+                    .unwrap_or_else(|| format!("127.0.0.1:{}", 18000 + n).parse().unwrap()),
+                certificate: cert,
+                operator,
+            };
+            run(&home, &admit).unwrap();
+            assert!(run(&home, &admit).is_err());
+            roots.push(home.join(format!("state{n}")));
+        }
+        run(
+            &home,
+            &Command::Roster {
+                authority: authority.clone(),
+                out: roster.clone(),
+            },
+        )
+        .unwrap();
+        for (i, root) in roots.iter().enumerate() {
+            let cmd = Command::Join {
+                identity: home.join(format!("key{}", i + 1)),
+                roster: roster.clone(),
+                authority_key: key.clone(),
+            };
+            run(root, &cmd).unwrap();
+            assert_eq!(run(root, &cmd).unwrap()["slot"], i + 1);
+        }
+        Self {
+            _dir: dir,
+            roots,
+            key,
+            roster,
+            authority,
+        }
+    }
+    fn open(&self, i: usize) -> Result<(rusqlite::Connection, Installation)> {
+        let path = self.roots[i].join("runtime/runtime.sqlite");
+        let mut db = open_for_enrollment(&path)?;
+        let node = Installation::admit(&path, &mut db)?.unwrap();
+        Ok((db, node))
+    }
+}
+#[test]
+fn eleven_namespaces_survive_restarts() {
+    let net = Network::new(11);
+    let mut global = HashSet::new();
+    std::thread::scope(|scope| {
+        let mut jobs = vec![];
+        for i in 0..11 {
+            let net = &net;
+            jobs.push(scope.spawn(move||{
+                let mut addresses=vec![];
+                for id in ["same-local-id","next-local-id"]{
+                    let (db,_node)=net.open(i).unwrap();
+                    db.execute("INSERT INTO agents(id,data,process_options,auth_checked_revision,task_outcome,expired,auth,state) VALUES(?1,'{}','{}',0,'open',0,'demo','idle')",[id]).unwrap();
+                    let address=db.query_row("SELECT 'dh1.'||federation||'.'||issuer||'.'||kind||'.'||serial
+                        FROM dh_ids,dh_node WHERE kind='a' AND local=?1",[id],|r|r.get::<_,String>(0)).unwrap();
+                    addresses.push(address.parse::<id::Id>().unwrap());
+                    assert!(net.open(i).is_err());
+                }
+                assert!(addresses[1].serial>addresses[0].serial+1);
+                addresses
+            }));
+        }
+        for job in jobs {
+            for id in job.join().unwrap() {
+                assert!(global.insert(id));
+            }
+        }
+    });
+    assert_eq!(global.len(), 22);
+}
+#[test]
+fn signatures_and_retirement_are_enforced() {
+    let net = Network::new(2);
+    let mut signed: authority::Signed = load(&net.roster).unwrap();
+    assert!(signed.verify(&net.key).is_ok());
+    signed.payload = B64.encode(b"{}");
+    assert!(signed.verify(&net.key).is_err());
+    let root = &net.roots[0];
+    run(
+        root,
+        &Command::Retire {
+            authority: net.authority.clone(),
+            slot: 2,
+        },
+    )
+    .unwrap();
+    let out = net.roster.with_extension("next");
+    run(
+        root,
+        &Command::Roster {
+            authority: net.authority.clone(),
+            out: out.clone(),
+        },
+    )
+    .unwrap();
+    let refresh = Command::Refresh {
+        roster: out,
+        new_key: None,
+    };
+    run(root, &refresh).unwrap();
+    assert!(run(&net.roots[1], &refresh).is_err());
+    assert!(
+        run(
+            root,
+            &Command::Refresh {
+                roster: net.roster.clone(),
+                new_key: None
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(nodes(root).unwrap()["nodes"][1]["retired"], true);
+    run(root, &Command::Pause).unwrap();
+    assert!(net.open(0).unwrap().1.mesh.is_none());
+    run(root, &Command::Resume).unwrap();
+    assert!(net.open(0).unwrap().1.mesh.is_some());
+    run(root, &Command::Fence).unwrap();
+    assert!(net.open(0).is_err());
+    assert!(run(root, &Command::Resume).is_err());
+}
+#[tokio::test]
+async fn signed_members_authenticate_on_the_connected_stream() {
+    let net = Network::new(3);
+    let a = net.open(0).unwrap().1.mesh.unwrap();
+    let b = net.open(1).unwrap().1.mesh.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    for slot in [2, 3] {
+        let (left, right) = tokio::join!(
+            async {
+                a.handshake(TcpStream::connect(address).await.unwrap(), Some(slot))
+                    .await
+            },
+            async { b.handshake(listener.accept().await.unwrap().0, None).await }
+        );
+        if slot == 2 {
+            assert_eq!(left.unwrap().1, 2);
+            assert_eq!(right.unwrap().1, 1);
+        } else {
+            assert!(left.is_err() && right.is_err());
+        }
+    }
+}
+
+#[test]
+fn reservations_burn_on_rollback_and_privileged_nodes_never_host_workers() {
+    let net = Network::new(1);
+    let (db, node) = net.open(0).unwrap();
+    let ceiling = db
+        .query_row("SELECT ceiling FROM dh_node", [], |r| r.get::<_, i64>(0))
+        .unwrap();
+    // Simulate losing the last SQLite commit after the external barrier.
+    db.execute("UPDATE dh_node SET used=0,ceiling=0", [])
+        .unwrap();
+    drop((db, node));
+    let (db, node) = net.open(0).unwrap();
+    assert_eq!(
+        db.query_row("SELECT used FROM dh_node", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        ceiling
+    );
+    db.execute("UPDATE dh_node SET operator=1", []).unwrap();
+    assert!(db.execute("INSERT INTO agents(id,data,process_options,auth_checked_revision,task_outcome,expired,auth,state)
+        VALUES('test','{}','{}',0,'open',0,'demo','idle')",[]).is_err());
+    db.execute("UPDATE dh_node SET used=ceiling", []).unwrap();
+    let anchor = net.roots[0].parent().unwrap().join("key1/enrollment.json");
+    std::fs::rename(&anchor, anchor.with_extension("saved")).unwrap();
+    assert!(node.ensure_capacity(&db).is_err());
+    drop((db, node));
+    assert!(net.open(0).is_err());
+}
+#[test]
+fn session_local_provider_ids_never_identify_turns() {
+    let net = Network::new(1);
+    let (db, _node) = net.open(0).unwrap();
+    db.execute("INSERT INTO agents(id,data,process_options,auth_checked_revision,task_outcome,expired,auth,state)
+        VALUES('agent','{}','{}',0,'open',0,'demo','idle')",[]).unwrap();
+    for execution in ["first", "second"] {
+        db.execute("UPDATE agents SET data=json_object('reserved_turn',json_object('message_id','message')),execution_id=?1,turn_id='turn-1'",[execution]).unwrap();
+        db.execute("UPDATE agents SET data=json_set(data,'$.last_attempted_turn',json_object('message','message','execution',execution_id))",[]).unwrap();
+    }
+    assert_eq!(
+        db.query_row(
+            "SELECT count(DISTINCT serial) FROM dh_ids WHERE kind IN ('t','e')",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        4
+    );
+    db.execute("DELETE FROM agents", []).unwrap();
+    assert!(db.execute("INSERT INTO agents(id,data,process_options,auth_checked_revision,task_outcome,expired,auth,state)
+        VALUES('agent','{}','{}',0,'open',0,'demo','idle')",[]).is_err());
+}
+
+#[test]
+fn a_rotated_key_cannot_bootstrap_a_second_allocator() {
+    let n = Network::new(1);
+    let root = &n.roots[0];
+    let identity = n._dir.path().join("key1/rotate");
+    let cert = run(
+        root,
+        &Command::Keygen {
+            identity: identity.clone(),
+        },
+    )
+    .unwrap();
+    run(
+        root,
+        &Command::Update {
+            authority: n.authority.clone(),
+            slot: 1,
+            address: None,
+            certificate: Some(cert["certificate"].as_str().unwrap().into()),
+        },
+    )
+    .unwrap();
+    let roster = n.roster.with_extension("rotated");
+    run(
+        root,
+        &Command::Roster {
+            authority: n.authority.clone(),
+            out: roster.clone(),
+        },
+    )
+    .unwrap();
+    run(
+        root,
+        &Command::Refresh {
+            roster: roster.clone(),
+            new_key: Some(identity.clone()),
+        },
+    )
+    .unwrap();
+    assert!(n.open(0).is_ok());
+    assert!(
+        run(
+            &n._dir.path().join("clone"),
+            &Command::Join {
+                identity,
+                roster,
+                authority_key: n.key.clone()
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn one_key_cannot_claim_a_second_slot_with_another_certificate() {
+    let n = Network::new(1);
+    let pair = rcgen::KeyPair::generate().unwrap();
+    for index in 2..=3u16 {
+        let mut params = rcgen::CertificateParams::new(vec![transport::HOST.to_owned()]).unwrap();
+        params.serial_number = Some(u64::from(index).into());
+        let cert = params.self_signed(&pair).unwrap();
+        let admit = Command::Admit {
+            authority: n.authority.clone(),
+            alias: format!("worker-{index}"),
+            address: format!("127.0.0.1:{}", 18000 + index).parse().unwrap(),
+            certificate: B64.encode(cert.der()),
+            operator: false,
+        };
+        assert_eq!(run(&n.roots[0], &admit).is_ok(), index == 2);
+    }
+}
+
+#[test]
+fn fencing_a_lost_database_is_repeatable_and_blocks_a_restored_copy() {
+    let n = Network::new(1);
+    drop(n.open(0).unwrap());
+    let root = &n.roots[0];
+    let path = root.join("runtime/runtime.sqlite");
+    let backup = root.join("before-loss");
+    std::fs::rename(&path, &backup).unwrap();
+    assert!(nodes(root).is_err());
+    assert!(n.open(0).is_err());
+    assert!(!path.try_exists().unwrap());
+    let binding = root.join("federation/binding.json");
+    let saved = binding.with_extension("saved");
+    std::fs::rename(&binding, &saved).unwrap();
+    assert!(n.open(0).is_err());
+    assert!(!path.try_exists().unwrap());
+    std::fs::rename(saved, binding).unwrap();
+    for cmd in [Command::Fence, Command::Fence, Command::Doctor] {
+        assert_eq!(run(root, &cmd).unwrap()["fenced"], true);
+    }
+    std::fs::rename(backup, &path).unwrap();
+    assert!(n.open(0).is_err());
+}
+#[test]
+fn paused_operator_validates_key_and_registered_role() {
+    let n = Network::with_operator(1, true);
+    let root = &n.roots[0];
+    run(root, &Command::Pause).unwrap();
+    let (db, node) = n.open(0).unwrap();
+    assert!(node.mesh.is_none() && node.operator);
+    db.execute("UPDATE dh_node SET operator=0", []).unwrap();
+    drop(node);
+    assert!(nodes(root).is_err());
+    assert!(n.open(0).is_err());
+    db.execute("UPDATE dh_node SET operator=1", []).unwrap();
+    drop(db);
+    let path = n.authority.parent().unwrap().join("key1/enrollment.json");
+    let mut record: Value = load(&path).unwrap();
+    record["key"]["secret"] = json!(B64.encode(b"wrong"));
+    save(&path, &record, true).unwrap();
+    assert!(nodes(root).is_err());
+    assert!(n.open(0).is_err());
+}
+#[test]
+fn device_renumber_and_lost_bindings_are_distinct() {
+    let n = Network::new(1);
+    let root = &n.roots[0];
+    let anchor = n.authority.parent().unwrap().join("key1/enrollment.json");
+    let mut record: Value = load(&anchor).unwrap();
+    let device = record["binding"]["device"].as_u64().unwrap();
+    record["binding"]["device"] = json!(device ^ 1);
+    save(&anchor, &record, true).unwrap();
+    assert!(n.open(0).is_err());
+    save(
+        &root.join("federation/binding.json"),
+        &record["binding"],
+        true,
+    )
+    .unwrap();
+    let (db, node) = n.open(0).unwrap();
+    db.execute("INSERT INTO agents(id,data,process_options,auth_checked_revision,task_outcome,expired,auth,state)
+        VALUES('agent','{}','{}',0,'open',0,'demo','idle')",[]).unwrap();
+    db.execute("DELETE FROM dh_ids WHERE kind='a'", []).unwrap();
+    drop((db, node));
+    assert!(n.open(0).is_err());
+    assert!(nodes(root).is_err());
+}
+
+#[tokio::test]
+async fn unavailable_address_retries_without_ending_local_service() {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Duration,
+    };
+    let busy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = busy.local_addr().unwrap();
+    let n = Network::using(1, false, Some(address));
+    let (_db, node) = n.open(0).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let running = tokio::spawn(node.mesh.unwrap().serve(stop.clone()));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!running.is_finished());
+    drop(busy);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while TcpStream::connect(address).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    stop.store(true, Ordering::Relaxed);
+    running.await.unwrap().unwrap();
+}
+
+#[test]
+fn enrollment_is_witnessed_before_first_start_and_cannot_lose_a_pointer() {
+    let n = Network::with_operator(1, true);
+    let root = &n.roots[0];
+    assert!(require_worker(root).is_err());
+    assert!(operator_only(root).unwrap());
+    assert!(replacement_source(root).is_err());
+    assert!(doctor_operator(root).unwrap());
+    run(root, &Command::Pause).unwrap();
+    assert!(operator_only(root).unwrap());
+    std::fs::remove_file(root.join("federation/binding.json")).unwrap();
+    assert!(nodes(root).is_err());
+    assert!(require_worker(root).is_err());
+    assert!(n.open(0).is_err());
+    files::write(
+        &root.join("format"),
+        include_bytes!("../compatibility/contracts/v2/state-marker.json"),
+        true,
+    )
+    .unwrap();
+    assert!(require_worker(root).is_err());
+    assert!(doctor_operator(root).is_err());
+}
+#[test]
+fn stale_ledger_cannot_replace_an_occupied_slot_at_a_higher_revision() {
+    let n = Network::new(1);
+    let root = &n.roots[0];
+    let path = n.authority.join("authority.json");
+    let original: Value = load(&path).unwrap();
+    let add = |index, slot| {
+        let identity = n.authority.parent().unwrap().join(format!("fork{index}"));
+        let cert = run(root, &Command::Keygen { identity }).unwrap();
+        let admit = Command::Admit {
+            authority: n.authority.clone(),
+            alias: format!("worker-{slot}"),
+            address: format!("127.0.0.1:{}", 18000 + slot).parse().unwrap(),
+            certificate: cert["certificate"].as_str().unwrap().to_owned(),
+            operator: false,
+        };
+        run(root, &admit).unwrap();
+    };
+    let refresh = |name| {
+        let out = n.roster.with_extension(name);
+        run(
+            root,
+            &Command::Roster {
+                authority: n.authority.clone(),
+                out: out.clone(),
+            },
+        )
+        .unwrap();
+        run(
+            root,
+            &Command::Refresh {
+                roster: out,
+                new_key: None,
+            },
+        )
+    };
+    add(1, 2);
+    refresh("honest").unwrap();
+    save(&path, &original, true).unwrap();
+    add(2, 2);
+    add(3, 3);
+    assert!(refresh("forked").is_err());
+    assert_eq!(nodes(root).unwrap()["nodes"].as_array().unwrap().len(), 2);
+}
+#[test]
+fn displacing_a_reservation_does_not_create_a_turn() {
+    let n = Network::new(1);
+    let (db, _node) = n.open(0).unwrap();
+    db.execute("INSERT INTO agents(id,data,process_options,auth_checked_revision,task_outcome,expired,auth,state)
+        VALUES('agent','{}','{}',0,'open',0,'demo','idle')",[]).unwrap();
+    let reserve = |id| {
+        db.execute("UPDATE agents SET execution_id='E',data=json_set(data,'$.reserved_turn',json_object('message_id',?1))",[id]).unwrap()
+    };
+    reserve("input");
+    for id in ["redirect", "input"] {
+        reserve(id);
+        db.execute("UPDATE agents SET data=json_set(data,'$.last_attempted_turn',json_object('message',?1,'execution',execution_id))",[id]).unwrap();
+        db.execute(
+            "UPDATE agents SET data=json_remove(data,'$.reserved_turn')",
+            [],
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM dh_ids WHERE kind='t'", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+}

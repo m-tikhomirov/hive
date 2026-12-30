@@ -106,10 +106,30 @@ pub(super) fn run(cli: &Cli, config_path: &Path, root: &Path) -> CommandOutcome 
     );
     if let Some(config) = &config {
         sandbox_settings(config, &mut report);
-        profiles::profiles(cli, config_path, root, config, &mut report);
+        let worker = match crate::federation::doctor_operator(root) {
+            Ok(false) => true,
+            Ok(true) => {
+                report.add(
+                    "federation",
+                    Status::Info,
+                    api::value("Operator-only installation. Provider checks skipped."),
+                    vec![],
+                );
+                false
+            }
+            Err(error) => {
+                report.add("federation", Status::Error, api::value(error), vec![]);
+                false
+            }
+        };
+        if worker {
+            profiles::profiles(cli, config_path, root, config, &mut report);
+        }
         skills(config, &mut report);
         comb::check(config, &mut report);
-        sandbox::check(cli, root, config, &mut report);
+        if worker {
+            sandbox::check(cli, root, config, &mut report);
+        }
     }
     daemon(cli, config_path, root, config.as_ref(), &mut report);
     parts::skills(&mut report);

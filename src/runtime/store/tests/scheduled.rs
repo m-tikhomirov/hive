@@ -479,3 +479,63 @@ fn scheduled_quarantine_marker_survives_actual_compaction() {
         "invalid_delivery_proof"
     );
 }
+
+#[test]
+fn enrolled_schedule_preserves_local_and_bound_ids_on_move() {
+    let tmp = crate::runtime::test_directory();
+    let mut c = core(tmp.path());
+    setup(&c);
+    schedule(&c, "before", "s", 100);
+    c.store().connection.execute_batch("INSERT INTO dh_node(id,federation,slot,anchor,authority,operator,revision,used,ceiling)
+        VALUES(1,'test',1,'fixture','fixture',0,1,0,100);").unwrap();
+    schedule(&c, "active", "s", 100);
+    schedule(&c, "broken", "human", 100);
+    c.store()
+        .connection
+        .execute_batch("DELETE FROM call_results WHERE message_id='broken'")
+        .unwrap();
+    let ids = || "SELECT sum(serial) FROM dh_ids WHERE kind='m' AND local IN ('active','broken')";
+    let before = scalar(&c, ids());
+    assert_eq!(c.promote_scheduled(100).unwrap(), 3);
+    assert_eq!(scalar(&c, ids()), before);
+    assert_eq!(
+        scalar(&c, "SELECT count(*) FROM dh_ids WHERE local='before'"),
+        0
+    );
+    assert_eq!(
+        scalar(&c, "SELECT count(*) FROM messages WHERE state='accepted'"),
+        2
+    );
+    assert_eq!(
+        scalar(
+            &c,
+            "SELECT count(*) FROM messages WHERE schedule_integrity IS NOT NULL"
+        ),
+        1
+    );
+}
+
+#[test]
+fn enrolled_continuation_conflicts_only_deduplicate_a_matching_live_input() {
+    let tmp = crate::runtime::test_directory();
+    let c = core(tmp.path());
+    setup(&c);
+    let store = c.store();
+    store.connection.execute_batch("INSERT INTO dh_node(id,federation,slot,anchor,authority,operator,revision,used,ceiling)
+        VALUES(1,'test',1,'fixture','fixture',0,1,1,100);
+        INSERT INTO dh_ids(kind,local,issuer,serial) VALUES('m','purged',1,1);").unwrap();
+    let enqueue = |id| {
+        store.enqueue_continuation(
+            id,
+            "a",
+            "continue",
+            &crate::runtime::store::ContinuationOrigin {
+                root: "root".into(),
+                attempt: 1,
+            },
+        )
+    };
+    assert!(enqueue("purged").is_err());
+    assert!(enqueue("live").unwrap());
+    assert!(!enqueue("live").unwrap());
+}

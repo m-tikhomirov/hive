@@ -34,6 +34,7 @@ mod scheduled;
 mod scheduler;
 mod steering_canary;
 mod store;
+pub(crate) use store::files::creation::open as open_for_enrollment;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod tool_registry;

@@ -130,6 +130,7 @@ pub(super) struct StartedHub {
 
 #[derive(Clone)]
 pub struct Hub {
+    pub(super) operator_only: bool,
     pub(super) attachment_gate: Arc<tokio::sync::Mutex<()>>,
     pub(super) purge_cleanup_gate: Arc<tokio::sync::Mutex<()>>,
     #[cfg(feature = "comb")]
@@ -173,6 +174,11 @@ impl Hub {
     ) -> Result<StartedHub> {
         // Fail before starting services if the initial committed state cannot be read.
         let published = super::reader::Published::new(&core)?;
+        let operator_only = core
+            .store()
+            .installation
+            .as_ref()
+            .is_some_and(|i| i.operator);
         let super::preflight::Started {
             service: preflight,
             owner,
@@ -215,6 +221,7 @@ impl Hub {
         );
         Ok(StartedHub {
             hub: Self {
+                operator_only,
                 attachment_gate: Arc::default(),
                 purge_cleanup_gate: Arc::default(),
                 #[cfg(feature = "comb")]

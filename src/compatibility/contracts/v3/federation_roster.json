@@ -1,0 +1,24 @@
+[
+  {
+    "format": 1,
+    "federation": "11111111111111111111111111111111",
+    "revision": 2,
+    "members": [
+      {
+        "slot": 1,
+        "generation": 1,
+        "alias": "worker",
+        "address": "127.0.0.1:8999",
+        "certificate": "fixture",
+        "operator": false,
+        "retired": false
+      }
+    ]
+  },
+  {
+    "format": 1,
+    "payload": "eyJmb3JtYXQiOjEsImZlZGVyYXRpb24iOiIxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInJldmlzaW9uIjoyLCJtZW1iZXJzIjpbeyJzbG90IjoxLCJnZW5lcmF0aW9uIjoxLCJhbGlhcyI6IndvcmtlciIsImFkZHJlc3MiOiIxMjcuMC4wLjE6ODk5OSIsImNlcnRpZmljYXRlIjoiZml4dHVyZSIsIm9wZXJhdG9yIjpmYWxzZSwicmV0aXJlZCI6ZmFsc2V9XX0=",
+    "signature": "fixture"
+  },
+  "aGl2ZS1yb3N0ZXItdjEAAAAAAAAA1HsiZm9ybWF0IjoxLCJmZWRlcmF0aW9uIjoiMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJyZXZpc2lvbiI6MiwibWVtYmVycyI6W3sic2xvdCI6MSwiZ2VuZXJhdGlvbiI6MSwiYWxpYXMiOiJ3b3JrZXIiLCJhZGRyZXNzIjoiMTI3LjAuMC4xOjg5OTkiLCJjZXJ0aWZpY2F0ZSI6ImZpeHR1cmUiLCJvcGVyYXRvciI6ZmFsc2UsInJldGlyZWQiOmZhbHNlfV19"
+]

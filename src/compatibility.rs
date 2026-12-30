@@ -6,9 +6,9 @@ pub const CLAUDE_MCP: &[&str] = &["2024-11-05"];
 
 pub const STATE: Entry = Entry {
     name: "state",
-    current: 2,
+    current: 3,
     minimum: 1,
-    maximum: 2,
+    maximum: 3,
     released: &[
         Released {
             product_version: "0.1.0",
@@ -192,7 +192,20 @@ pub const CONTROLLER_EXPORT: Entry = Entry {
         },
     ],
 };
+const fn distributed_format(name: &'static str) -> Entry {
+    Entry {
+        name,
+        current: 1,
+        minimum: 1,
+        maximum: 1,
+        released: &[],
+    }
+}
 pub const FORMATS: &[Entry] = &[
+    distributed_format("federation_authority"),
+    distributed_format("federation_roster"),
+    distributed_format("federation_identity"),
+    distributed_format("peer_protocol"),
     STATE,
     COLLECTOR,
     CONTROLLER_EXPORT,

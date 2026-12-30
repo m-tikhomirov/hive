@@ -21,6 +21,50 @@ pub(super) const COMMANDS: &[(&str, &[&str])] = &[
     ("service stop", &["hivectl service stop"]),
     ("service status", &["hivectl service status"]),
     ("service uninstall", &["hivectl service uninstall"]),
+    ("nodes", &["hivectl nodes"]),
+    ("federation", &["hivectl federation doctor"]),
+    (
+        "federation init",
+        &["hivectl federation init --authority /private/membership"],
+    ),
+    (
+        "federation keygen",
+        &["hivectl federation keygen --identity /private/hive-identity"],
+    ),
+    (
+        "federation admit",
+        &[
+            "hivectl federation admit --authority /private/membership --alias linux-03 --address 10.20.0.3:7447 --certificate CERTIFICATE",
+        ],
+    ),
+    (
+        "federation update",
+        &[
+            "hivectl federation update --authority /private/membership --slot 2 --address 10.20.0.4:7447",
+        ],
+    ),
+    (
+        "federation retire",
+        &["hivectl federation retire --authority /private/membership --slot 2"],
+    ),
+    (
+        "federation roster",
+        &["hivectl federation roster --authority /private/membership --out /private/roster.json"],
+    ),
+    (
+        "federation join",
+        &[
+            "hivectl federation join --identity /private/hive-identity --roster /private/roster.json --authority-key KEY",
+        ],
+    ),
+    (
+        "federation refresh",
+        &["hivectl federation refresh --roster /private/roster-next.json"],
+    ),
+    ("federation pause", &["hivectl federation pause"]),
+    ("federation resume", &["hivectl federation resume"]),
+    ("federation fence", &["hivectl federation fence"]),
+    ("federation doctor", &["hivectl federation doctor"]),
     ("doctor", &["hivectl doctor"]),
     ("version", &["hivectl version --json"]),
     (

@@ -102,7 +102,7 @@ fn released_format_upgrade_preserves_wal_relationships_and_replay() {
     }
     let before = fs::read(&path).unwrap();
     let wal = fs::read(runtime.join("runtime.sqlite-wal")).unwrap();
-    let step = upgrade::Upgrade::inspect(&root).unwrap();
+    let step = upgrade::Upgrade::inspect(&root, 1).unwrap();
     step.validate_before(&root).unwrap();
     let engine = Engine::new(&root, &root, Path::new("format"), &|| Ok(())).unwrap();
     let receipt = engine.apply(&step, &atomic_fs::DefaultBarriers).unwrap();
@@ -165,7 +165,7 @@ fn released_format_without_database_upgrades_only_the_marker() {
         "unsupported_schema"
     );
     let preview = state.upgrade(true).unwrap();
-    assert_eq!(preview.steps, [(1, 2)]);
+    assert_eq!(preview.steps, [(1, 3)]);
     assert_eq!(preview.format, 1);
     assert!(!state.root.join("backups").exists());
     assert_eq!(state.upgrade(false).unwrap().status, "upgraded");
@@ -196,13 +196,19 @@ fn released_format_recovers_on_both_sides_of_marker_publication() {
             Ok(())
         }
     }
-    for version in [1, 2] {
+    for version in [1, 3] {
         let temp = tempfile::tempdir().unwrap();
         let state = crate::state::State::new(temp.path().join("state")).unwrap();
         drop(state.initialize().unwrap());
         let root = state.root.canonicalize().unwrap();
         files::write(&root.join("format"), b"{\"format\":1}\n", true).unwrap();
-        let step = upgrade::Upgrade::inspect(&root).unwrap();
+        let runtime = root.join("runtime");
+        crate::state::directory(&runtime).unwrap();
+        drop(crate::state::Lock::acquire(&runtime.join("daemon.lock")).unwrap());
+        let path = root.join(upgrade::DATABASE);
+        drop(create_v1(&path));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let step = upgrade::Upgrade::inspect(&root, 1).unwrap();
         {
             let owner = state.migration_ownership().unwrap();
             let check = || owner.check().map_err(io::Error::other);
@@ -224,6 +230,7 @@ fn released_format_recovers_on_both_sides_of_marker_publication() {
             "recovery_required"
         );
         let before = fs::read(root.join(hive_setup_support::migration::PENDING)).unwrap();
+        assert_doctor_preserves_database(&root);
         let plan = state.upgrade(true).unwrap();
         assert_eq!(plan.status, "recovery_required");
         assert_eq!(plan.format, version);
@@ -234,4 +241,100 @@ fn released_format_recovers_on_both_sides_of_marker_publication() {
         assert_eq!(state.upgrade(false).unwrap().status, "recovered");
         state.check_format().unwrap();
     }
+}
+
+#[test]
+fn released_v2_upgrades_with_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = crate::state::State::new(tmp.path().join("state")).unwrap();
+    drop(state.initialize().unwrap());
+    let root = &state.root;
+    let marker = include_bytes!("../../../../compatibility/contracts/v2/state-marker.json");
+    let db_marker: Value = serde_json::from_str(include_str!(
+        "../../../../compatibility/contracts/v2/database-marker.json"
+    ))
+    .unwrap();
+    files::write(&root.join("format"), marker, true).unwrap();
+    crate::state::directory(&root.join("runtime")).unwrap();
+    drop(crate::state::Lock::acquire(&root.join("runtime/daemon.lock")).unwrap());
+    let path = root.join(upgrade::DATABASE);
+    let db = Connection::open(&path).unwrap();
+    let schema: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../compatibility/contracts/v2/runtime-schema.json"
+    ))
+    .unwrap();
+    for kind in [
+        "CREATE TABLE ",
+        "CREATE VIEW ",
+        "CREATE INDEX ",
+        "CREATE UNIQUE INDEX ",
+        "CREATE TRIGGER ",
+    ] {
+        for sql in schema
+            .iter()
+            .filter_map(|s| s["sql"].as_str())
+            .filter(|s| s.starts_with(kind))
+        {
+            db.execute_batch(sql).unwrap();
+        }
+    }
+    for key in ["application_id", "user_version"] {
+        db.pragma_update(None, key, db_marker[key].as_i64().unwrap())
+            .unwrap();
+    }
+    db.execute_batch("INSERT INTO runtime_counts VALUES(1,0,0); INSERT INTO runtime_identity VALUES(1,'retained'); INSERT INTO requests VALUES('human','key','{}','{}',2);").unwrap();
+    db.pragma_update(None, "journal_mode", "wal").unwrap();
+    schema::validate_released_v2(&db).unwrap();
+    drop(db);
+    // The setup preparation used by the installer runs before the new
+    // executable is installed and can perform a state upgrade.
+    crate::federation::plan_setup(root).unwrap();
+    assert!(crate::federation::require_worker(root).is_err());
+    assert!(state.check_format().is_err());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let before = fs::read(&path).unwrap();
+    assert_doctor_preserves_database(root);
+    assert_eq!(state.upgrade(true).unwrap().steps, [(2, 3)]);
+    let report = state.upgrade(false).unwrap();
+    assert_eq!(report.steps, [(2, 3)]);
+    assert_eq!(
+        fs::read(
+            root.join("backups")
+                .join(&report.migrations.last().unwrap().backup)
+                .join(upgrade::DATABASE)
+        )
+        .unwrap(),
+        before
+    );
+    let db = Connection::open(path).unwrap();
+    schema::validate(&db).unwrap();
+    assert_eq!(
+        db.query_row("SELECT identity FROM runtime_identity", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "retained"
+    );
+    assert_eq!(
+        db.query_row("SELECT protocol FROM requests WHERE id='key'", [], |r| r
+            .get::<_, i32>(0))
+            .unwrap(),
+        2
+    );
+}
+
+fn assert_doctor_preserves_database(root: &Path) {
+    let snapshot = || {
+        ["runtime.sqlite", "runtime.sqlite-wal", "runtime.sqlite-shm"].map(|name| {
+            match fs::read(root.join("runtime").join(name)) {
+                Ok(bytes) => Some(bytes),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                Err(e) => panic!("{e}"),
+            }
+        })
+    };
+    let before = snapshot();
+    let opens = crate::state::database::read_connection_count();
+    assert!(!crate::federation::doctor_operator(root).unwrap());
+    assert_eq!(opens, crate::state::database::read_connection_count());
+    assert_eq!(snapshot(), before);
 }

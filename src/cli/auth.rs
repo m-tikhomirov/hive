@@ -129,6 +129,17 @@ pub(super) fn authentication(
 ) -> Result<Auth> {
     let config = Config::load(config_path)?;
     selection::auth(&config, command, &root)?;
+    match command {
+        AuthCommand::Repair {
+            new_state_dir: Some(_),
+            ..
+        } => crate::federation::replacement_source(&root)?,
+        AuthCommand::Status { .. }
+        | AuthCommand::Login { .. }
+        | AuthCommand::Repair { .. }
+        | AuthCommand::Recover { .. } => crate::federation::require_worker(&root)?,
+        _ => {}
+    }
     let browser = matches!(
         command,
         AuthCommand::Login { browser: true, .. } | AuthCommand::Repair { browser: true, .. }

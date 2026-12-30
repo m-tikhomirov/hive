@@ -1,0 +1,685 @@
+//! Offline enrollment and non-rewindable allocation outside state backups.
+use super::{
+    B64, Command, Deserialize, Error, Lock, Path, PathBuf, Result, Serialize, Value,
+    authority::{Member, Roster, Signed},
+    damaged, denied, exclusive, invalid, json, load, save, state, transport,
+};
+use super::{encode, files};
+use crate::sqlite::RuntimeResult as _;
+use base64::Engine as _;
+use rusqlite::{Connection, params};
+use std::{cell::RefCell, os::unix::fs::MetadataExt, sync::Arc};
+
+const RANGE: i64 = 1 << 30;
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Key {
+    format: u32,
+    pub certificate: String,
+    pub secret: String,
+}
+pub(super) fn keygen(dir: &Path) -> Result<Value> {
+    let _lock = super::prepare_private(dir)?;
+    let key = rcgen::generate_simple_self_signed(vec![transport::HOST.to_owned()])
+        .map_err(|e| invalid().with_source(e))?;
+    let key = Key {
+        format: 1,
+        certificate: B64.encode(key.cert.der()),
+        secret: B64.encode(key.signing_key.serialize_der()),
+    };
+    save(&dir.join("key.json"), &key, false)?;
+    Ok(json!({"certificate":key.certificate}))
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    format: u32,
+    federation: String,
+    slot: i64,
+    authority: String,
+    directory: PathBuf,
+    root: PathBuf,
+    device: u64,
+    inode: u64,
+    runtime: String,
+}
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct Anchor {
+    format: u32,
+    #[serde(deserialize_with = "hive_input::decode::object")]
+    binding: Binding,
+    #[serde(deserialize_with = "hive_input::decode::object")]
+    key: Key,
+    #[serde(deserialize_with = "hive_input::decode::object")]
+    signed: Signed,
+    ceiling: i64,
+    paused: bool,
+    fenced: bool,
+}
+impl Anchor {
+    fn path(&self) -> PathBuf {
+        self.binding.directory.join("enrollment.json")
+    }
+    fn roster(&self) -> Result<Roster> {
+        let roster = self.signed.verify(&self.binding.authority)?;
+        if self.format != 1
+            || self.key.format != 1
+            || self.binding.format != 1
+            || self.ceiling < 0
+            || roster.federation != self.binding.federation
+            || roster.member(self.binding.slot)?.certificate != self.key.certificate
+        {
+            return Err(damaged());
+        }
+        Ok(roster)
+    }
+    fn check_root(&self, root: &Path) -> Result<()> {
+        let b = &self.binding;
+        let root = root.canonicalize().map_err(Error::state_io_from)?;
+        if root != b.root
+            || b.directory.canonicalize().map_err(Error::state_io_from)? != b.directory
+        {
+            return Err(damaged());
+        }
+        let meta = state::checked_metadata(&root, true)?;
+        if (meta.dev(), meta.ino()) != (b.device, b.inode)
+            && !files::identity::saved(
+                (b.device, b.inode),
+                (meta.dev(), meta.ino()),
+                files::identity::parent_device(&root).map_err(Error::state_io_from)?,
+            )
+            .is_match()
+        {
+            return Err(damaged());
+        }
+        Ok(())
+    }
+    fn validate(&self, root: &Path, db: &Connection) -> Result<transport::Mesh> {
+        self.check_root(root)?;
+        let roster = self.roster()?;
+        let b = &self.binding;
+        if self.fenced
+            || db
+                .query_row(
+                    "SELECT identity FROM runtime_identity WHERE id=1",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .runtime()?
+                != b.runtime
+        {
+            return Err(damaged());
+        }
+        self.check_registration(db, &roster)?;
+        transport::Mesh::new(&self.key, roster, b.slot)
+    }
+    fn check_registration(&self, db: &Connection, roster: &Roster) -> Result<()> {
+        let b = &self.binding;
+        if !registered(db)? {
+            if self.ceiling != 0
+                || db
+                    .query_row("SELECT EXISTS(SELECT 1 FROM dh_ids)", [], |r| {
+                        r.get::<_, bool>(0)
+                    })
+                    .runtime()?
+            {
+                return Err(damaged());
+            }
+            return Ok(());
+        }
+        let ok=db.query_row("SELECT federation=?1 AND slot=?2 AND authority=?3 AND anchor=?4 AND revision<=?5
+            AND operator=?6 AND ceiling<=?7 AND used<=ceiling
+            AND NOT EXISTS(SELECT 1 FROM dh_ids WHERE issuer!=dh_node.slot OR serial>dh_node.used)
+            AND NOT EXISTS(SELECT 1 FROM agents a WHERE (dh_node.scan_after IS NULL OR a.id<=dh_node.scan_after)
+               AND NOT EXISTS(SELECT 1 FROM dh_ids WHERE kind='a' AND local=a.id))
+            AND NOT EXISTS(SELECT 1 FROM dh_ids WHERE kind='a' AND local>dh_node.scan_after)
+            FROM dh_node WHERE id=1",params![b.federation,b.slot,b.authority,b.directory.to_str().ok_or_else(invalid)?,
+            roster.revision,roster.member(b.slot)?.operator,self.ceiling],|r|r.get::<_,bool>(0)).runtime()?;
+        if !ok {
+            return Err(damaged());
+        }
+        Ok(())
+    }
+    fn store(&self) -> Result<()> {
+        save(&self.path(), self, true)
+    }
+    // No transaction or socket observes a serial until the external durable
+    // ceiling has risen. An ambiguous publication burns this range on restart.
+    fn reserve(&mut self) -> Result<(i64, i64)> {
+        let stored: Anchor = load(&self.path())?;
+        if encode(&stored)? != encode(self)? {
+            return Err(damaged());
+        }
+        let old = self.ceiling;
+        if old == i64::MAX {
+            return Err(damaged());
+        }
+        self.ceiling = old.saturating_add(RANGE);
+        self.store()?;
+        Ok((old, self.ceiling))
+    }
+}
+fn binding(
+    root: &Path,
+    db: &Connection,
+    dir: &Path,
+    authority: &str,
+    roster: &Roster,
+    slot: i64,
+) -> Result<Binding> {
+    let root = root.canonicalize().map_err(Error::state_io_from)?;
+    let directory = dir.canonicalize().map_err(Error::state_io_from)?;
+    if directory.starts_with(&root) || root.starts_with(&directory) {
+        return Err(invalid());
+    }
+    let meta = state::checked_metadata(&root, true)?;
+    let runtime = db
+        .query_row(
+            "SELECT identity FROM runtime_identity WHERE id=1",
+            [],
+            |r| r.get(0),
+        )
+        .runtime()?;
+    Ok(Binding {
+        format: 1,
+        root,
+        directory,
+        authority: authority.into(),
+        federation: roster.federation.clone(),
+        slot,
+        device: meta.dev(),
+        inode: meta.ino(),
+        runtime,
+    })
+}
+
+fn pointer(root: &Path) -> PathBuf {
+    root.join("federation/binding.json")
+}
+
+fn join(root: &Path, db: &Connection, dir: &Path, roster: &Path, authority: &str) -> Result<Value> {
+    let _guard = exclusive(dir)?;
+    let key: Key = load(&dir.join("key.json"))?;
+    let signed: Signed = load(roster)?;
+    let list = signed.verify(authority)?;
+    let me = list
+        .members
+        .iter()
+        .find(|m| m.certificate == key.certificate && m.generation == 1 && !m.retired)
+        .ok_or_else(invalid)?;
+    if me.operator
+        && db
+            .query_row("SELECT EXISTS(SELECT 1 FROM agents)", [], |r| {
+                r.get::<_, bool>(0)
+            })
+            .runtime()?
+    {
+        return Err(denied());
+    }
+    let b = binding(root, db, dir, authority, &list, me.slot)?;
+    let entry = Anchor {
+        format: 1,
+        binding: b,
+        key,
+        signed,
+        ceiling: 0,
+        paused: false,
+        fenced: false,
+    };
+    transport::Mesh::new(&entry.key, list.clone(), me.slot)?;
+    // A retry can finish either side of the root pointer publication.
+    if entry.path().try_exists().map_err(Error::state_io_from)? {
+        let existing: Anchor = load(&entry.path())?;
+        existing.validate(root, db)?;
+        if existing.binding != entry.binding || existing.signed.payload != entry.signed.payload {
+            return Err(damaged());
+        }
+    } else {
+        if enrollment_present(root)? || has_evidence(db)? {
+            return Err(damaged());
+        }
+        save(&entry.path(), &entry, false)?;
+    }
+    state::directory(&root.join("federation"))?;
+    save(&pointer(root), &entry.binding, false)?;
+    // Both local witnesses must be present before acknowledging enrollment.
+    // An interrupted join can finish this write on retry or at first startup.
+    register(db, &entry.binding, &list, me)?;
+    Ok(json!({"slot":me.slot,"alias":me.alias,"federation":list.federation}))
+}
+
+fn register(db: &Connection, binding: &Binding, roster: &Roster, member: &Member) -> Result<()> {
+    if !registered(db)? {
+        db.execute("INSERT INTO dh_node(id,federation,slot,anchor,authority,revision,used,ceiling,operator)
+            VALUES(1,?1,?2,?3,?4,?5,0,0,?6)",
+            params![binding.federation,binding.slot,binding.directory.to_str().ok_or_else(invalid)?,binding.authority,roster.revision,member.operator]).runtime()?;
+    }
+    Ok(())
+}
+fn has_evidence(db: &Connection) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM dh_node) OR EXISTS(SELECT 1 FROM dh_ids)",
+        [],
+        |r| r.get(0),
+    )
+    .runtime()
+}
+fn registered(db: &Connection) -> Result<bool> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM dh_node)", [], |r| r.get(0))
+        .runtime()
+}
+fn read(root: &Path) -> Result<Anchor> {
+    let binding: Binding = load(&pointer(root))?;
+    let anchor: Anchor = load(&binding.directory.join("enrollment.json"))?;
+    if anchor.binding != binding {
+        return Err(damaged());
+    }
+    Ok(anchor)
+}
+fn view(anchor: &Anchor) -> Result<Value> {
+    let list = anchor.roster()?;
+    let members: Vec<Value> = list
+        .members
+        .iter()
+        .map(|m| {
+            json!({"slot":m.slot,"alias":m.alias,
+        "operator":m.operator,"retired":m.retired})
+        })
+        .collect();
+    Ok(
+        json!({"federation":list.federation,"slot":anchor.binding.slot,
+        "revision":list.revision,"paused":anchor.paused,"fenced":anchor.fenced,"nodes":members}),
+    )
+}
+pub(crate) fn identity_directory(root: &Path) -> Result<Option<PathBuf>> {
+    if !enrollment_present(root)? {
+        return Ok(None);
+    }
+    let anchor = read(root)?;
+    anchor.check_root(root)?;
+    Ok(Some(anchor.binding.directory))
+}
+pub(super) fn nodes(root: &Path) -> Result<Value> {
+    match inspect(root)? {
+        None => Ok(json!({"nodes":[],"enrolled":false})),
+        Some(anchor) => view(&anchor),
+    }
+}
+
+// The dedicated directory itself is enrollment evidence even when the
+// binding file is missing. Recognizing this must never require opening a
+// predecessor database or touching a migration in progress.
+pub(crate) fn enrollment_present(root: &Path) -> Result<bool> {
+    let dir = root.join("federation");
+    let Some(metadata) = files::optional_metadata(&dir).map_err(Error::state_io_from)? else {
+        return Ok(false);
+    };
+    state::check_metadata(&metadata, true)?;
+    Ok(true)
+}
+
+// A replacement uses a new, empty controller. The damaged source is only
+// metadata: never take its admission lock, inspect its marker or open SQLite.
+// A signed source role is still binding when a pointer is present.
+pub(crate) fn replacement_source(root: &Path) -> Result<()> {
+    if enrollment_present(root)? {
+        let anchor = read(root)?;
+        anchor.check_root(root)?;
+        if anchor.fenced || anchor.roster()?.member(anchor.binding.slot)?.operator {
+            return Err(denied());
+        }
+    }
+    Ok(())
+}
+
+// A read-only installer plan runs before the upgrade tool is installed.
+// The apply path checks normal worker admission independently.
+pub(crate) fn plan_setup(root: &Path) -> Result<()> {
+    if !enrollment_present(root)?
+        && root
+            .join("format")
+            .try_exists()
+            .map_err(Error::state_io_from)?
+        && state::predates_federation(root)?
+    {
+        return Ok(());
+    }
+    super::require_worker(root)
+}
+
+// On a standalone root a damaged marker or database is reported by the
+// original per-profile checks. It is not itself evidence of enrollment.
+// This observation never authorizes setup, login, models or daemon work.
+pub(crate) fn doctor_operator(root: &Path) -> Result<bool> {
+    if enrollment_present(root)? {
+        return operator_only(root);
+    }
+    let evidence = || -> Result<bool> {
+        let path = root.join("runtime/runtime.sqlite");
+        if !path.try_exists().map_err(Error::state_io_from)? {
+            return Ok(false);
+        }
+        // A read-only SQLite open can publish sidecars. Exclude migrations
+        // and reject a predecessor, newer or pending root before SQLite.
+        let _admission = state::State::new(root.to_owned())?.admission()?;
+        if !state::database::check_files(&path)? {
+            return Ok(false);
+        }
+        let db = state::database::read_connection(&path)?;
+        for table in ["dh_node", "dh_ids"] {
+            if db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
+                    [table],
+                    |r| r.get::<_, bool>(0),
+                )
+                .runtime()?
+            {
+                let query = if table == "dh_node" {
+                    "SELECT EXISTS(SELECT 1 FROM dh_node)"
+                } else {
+                    "SELECT EXISTS(SELECT 1 FROM dh_ids)"
+                };
+                if db.query_row(query, [], |r| r.get::<_, bool>(0)).runtime()? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    };
+    match evidence() {
+        Ok(true) => Err(damaged()),
+        Ok(false) => Ok(false),
+        Err(error) => {
+            crate::observability::observation_failed("doctor_enrollment", &error);
+            Ok(false)
+        }
+    }
+}
+
+pub(crate) fn operator_only(root: &Path) -> Result<bool> {
+    let Some(anchor) = inspect(root)? else {
+        return Ok(false);
+    };
+    if anchor.fenced {
+        return Err(damaged());
+    }
+    Ok(anchor.roster()?.member(anchor.binding.slot)?.operator)
+}
+
+fn inspect(root: &Path) -> Result<Option<Anchor>> {
+    if !root.try_exists().map_err(Error::state_io_from)? {
+        return Ok(None);
+    }
+    let path = root.join("runtime/runtime.sqlite");
+    if !enrollment_present(root)? && !path.try_exists().map_err(Error::state_io_from)? {
+        return Ok(None);
+    }
+    let _admission = state::State::new(root.to_owned())?.admission()?;
+    if !enrollment_present(root)? {
+        if state::database::check_files(&path)?
+            && has_evidence(&state::database::read_connection(&path)?)?
+        {
+            return Err(damaged());
+        }
+        return Ok(None);
+    }
+    // Publishing a new ceiling may unlink the descriptor a reader just opened.
+    // Retry once with a fresh descriptor, always taking the SQL snapshot first.
+    inspect_enrolled(root, &path)
+        .or_else(|_| inspect_enrolled(root, &path))
+        .map(Some)
+}
+fn inspect_enrolled(root: &Path, path: &Path) -> Result<Anchor> {
+    let anchor = read(root)?;
+    anchor.check_root(root)?;
+    if anchor.fenced {
+        return Ok(anchor);
+    }
+    if !state::database::check_files(path)? {
+        return Err(damaged());
+    }
+    let db = state::database::read_connection(path)?;
+    let tx = db.unchecked_transaction().runtime()?;
+    state::database::schema::validate(&tx)?;
+    let anchor = read(root)?;
+    anchor.validate(root, &tx)?;
+    tx.commit().runtime()?;
+    Ok(anchor)
+}
+pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
+    if matches!(cmd, Command::Doctor) {
+        return nodes(root);
+    }
+    let _guard = crate::runtime::maintenance_lock(root)?;
+    let enrolled = enrollment_present(root)?;
+    if !enrolled && !matches!(cmd, Command::Join { .. }) {
+        return Err(damaged());
+    }
+    if matches!(cmd, Command::Fence) {
+        let saved: Binding = load(&pointer(root))?;
+        let _identity = exclusive(&saved.directory)?;
+        let mut anchor = read(root)?;
+        anchor.check_root(root)?;
+        anchor.fenced = true;
+        anchor.store()?;
+        return view(&anchor);
+    }
+    let path = root.join("runtime/runtime.sqlite");
+    if enrolled && !state::database::check_files(&path)? {
+        return Err(damaged());
+    }
+    let db = crate::runtime::open_for_enrollment(&path)?;
+    if let Command::Join {
+        identity,
+        roster,
+        authority_key,
+    } = cmd
+    {
+        return join(root, &db, identity, roster, authority_key);
+    }
+    let binding: Binding = load(&pointer(root))?;
+    let _identity = exclusive(&binding.directory)?;
+    let mut anchor = read(root)?;
+    anchor.validate(root, &db)?;
+    match cmd {
+        Command::Pause => anchor.paused = true,
+        Command::Resume => anchor.paused = false,
+
+        Command::Refresh { roster, new_key } => {
+            let signed: Signed = load(roster)?;
+            let updated = signed.verify(&binding.authority)?;
+            let old = anchor.roster()?;
+            if updated.revision <= old.revision
+                || updated.federation != old.federation
+                || updated.members.len() < old.members.len()
+                || old.members.iter().zip(&updated.members).any(|(a, b)| {
+                    a.operator != b.operator
+                        || (a.retired && a != b)
+                        || if a.certificate == b.certificate {
+                            a.generation != b.generation
+                        } else {
+                            a.generation >= b.generation
+                        }
+                })
+            {
+                return Err(damaged());
+            }
+            if let Some(dir) = new_key {
+                let _new = exclusive(dir)?;
+                if !dir
+                    .canonicalize()
+                    .map_err(Error::state_io_from)?
+                    .starts_with(&binding.directory)
+                {
+                    return Err(denied());
+                }
+                if dir
+                    .join("enrollment.json")
+                    .try_exists()
+                    .map_err(Error::state_io_from)?
+                {
+                    return Err(damaged());
+                }
+                anchor.key = load(&dir.join("key.json"))?;
+            }
+            anchor.signed = signed;
+            anchor.validate(root, &db)?;
+        }
+        _ => return Err(invalid()),
+    }
+    anchor.store()?;
+    view(&anchor)
+}
+
+pub(crate) struct Installation {
+    _lock: Lock,
+    anchor: RefCell<Anchor>,
+    pub(crate) mesh: Option<Arc<transport::Mesh>>,
+    pub(crate) operator: bool,
+}
+impl Installation {
+    pub(crate) fn admit(path: &Path, db: &mut Connection) -> Result<Option<Self>> {
+        let Some(root) = path
+            .parent()
+            .filter(|dir| dir.file_name().is_some_and(|name| name == "runtime"))
+            .and_then(Path::parent)
+        else {
+            return if has_evidence(db)? {
+                Err(damaged())
+            } else {
+                Ok(None)
+            };
+        };
+        if !enrollment_present(root)? {
+            return if has_evidence(db)? {
+                Err(damaged())
+            } else {
+                Ok(None)
+            };
+        }
+        let binding: Binding = load(&pointer(root))?;
+        let guard = exclusive(&binding.directory)?;
+        let mut anchor = read(root)?;
+        let mesh = anchor.validate(root, db)?;
+        let roster = anchor.roster()?;
+        let member = roster.member(binding.slot)?.clone();
+        let mesh = (!anchor.paused).then(|| Arc::new(mesh));
+        let dir = binding.directory.to_str().ok_or_else(invalid)?;
+        register(db, &binding, &roster, &member)?;
+        let (used, ceiling) = anchor.reserve()?;
+        let tx = db.transaction().runtime()?;
+        tx.execute("INSERT INTO dh_node(id,federation,slot,anchor,authority,revision,used,ceiling,operator)
+            VALUES(1,?1,?2,?3,?4,?5,?6,?7,?8)
+            ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,used=excluded.used,ceiling=excluded.ceiling",
+            params![binding.federation,binding.slot,dir,binding.authority,roster.revision,used,ceiling,member.operator]).runtime()?;
+        tx.commit().runtime()?;
+        backfill(db, &member)?;
+        Ok(Some(Self {
+            _lock: guard,
+            operator: member.operator,
+            anchor: RefCell::new(anchor),
+            mesh,
+        }))
+    }
+    pub(crate) fn ensure_capacity(&self, db: &Connection) -> Result<()> {
+        let remaining: i64 = db
+            .query_row("SELECT ceiling-used FROM dh_node WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .runtime()?;
+        if remaining < 65_536 {
+            let (_, ceiling) = self.anchor.borrow_mut().reserve()?;
+            db.execute("UPDATE dh_node SET ceiling=?1 WHERE id=1", [ceiling])
+                .runtime()?;
+        }
+        Ok(())
+    }
+}
+fn backfill(db: &mut Connection, member: &Member) -> Result<()> {
+    if member.operator
+        && db
+            .query_row("SELECT EXISTS(SELECT 1 FROM agents)", [], |r| {
+                r.get::<_, bool>(0)
+            })
+            .runtime()?
+    {
+        return Err(denied());
+    }
+    let Some(mut after) = db
+        .query_row("SELECT scan_after FROM dh_node", [], |r| {
+            r.get::<_, Option<String>>(0)
+        })
+        .runtime()?
+    else {
+        return Ok(());
+    };
+    loop {
+        let tx = db.transaction().runtime()?;
+        let page = tx
+            .prepare("SELECT id FROM agents WHERE id>?1 ORDER BY id LIMIT 256")
+            .runtime()?
+            .query_map([&after], |r| r.get::<_, String>(0))
+            .runtime()?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .runtime()?;
+        if page.is_empty() {
+            tx.execute("UPDATE dh_node SET scan_after=NULL", [])
+                .runtime()?;
+            tx.commit().runtime()?;
+            break;
+        }
+        for key in page {
+            tx.execute("UPDATE dh_node SET used=used+1 WHERE id=1", [])
+                .runtime()?;
+            tx.execute(
+                "INSERT INTO dh_ids(kind,local,issuer,serial)
+                SELECT 'a',?1,slot,used FROM dh_node",
+                [&key],
+            )
+            .runtime()?;
+            after = key;
+        }
+        tx.execute("UPDATE dh_node SET scan_after=?1", [&after])
+            .runtime()?;
+        tx.commit().runtime()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn federation_identity_contract() {
+    let binding = Binding {
+        format: 1,
+        federation: "0".repeat(32),
+        slot: 1,
+        authority: "fixture".into(),
+        directory: "/fixture/identity".into(),
+        root: "/fixture/root".into(),
+        device: 123,
+        inode: 456,
+        runtime: "db".into(),
+    };
+    let record = Anchor {
+        format: 1,
+        binding: binding.clone(),
+        ceiling: 123,
+        paused: false,
+        fenced: false,
+        key: Key {
+            format: 1,
+            certificate: "fixture".into(),
+            secret: "fixture".into(),
+        },
+        signed: Signed {
+            format: 1,
+            payload: "payload".into(),
+            signature: "fixture".into(),
+        },
+    };
+    crate::compatibility::contract("v3/federation_identity.json", &(binding, record));
+}

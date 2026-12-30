@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "key": "fixture",
+  "roster": {
+    "format": 1,
+    "federation": "00000000000000000000000000000000",
+    "revision": 1,
+    "members": []
+  },
+  "spent": []
+}

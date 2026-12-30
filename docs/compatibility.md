@@ -42,7 +42,7 @@ Use `hivectl --state-dir /private/hive-state state upgrade --dry-run` or
 `comb --root /private/knowledge upgrade --dry-run` to validate an existing root
 and list planned steps, completed migrations and retained backups. Stop every
 writer for that root first. Inspection requires exclusive ownership. Hive can
-upgrade a released 0.1.0 state directory from format 1 to format 2. Run the same
+upgrade a released state directory from format 1 or 2 to format 3. Run the same
 command without `--dry-run` to apply the step. Existing agents keep their
 conversation identities and tool catalogs. A current root reports no steps.
 Unrecognized development roots require a fresh state directory.

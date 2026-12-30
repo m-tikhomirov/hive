@@ -254,7 +254,7 @@ impl Core {
                 "process settings within runtime.max_process_variants for this provider and login",
             ));
         }
-        self.store.save(&agent)?;
+        self.store.create_agent(&agent)?;
         if let Some(intent) = &intent {
             self.store.install_branch(&agent, intent)?;
         }

@@ -8,7 +8,7 @@ use crate::{
 use hive_input::compatibility::Marker;
 use std::{fs, io, os::unix::fs::PermissionsExt, path::Path};
 
-pub(super) const BYTES: &[u8] = b"{\"format\":2}\n";
+pub(super) const BYTES: &[u8] = b"{\"format\":3}\n";
 pub(super) const RELEASED_V1: u32 = 1;
 
 pub(super) fn check(root: &Path) -> Result<bool> {
@@ -20,7 +20,7 @@ pub(super) fn check(root: &Path) -> Result<bool> {
     }
     match migration_marker(root)? {
         None => Ok(false),
-        Some(RELEASED_V1) => Err(upgrade_required()),
+        Some(1 | 2) => Err(upgrade_required()),
         Some(_) => Ok(true),
     }
 }
@@ -47,7 +47,11 @@ pub(super) fn migration_marker(root: &Path) -> Result<Option<u32>> {
     }
     let bytes = super::read_json_bytes(&path, super::Replaced::Refuse)?;
     let marker = hive_input::compatibility::record::decode_with::<Marker>(&bytes, |value| {
-        if value.get("format").and_then(serde_json::Value::as_u64) == Some(u64::from(RELEASED_V1)) {
+        if value
+            .get("format")
+            .and_then(serde_json::Value::as_u64)
+            .is_some_and(|version| matches!(version, 1 | 2))
+        {
             return Ok(());
         }
         hive_input::compatibility::record::classify(value, &compatibility::STATE)
@@ -58,7 +62,7 @@ pub(super) fn migration_marker(root: &Path) -> Result<Option<u32>> {
 
 pub(super) fn upgrade_required() -> Error {
     Error::unsupported_schema(
-        "Hive state format 1 requires an upgrade. Stop its daemon and run hivectl state upgrade.",
+        "This Hive state requires an upgrade. Stop its daemon and run hivectl state upgrade.",
     )
 }
 
@@ -224,7 +228,7 @@ mod tests {
             let bytes = fs::read(state.root.join("format")).unwrap();
             let marker: Marker = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(marker, Marker::current(&compatibility::STATE));
-            crate::compatibility::contract("v2/state-marker.json", &marker);
+            crate::compatibility::contract("v3/state-marker.json", &marker);
             drop(state.initialize().unwrap());
             assert_eq!(fs::read(state.root.join("format")).unwrap(), bytes);
         }
@@ -259,9 +263,9 @@ mod tests {
     #[test]
     fn future_and_malformed_markers_are_refused_unchanged() {
         for (bytes, code) in [
-            (b"{\"format\":3}".as_slice(), "newer_format"),
+            (b"{\"format\":4}".as_slice(), "newer_format"),
             (
-                b"{\"format\":3,\"new_field\":true}".as_slice(),
+                b"{\"format\":4,\"new_field\":true}".as_slice(),
                 "newer_format",
             ),
             (b"{\"format\":0}".as_slice(), "unsupported_schema"),

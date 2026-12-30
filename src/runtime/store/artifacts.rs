@@ -31,7 +31,19 @@ impl Store {
         let created_at = super::convert::now()?;
         // Durable publication precedes the SQL reference. Rollback can leave an orphan,
         // which compaction removes, but never a dangling committed reference.
-        state::write_json(&self.artifacts_dir.join(format!("{id}.json")), data)?;
+        let path = self.artifacts_dir.join(format!("{id}.json"));
+        if self.sql().cached().query_row("SELECT EXISTS(SELECT 1 FROM artifact_deletions WHERE id=?1 UNION ALL SELECT 1 FROM artifacts WHERE id=?1)", [&id], |r| r.get::<_,bool>(0))? {
+            return Err(Error::database_error("Artifact identity is already reserved."));
+        }
+        let mut bytes_json = serde_json::to_vec(data)
+            .map_err(|e| Error::internal_error("Invalid artifact data.").with_source(e))?;
+        bytes_json.push(b'\n');
+        atomic_fs::Publisher::new(
+            hive_setup_support::names::PUBLICATION_OPTIONS
+                .with_prefix(hive_setup_support::names::STATE_PREFIX),
+        )
+        .create_new(&path, &bytes_json)
+        .map_err(Error::state_publication)?;
         self.execute_cached(
             shared_queries::INSERT_ARTIFACT,
             rusqlite::params![id, stored_bytes, created_at, agent, join],

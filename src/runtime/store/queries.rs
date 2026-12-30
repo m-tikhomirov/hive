@@ -340,6 +340,15 @@ ON CONFLICT (agent) DO UPDATE
 SET pruned_through = max(pruned_through, excluded.pruned_through)
 ";
 
+pub(super) static CREATE_AGENT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let columns = super::schema::HOT;
+    let marks = vec!["?"; columns.len() + 5].join(",");
+    format!(
+        "INSERT INTO agents(id, data, {}, ended_at, process_options, reserved_process_options) VALUES ({marks})",
+        columns.join(",")
+    )
+});
+
 pub(super) static SAVE_AGENT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let columns = super::schema::HOT;
     let marks = vec!["?"; columns.len() + 5].join(",");

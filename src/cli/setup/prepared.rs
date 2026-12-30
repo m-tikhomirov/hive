@@ -20,6 +20,7 @@ impl PreparedSetup {
         context: Context<'_>,
         resources: Option<super::resources::View>,
     ) -> Result<Self> {
+        crate::federation::plan_setup(context.root)?;
         let snapshot = Snapshot::inspect(context.config_path)?;
         let mut terminal = Terminal::open(context.options.yes == Some(true))?;
         let mut plan = Plan::inspect(&snapshot, context.options, &mut terminal)?;
@@ -58,6 +59,7 @@ impl PreparedSetup {
         if options.dry_run == Some(true) {
             return Ok(preview(context, &snapshot, &plan, parts));
         }
+        crate::federation::require_worker(context.root)?;
         let applied = apply_setup(
             context,
             &snapshot,

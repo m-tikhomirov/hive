@@ -400,6 +400,22 @@ impl ClientRequest<'_> {
             reader,
             pool,
         } = self;
+        if shared.operator_only
+            && matches!(
+                args.request,
+                Request::VerifyAntigravity(_)
+                    | Request::SandboxProbe
+                    | Request::ClaudeSandboxProbe
+                    | Request::SetAuth(_)
+                    | Request::SetOptions(_)
+                    | Request::LoginRestored(_)
+                    | Request::KeySource(_)
+                    | Request::Spawn(_)
+                    | Request::Batch(_)
+            )
+        {
+            return Err(crate::federation::denied());
+        }
         match &args.request {
             Request::VerifyAntigravity(probe) => {
                 if args.control_protocol == Some(1) {

@@ -25,6 +25,7 @@ mod environment;
 pub mod error;
 mod executable;
 mod external_mcp;
+mod federation;
 mod launch;
 mod limits;
 mod locks;

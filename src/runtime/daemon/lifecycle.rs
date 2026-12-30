@@ -16,6 +16,7 @@ pub(super) struct ServiceInput<'a> {
 }
 // Field drop order mirrors the original reverse local order on startup failure.
 pub(super) struct Services {
+    peer_task: Option<tokio::task::JoinHandle<Result<()>>>,
     auth_task: tokio::task::JoinHandle<Result<()>>,
     #[cfg(feature = "comb")]
     collector_task: tokio::task::JoinHandle<Result<()>>,
@@ -39,6 +40,11 @@ impl ServiceInput<'_> {
             cleanup_uncertain,
             recovered,
         } = self;
+        let mesh = core
+            .store()
+            .installation
+            .as_ref()
+            .and_then(|i| i.mesh.clone());
         let wake = Arc::new(hub::Wake::default());
         let reaper =
             super::reaper::Owner::start(wake.clone(), shutdown.clone(), cleanup_uncertain.clone())?;
@@ -72,7 +78,21 @@ impl ServiceInput<'_> {
         #[cfg(feature = "comb")]
         let collector_task =
             start_collector_owner(shared.clone(), shutdown.clone(), cleanup_uncertain.clone());
+        let peer_task = mesh.map(|mesh| {
+            let stop = shutdown.clone();
+            let boundary = super::super::owner::Boundary::new(
+                wake.clone(),
+                stop.clone(),
+                cleanup_uncertain.clone(),
+            );
+            tokio::spawn(async move {
+                let result = mesh.serve(stop).await;
+                boundary.finish(&result);
+                result
+            })
+        });
         Ok(Services {
+            peer_task,
             auth_task,
             #[cfg(feature = "comb")]
             collector_task,
@@ -274,6 +294,7 @@ impl DaemonRun {
         cleanup_uncertain: &AtomicBool,
     ) -> FinishedDaemon {
         let Services {
+            peer_task,
             reaper,
             #[cfg(feature = "comb")]
             collector_task,
@@ -310,6 +331,16 @@ impl DaemonRun {
             .await
             .map_err(|cause| Error::internal_error("Collector owner failed.").with_source(cause))
             .and_then(|result| result);
+        let peer_result = if let Some(task) = peer_task {
+            task.await
+                .map_err(|cause| {
+                    Error::daemon_stopping("Distributed Hive peer service stopped unexpectedly.")
+                        .with_source(cause)
+                })
+                .and_then(|r| r)
+        } else {
+            Ok(())
+        };
         drop(reader);
         let reader_result = join_reader(reader_thread, cleanup_uncertain);
         let auth_result = auth_task
@@ -331,6 +362,7 @@ impl DaemonRun {
             ("reaper", orphan_result),
             ("auth", auth_result),
             ("collector", collector_result),
+            ("federation", peer_result),
             ("writer", writer_result),
         ]);
         FinishedDaemon {

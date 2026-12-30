@@ -77,6 +77,10 @@ pub(in crate::runtime) async fn run(
     pool: Pool,
     shutdown: Arc<AtomicBool>,
 ) -> Result<()> {
+    if shared.operator_only {
+        shared.wait_stopped().await;
+        return Ok(());
+    }
     let mut owner = DeadlineOwner::start(shared, pool, shutdown).await?;
     let result = owner.serve().await;
     owner.drain(result).await

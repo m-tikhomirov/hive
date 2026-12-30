@@ -6,7 +6,7 @@ use crate::{
     state,
 };
 use rusqlite::Connection;
-mod creation;
+pub(crate) mod creation;
 use crate::state::database::{check_files, database_admission, read_connection};
 use std::{
     cell::{Cell, RefCell},
@@ -69,7 +69,8 @@ impl Store {
         self.queries.native_root = Some(root);
     }
     pub fn open(path: &Path) -> Result<Self> {
-        let conn = creation::open(path)?;
+        let mut conn = creation::open(path)?;
+        let installation = crate::federation::Installation::admit(path, &mut conn)?;
         let outputs = output_directory(path)?;
         state::directory(&outputs)?;
         let attachments_dir = path.with_file_name("attachments");
@@ -86,6 +87,7 @@ impl Store {
                 conn.query_row(queries::OPEN_SELECT_2, [], |r| r.get(0))
                     .runtime()?,
             ),
+            installation,
             joins_possible: Cell::new(joins_possible),
             queries: Queries {
                 connection: conn,

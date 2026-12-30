@@ -30,7 +30,7 @@ mod collectors;
 mod convert;
 mod events;
 mod features;
-mod files;
+pub(crate) mod files;
 mod gc;
 mod handoff;
 mod joins;
@@ -93,6 +93,7 @@ pub(super) struct WriterCounters {
     pub pending_wakes: usize,
 }
 pub struct Store {
+    pub(in crate::runtime) installation: Option<crate::federation::Installation>,
     queries: Queries,
     transaction_depth: Cell<usize>,
     notices: RefCell<notices::Notices>,

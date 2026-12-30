@@ -33,19 +33,19 @@
       "artifacts": [
         {
           "id": "sqlite_objects",
-          "path": "src/compatibility/contracts/v2/runtime-schema.json",
+          "path": "src/compatibility/contracts/v3/runtime-schema.json",
           "encoding": "json",
           "test": "state::database::schema::tests::compatibility_schema_matches_native_object_contract"
         },
         {
           "id": "root_marker",
-          "path": "src/compatibility/contracts/v2/state-marker.json",
+          "path": "src/compatibility/contracts/v3/state-marker.json",
           "encoding": "json",
           "test": "state::format::tests::current_marker_is_published_only_for_new_or_empty_roots"
         },
         {
           "id": "sqlite_marker",
-          "path": "src/compatibility/contracts/v2/database-marker.json",
+          "path": "src/compatibility/contracts/v3/database-marker.json",
           "encoding": "json",
           "test": "state::database::schema::tests::database_identity_requires_current_application_and_format"
         }
@@ -74,6 +74,29 @@
               "path": "src/compatibility/contracts/database-marker.json",
               "encoding": "json",
               "test": "state::database::migration::tests::released::released_format_upgrade_preserves_wal_relationships_and_replay"
+            }
+          ]
+        },
+        {
+          "number": 2,
+          "artifacts": [
+            {
+              "id": "sqlite_objects",
+              "path": "src/compatibility/contracts/v2/runtime-schema.json",
+              "encoding": "json",
+              "test": "state::database::migration::tests::released::released_v2_upgrades_with_backup"
+            },
+            {
+              "id": "root_marker",
+              "path": "src/compatibility/contracts/v2/state-marker.json",
+              "encoding": "json",
+              "test": "state::database::migration::tests::released::released_v2_upgrades_with_backup"
+            },
+            {
+              "id": "sqlite_marker",
+              "path": "src/compatibility/contracts/v2/database-marker.json",
+              "encoding": "json",
+              "test": "state::database::migration::tests::released::released_v2_upgrades_with_backup"
             }
           ]
         }
@@ -418,6 +441,66 @@
       ],
       "remaining_coverage": [
         "All successful operation and response variants, including receipt and progress metadata."
+      ]
+    },
+    {
+      "crate": "hive",
+      "name": "federation_authority",
+      "artifacts": [
+        {
+          "id": "federation_authority",
+          "path": "src/compatibility/contracts/v3/federation_authority.json",
+          "encoding": "json",
+          "test": "federation::authority::federation_authority_contract"
+        }
+      ],
+      "remaining_coverage": [
+        "Behavioral tests additionally cover signed membership and enrollment recovery."
+      ]
+    },
+    {
+      "crate": "hive",
+      "name": "federation_roster",
+      "artifacts": [
+        {
+          "id": "federation_roster",
+          "path": "src/compatibility/contracts/v3/federation_roster.json",
+          "encoding": "json",
+          "test": "federation::authority::federation_roster_contract"
+        }
+      ],
+      "remaining_coverage": [
+        "Behavioral tests additionally cover signed membership and enrollment recovery."
+      ]
+    },
+    {
+      "crate": "hive",
+      "name": "federation_identity",
+      "artifacts": [
+        {
+          "id": "federation_identity",
+          "path": "src/compatibility/contracts/v3/federation_identity.json",
+          "encoding": "json",
+          "test": "federation::enrollment::federation_identity_contract"
+        }
+      ],
+      "remaining_coverage": [
+        "Behavioral tests additionally cover signed membership and enrollment recovery."
+      ]
+    },
+    {
+      "crate": "hive",
+      "name": "peer_protocol",
+      "artifacts": [
+        {
+          "id": "peer_protocol",
+          "path": "src/compatibility/contracts/v3/peer_protocol.json",
+          "encoding": "json",
+          "test": "federation::transport::peer_protocol_contract"
+        }
+      ],
+      "remaining_coverage": [
+        "Behavioral tests additionally cover signed membership and enrollment recovery."
       ]
     }
   ]

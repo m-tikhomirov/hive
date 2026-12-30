@@ -45,6 +45,7 @@ pub(super) fn models_command(
     let config = Config::load(config_path)?;
     let profile = super::auth::selection::profile(&config, auth, "models", "--auth")?;
     super::auth::selection::models(profile)?;
+    crate::federation::require_worker(&root)?;
     let binary = binaries.discovery(profile.provider)?;
     let models = runtime::models(&config, &State::new(root)?, auth, &binary)?;
     Ok(CommandOutcome::ok(api::value(api::ModelsResponse {

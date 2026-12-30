@@ -38,6 +38,9 @@ pub(super) fn for_command(command: &clap::Command, path: &str) -> Vec<FieldRule<
 
 fn fields(path: &str) -> &'static [(&'static str, &'static str)] {
     match path {
+        "federation update" | "federation retire" => {
+            &[("slot", "an assigned node slot from 1 to 96")]
+        }
         "logs" => &[
             ("tail", "an integer from 1 to 2000 records"),
             ("level", "error, warn, info, debug or trace"),

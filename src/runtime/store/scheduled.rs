@@ -132,7 +132,11 @@ impl Store {
         } else {
             Vec::new()
         };
-        self.execute_cached(queries::MOVE_SCHEDULED, params![row.seq, row.id])?;
+        if self.execute_cached(queries::MOVE_SCHEDULED, params![row.seq, row.id])? != 1 {
+            return Err(crate::error::Error::database_error(
+                "Scheduled message changed before activation.",
+            ));
+        }
         // Normal scheduled rows are constrained to these exact non-synthetic flags.
         // Keeping seq on quarantine avoids an UPDATE trigger rewriting delivery proof.
         self.execute_cached(

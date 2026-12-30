@@ -1,0 +1,390 @@
+//! One offline signing authority. Only public records go to peers.
+use super::{
+    B64, Deserialize, Lock, Path, PathBuf, Result, Serialize, SocketAddr, Value, binary, damaged,
+    encode, enrollment, exclusive, id, invalid, json, load, parse_record, save,
+};
+use base64::Engine as _;
+use ring::{
+    rand::SystemRandom,
+    signature::{self, Ed25519KeyPair, KeyPair as _},
+};
+use std::collections::HashSet;
+
+#[derive(clap::Subcommand)]
+pub(crate) enum Command {
+    /// Create a single offline authority in a private directory.
+    Init {
+        /// Private offline membership ledger directory.
+        #[arg(long)]
+        authority: PathBuf,
+    },
+    /// Generate an installation key outside Hive state and print its public certificate.
+    Keygen {
+        /// Dedicated installation key directory outside the state root.
+        #[arg(long)]
+        identity: PathBuf,
+    },
+    /// Register a certificate and address. Retired slots are never reused.
+    Admit {
+        /// Private offline membership ledger directory.
+        #[arg(long)]
+        authority: PathBuf,
+        /// Unique node name of 1 to 63 ASCII letters, digits or hyphens.
+        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        alias: String,
+        /// Reachable IP address and nonzero port on the private network.
+        #[arg(long)]
+        address: SocketAddr,
+        /// Public certificate returned by keygen on this installation.
+        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        certificate: String,
+        /// Reserve this slot for external control only. It cannot host agents.
+        #[arg(long)]
+        operator: bool,
+    },
+    /// Change an address or rotate the key for an existing slot.
+    Update {
+        /// Private offline membership ledger directory.
+        #[arg(long)]
+        authority: PathBuf,
+        /// Assigned node slot from the signed roster.
+        #[arg(long,value_parser=clap::value_parser!(i64).range(1..=96))]
+        slot: i64,
+        /// Reachable IP address and nonzero port on the private network.
+        #[arg(long)]
+        address: Option<SocketAddr>,
+        /// Public certificate returned by keygen on this installation.
+        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        certificate: Option<String>,
+    },
+    /// Permanently retire a slot in the signed membership list.
+    Retire {
+        /// Private offline membership ledger directory.
+        #[arg(long)]
+        authority: PathBuf,
+        /// Assigned node slot from the signed roster.
+        #[arg(long,value_parser=clap::value_parser!(i64).range(1..=96))]
+        slot: i64,
+    },
+    /// Export the current signed public roster.
+    Roster {
+        /// Private offline membership ledger directory.
+        #[arg(long)]
+        authority: PathBuf,
+        /// New file for the signed public roster.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Bind a stopped state root to its installation key and trusted authority.
+    Join {
+        /// Dedicated installation key directory outside the state root.
+        #[arg(long)]
+        identity: PathBuf,
+        /// Path to a signed roster exported by the offline authority.
+        #[arg(long)]
+        roster: PathBuf,
+        /// Independently verified authority key printed by init.
+        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        authority_key: String,
+    },
+    /// Install a signed roster on a stopped node, optionally with a fresh key.
+    Refresh {
+        /// Path to a signed roster exported by the offline authority.
+        #[arg(long)]
+        roster: PathBuf,
+        /// Directory created by keygen under the current identity for key rotation.
+        #[arg(long)]
+        new_key: Option<PathBuf>,
+    },
+    /// Disable networking without losing local bindings.
+    Pause,
+    /// Resume networking on the next daemon start.
+    Resume,
+    /// Fence a stopped installation permanently before offline recovery.
+    Fence,
+    /// Verify enrollment and report the local identity.
+    Doctor,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Member {
+    pub slot: i64,
+    pub generation: u32,
+    pub alias: String,
+    pub address: SocketAddr,
+    pub certificate: String,
+    pub operator: bool,
+    pub retired: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Roster {
+    pub format: u32,
+    pub federation: String,
+    pub revision: i64,
+    #[serde(deserialize_with = "hive_input::decode::objects")]
+    pub members: Vec<Member>,
+}
+impl Roster {
+    pub fn member(&self, slot: i64) -> Result<&Member> {
+        self.members
+            .iter()
+            .find(|m| m.slot == slot && !m.retired)
+            .ok_or_else(invalid)
+    }
+    fn validate(&self) -> Result<()> {
+        if self.format != 1
+            || !id::valid_network(&self.federation)
+            || self.revision < 1
+            || self.members.len() > 96
+        {
+            return Err(invalid());
+        }
+        let mut names = HashSet::new();
+        let mut addresses = HashSet::new();
+        let mut keys = HashSet::new();
+        for (i, m) in self.members.iter().enumerate() {
+            if usize::try_from(m.slot) != Ok(i + 1)
+                || m.generation == 0
+                || m.alias.is_empty()
+                || m.alias.len() > 63
+                || !m
+                    .alias
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                || m.address.port() == 0
+                || m.address.ip().is_unspecified()
+                || m.address.ip().is_multicast()
+                || !keys.insert(super::transport::public_key(&m.certificate)?)
+                || (!m.retired && (!names.insert(&m.alias) || !addresses.insert(m.address)))
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+}
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Signed {
+    pub format: u32,
+    pub payload: String,
+    pub signature: String,
+}
+
+fn framed(bytes: &[u8]) -> Result<Vec<u8>> {
+    let n = u64::try_from(bytes.len()).map_err(|e| invalid().with_source(e))?;
+    Ok([b"hive-roster-v1".as_slice(), &n.to_be_bytes(), bytes].concat())
+}
+impl Signed {
+    pub fn verify(&self, key: &str) -> Result<Roster> {
+        if self.format != 1 {
+            return Err(damaged());
+        }
+        let payload = binary(&self.payload)?;
+        signature::UnparsedPublicKey::new(&signature::ED25519, binary(key)?)
+            .verify(&framed(&payload)?, &binary(&self.signature)?)
+            .map_err(|_| damaged())?;
+        let roster: Roster = parse_record(&payload)?;
+        roster.validate()?;
+        Ok(roster)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ledger {
+    format: u32,
+    key: String,
+    #[serde(deserialize_with = "hive_input::decode::object")]
+    roster: Roster,
+    spent: Vec<String>,
+}
+impl Ledger {
+    fn signing_key(&self) -> Result<Ed25519KeyPair> {
+        Ed25519KeyPair::from_pkcs8(&binary(&self.key)?).map_err(|_| damaged())
+    }
+    fn sign(&self) -> Result<Signed> {
+        self.roster.validate()?;
+        let bytes = encode(&self.roster)?;
+        let signature = self.signing_key()?.sign(&framed(&bytes)?);
+        Ok(Signed {
+            format: 1,
+            payload: B64.encode(bytes),
+            signature: B64.encode(signature),
+        })
+    }
+    fn commit(&self, path: &Path, replace: bool) -> Result<Value> {
+        let signed = self.sign()?;
+        if encode(&signed)?.len() > 160 * 1024 {
+            return Err(invalid());
+        }
+        let public = B64.encode(self.signing_key()?.public_key().as_ref());
+        save(path, self, replace)?;
+        Ok(
+            json!({"authority_key":public,"federation":self.roster.federation,
+            "revision":self.roster.revision,"slots":self.roster.members.len()}),
+        )
+    }
+    fn change(&mut self, cmd: &Command) -> Result<()> {
+        let members = &mut self.roster.members;
+        match cmd {
+            Command::Admit {
+                alias,
+                address,
+                certificate,
+                operator,
+                ..
+            } => {
+                super::transport::validate_certificate(certificate)?;
+                members.push(Member {
+                    slot: i64::try_from(members.len() + 1).map_err(|e| invalid().with_source(e))?,
+                    generation: 1,
+                    alias: alias.clone(),
+                    address: *address,
+                    certificate: certificate.clone(),
+                    operator: *operator,
+                    retired: false,
+                });
+            }
+            Command::Retire { slot, .. } | Command::Update { slot, .. } => {
+                let m = members
+                    .iter_mut()
+                    .find(|m| m.slot == *slot && !m.retired)
+                    .ok_or_else(invalid)?;
+                if let Command::Update {
+                    address,
+                    certificate,
+                    ..
+                } = cmd
+                {
+                    if let Some(a) = address {
+                        m.address = *a;
+                    }
+                    if let Some(c) = certificate {
+                        super::transport::validate_certificate(c)?;
+                        m.generation = m.generation.checked_add(1).ok_or_else(damaged)?;
+                        self.spent
+                            .push(super::transport::public_key(&m.certificate)?);
+                        m.certificate.clone_from(c);
+                    }
+                } else {
+                    m.retired = true;
+                }
+            }
+            _ => return Err(invalid()),
+        }
+        for member in members {
+            if self
+                .spent
+                .contains(&super::transport::public_key(&member.certificate)?)
+            {
+                return Err(invalid());
+            }
+        }
+        self.roster.revision = self.roster.revision.checked_add(1).ok_or_else(damaged)?;
+        Ok(())
+    }
+}
+
+fn authority(dir: &Path) -> Result<(Lock, PathBuf)> {
+    let lock = exclusive(dir)?;
+    Ok((lock, dir.join("authority.json")))
+}
+pub(super) fn command(root: &Path, cmd: &Command) -> Result<Value> {
+    match cmd {
+        Command::Init { authority: dir } => {
+            let _guard = super::prepare_private(dir)?;
+            let path = dir.join("authority.json");
+            if path.try_exists().map_err(super::Error::state_io_from)? {
+                return Err(invalid());
+            }
+            let key =
+                Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).map_err(|_| damaged())?;
+            Ledger {
+                format: 1,
+                key: B64.encode(key.as_ref()),
+                spent: Vec::new(),
+                roster: Roster {
+                    format: 1,
+                    federation: {
+                        let bytes: [u8; 16] = ring::rand::generate(&SystemRandom::new())
+                            .map_err(|_| damaged())?
+                            .expose();
+                        uuid::Uuid::from_bytes(bytes).simple().to_string()
+                    },
+                    revision: 1,
+                    members: vec![],
+                },
+            }
+            .commit(&path, false)
+        }
+        Command::Roster {
+            authority: dir,
+            out,
+        } => {
+            let (_guard, path) = authority(dir)?;
+            let ledger: Ledger = load(&path)?;
+            save(out, &ledger.sign()?, false)?;
+            Ok(json!({"federation":ledger.roster.federation,"revision":ledger.roster.revision}))
+        }
+        Command::Admit { authority: dir, .. }
+        | Command::Update { authority: dir, .. }
+        | Command::Retire { authority: dir, .. } => {
+            let (_guard, path) = authority(dir)?;
+            let mut ledger: Ledger = load(&path)?;
+            ledger.roster.validate()?;
+            ledger.change(cmd)?;
+            ledger.commit(&path, true)
+        }
+        Command::Keygen { identity } => enrollment::keygen(identity),
+        _ => enrollment::manage(root, cmd),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn federation_authority_contract() {
+    let owned = Ledger {
+        format: 1,
+        key: "fixture".into(),
+        spent: vec![],
+        roster: Roster {
+            format: 1,
+            federation: "0".repeat(32),
+            revision: 1,
+            members: vec![],
+        },
+    };
+    crate::compatibility::contract("v3/federation_authority.json", &owned);
+}
+#[cfg(test)]
+#[test]
+fn federation_roster_contract() {
+    let roster = Roster {
+        format: 1,
+        federation: "1".repeat(32),
+        revision: 2,
+        members: vec![Member {
+            slot: 1,
+            generation: 1,
+            alias: "worker".into(),
+            address: "127.0.0.1:8999".parse().unwrap(),
+            certificate: "fixture".into(),
+            operator: false,
+            retired: false,
+        }],
+    };
+    let payload = encode(&roster).unwrap();
+    let record = Signed {
+        format: 1,
+        payload: B64.encode(&payload),
+        signature: "fixture".into(),
+    };
+    crate::compatibility::contract(
+        "v3/federation_roster.json",
+        &(roster, record, B64.encode(framed(&payload).unwrap())),
+    );
+}

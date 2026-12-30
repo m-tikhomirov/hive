@@ -1,0 +1,40 @@
+[
+  {
+    "format": 1,
+    "federation": "00000000000000000000000000000000",
+    "slot": 1,
+    "authority": "fixture",
+    "directory": "/fixture/identity",
+    "root": "/fixture/root",
+    "device": 123,
+    "inode": 456,
+    "runtime": "db"
+  },
+  {
+    "format": 1,
+    "binding": {
+      "format": 1,
+      "federation": "00000000000000000000000000000000",
+      "slot": 1,
+      "authority": "fixture",
+      "directory": "/fixture/identity",
+      "root": "/fixture/root",
+      "device": 123,
+      "inode": 456,
+      "runtime": "db"
+    },
+    "key": {
+      "format": 1,
+      "certificate": "fixture",
+      "secret": "fixture"
+    },
+    "signed": {
+      "format": 1,
+      "payload": "payload",
+      "signature": "fixture"
+    },
+    "ceiling": 123,
+    "paused": false,
+    "fenced": false
+  }
+]

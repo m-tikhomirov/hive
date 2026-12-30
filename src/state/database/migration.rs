@@ -37,6 +37,31 @@ fn validate(db: &Connection, format: u32) -> Result<()> {
     if format == super::super::format::RELEASED_V1 {
         schema::validate_released_v1(db)?;
         validate_v1_records(db)
+    } else if format == 2 {
+        schema::validate_released_v2(db)?;
+        let mut records = db.prepare(queries::AGENTS).runtime()?;
+        let mut rows = records.query([]).runtime()?;
+        while let Some(row) = rows.next().runtime()? {
+            let raw: String = row.get(0).runtime()?;
+            if crate::runtime::decode_agent(&raw)?.tool_catalog.number() > 2 {
+                return Err(Error::unsupported_schema(
+                    "Database schema is not the released Hive format 2.",
+                ));
+            }
+        }
+        if db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM requests WHERE protocol NOT IN (1,2))",
+                [],
+                |row| row.get::<_, bool>(0),
+            )
+            .runtime()?
+        {
+            return Err(Error::unsupported_schema(
+                "Database schema is not the released Hive format 2.",
+            ));
+        }
+        Ok(())
     } else {
         schema::validate(db)
     }

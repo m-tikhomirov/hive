@@ -54,6 +54,7 @@ pub(crate) fn verify(config: &Config, state: &State, selection: Verification<'_>
     let profile = config.profile(auth)?;
     validate_selection(profile, model, effort)?;
     let owner = super::maintenance_lock(&state.root)?;
+    crate::federation::require_worker(&state.root)?;
     super::check_existing_format(&state.root.join("runtime/runtime.sqlite"))?;
     let binding = state
         .lookup(auth, profile)?

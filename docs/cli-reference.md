@@ -14,6 +14,7 @@ are placeholders.
 - [Setup, diagnostics and services](#setup-diagnostics-and-services)
 - [Daemon](#daemon)
 - [State upgrades](#state-upgrades)
+- [Distributed Hive membership](#distributed-hive-membership)
 - [Authentication and model discovery](#authentication-and-model-discovery)
 - [Spawn and branch agents](#spawn-and-branch-agents)
 - [Inspect agents, messages, and output](#inspect-agents-messages-and-output)
@@ -683,12 +684,76 @@ daemon, login/probe commands and native provider processes for that state to hav
 stopped. They never stop processes, initialize a missing root or accept `--config`.
 `state status` performs the same inspection as `state upgrade --dry-run`.
 
-A released Hive 0.1.0 root reports a planned step from format 1 to format 2.
+Released Hive 0.1 and 0.2 roots report a planned upgrade from format 1 or 2 to format 3.
 Apply it with `hivectl state upgrade`. A current root reports
 `status: "current"` and no steps. Incompatible development state is refused.
 Backups are never removed automatically. If recovery reports a conflicting edit,
 preserve the root, pending intent and backups; it will not overwrite that edit.
 See [compatibility and upgrades](compatibility.md).
+
+## Distributed Hive membership
+
+Federation is opt-in. Each installation needs a private state root, a separate
+private identity directory outside backups and a reachable, specific address
+on your private network. Keep the signing authority on an offline account.
+Use new, empty directories for the signing authority and each key. Hive excludes
+these private directories from file attachments. Never share them. Transfer only the public certificate,
+authority verification key and signed roster. Keep record files mode 0600.
+
+The authority issues up to 96 slots including retired ones. Never restore it
+from an older copy. If the ledger is lost or rolled back, stop admissions,
+updates and retirements until you recover the latest ledger and verify the
+highest signed roster and full slot history. An old ledger can assign a slot
+twice and cause collisions even if both machines have different keys.
+
+```sh
+# Once on the offline authority. Save the returned authority_key.
+hivectl federation init --authority /private/membership
+
+# Run separately on each machine. Save the returned certificate.
+hivectl federation keygen --identity /private/hive-identity
+
+# On the authority, once for each machine, using its own certificate.
+hivectl federation admit --authority /private/membership --alias linux-03 \
+  --address 10.20.0.3:7447 --certificate "$CERTIFICATE"
+hivectl federation admit --authority /private/membership --alias master \
+  --address 10.20.0.1:7447 --certificate "$MASTER_CERTIFICATE" --operator
+hivectl federation roster --authority /private/membership --out /private/roster.json
+
+# On each stopped installation, after verifying the key independently.
+hivectl federation join --identity /private/hive-identity \
+  --roster /private/roster.json --authority-key "$AUTHORITY_KEY"
+hivectl federation doctor
+hivectl nodes
+hivectl daemon start
+```
+
+Use a dedicated OS account and empty state for the operator. It cannot host
+agents or run provider setup, auth, discovery or diagnostic probes. Prepare the
+configuration before enrolling the operator. Each peer authenticates the other and verifies membership before
+exchanging application data. The lower slot connects to the higher slot.
+`nodes` and `federation doctor` show membership. Membership alone does not
+establish that a peer is reachable.
+
+Stop the affected daemon before changing its installation. To change an
+address use `hivectl federation update --authority /private/membership --slot 2
+--address 10.20.0.4:7447`. To rotate a key, run `keygen` with a fresh subdirectory
+inside the current identity directory on the affected machine and supply `--certificate "$NEW_CERTIFICATE"` to
+`update`. For permanent revocation use `hivectl federation retire --authority
+/private/membership --slot 2` and block that peer on the private network.
+Export the new roster to a fresh file and run `hivectl federation refresh
+--roster /private/roster-next.json` on all remaining installations. Add
+`--new-key /private/hive-identity/next` on the rotating node. Restart the daemons.
+Peers on different revisions suspend exchanges until they agree.
+
+Use `hivectl federation pause` and `hivectl federation resume` while stopped
+to disable or enable networking without losing identities. Local allocation
+still requires the installation record. Before restoring data, stop the
+daemon, disable automatic startup, run `hivectl federation fence` and retire
+the slot. Fencing is permanent. Keep the original identity and restored
+state offline for reconciliation. Initialize a new root and key and enroll
+a new slot for replacement work. Restoring the allocation record or running
+a cloned installation can duplicate IDs or replay work.
 
 ## Authentication and model discovery
 

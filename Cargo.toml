@@ -33,6 +33,9 @@ barrier-delay = []
 
 [dependencies]
 atomic-fs = "0.1"
+ring = "0.17"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 hive-input = { path = "input", features = ["clap"] }
 hive-log = { path = "logging" }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }

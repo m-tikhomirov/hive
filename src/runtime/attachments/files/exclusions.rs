@@ -3,16 +3,19 @@ use super::{Error, Path, Result, open_canonical};
 use std::{os::unix::fs::MetadataExt, path::PathBuf};
 
 pub(in crate::runtime::attachments) struct Exclusions {
-    paths: [PathBuf; 2],
-    pub(super) identities: [(u64, u64); 2],
+    paths: Vec<PathBuf>,
+    pub(super) identities: Vec<(u64, u64)>,
 }
 impl Exclusions {
     pub(in crate::runtime::attachments) fn new(private: &Path, snapshots: &Path) -> Result<Self> {
-        let paths = [
+        let mut paths = vec![
             private.canonicalize().map_err(Error::state_io_from)?,
             snapshots.canonicalize().map_err(Error::state_io_from)?,
         ];
-        let mut identities = [(0, 0); 2];
+        if let Some(dir) = crate::federation::identity_directory(private)? {
+            paths.push(dir);
+        }
+        let mut identities = vec![(0, 0); paths.len()];
         for (path, identity) in paths.iter().zip(&mut identities) {
             let directory = open_canonical(path, &[]).map_err(Error::state_io_from)?;
             let metadata = directory.metadata().map_err(Error::state_io_from)?;

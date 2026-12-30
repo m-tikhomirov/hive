@@ -410,6 +410,14 @@ impl Store {
     }
     /// The database owns the first permanent-ending stamp; stale copies cannot reset it.
     pub(in crate::runtime) fn save_at(&self, agent: &Agent, now: u64) -> Result<()> {
+        self.persist_agent(agent, now, &queries::SAVE_AGENT)
+    }
+
+    pub(in crate::runtime) fn create_agent(&self, agent: &Agent) -> Result<()> {
+        self.persist_agent(agent, state::now(), &queries::CREATE_AGENT)
+    }
+
+    fn persist_agent(&self, agent: &Agent, now: u64, statement: &str) -> Result<()> {
         #[expect(clippy::expect_used, reason = "String-keyed agent object.")]
         let mut value = serde_json::to_value(agent).expect("agent fields serialize to JSON");
         #[expect(clippy::expect_used, reason = "String-keyed agent object.")]
@@ -464,7 +472,7 @@ impl Store {
         values.push(reserved.map_or(rusqlite::types::Value::Null, Into::into));
         self.sql()
             .cached()
-            .execute(&queries::SAVE_AGENT, rusqlite::params_from_iter(values))?;
+            .execute(statement, rusqlite::params_from_iter(values))?;
         if !agent.instructions.is_empty() {
             self.execute_cached(queries::INSERT_INSTRUCTION_SNAPSHOT, [&agent.instructions])?;
             self.execute_cached(

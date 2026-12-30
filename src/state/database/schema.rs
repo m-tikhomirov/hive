@@ -92,6 +92,22 @@ pub(super) fn reference() -> Result<Connection> {
     Ok(db)
 }
 
+pub(super) fn validate_released_v2(db: &Connection) -> Result<()> {
+    identity_for(db, 2)?;
+    let expected: Vec<SchemaObject> = serde_json::from_str(include_str!(
+        "../../compatibility/contracts/v2/runtime-schema.json"
+    ))
+    .map_err(|error| {
+        Error::internal_error("Invalid frozen Hive database schema.").with_source(error)
+    })?;
+    if objects(db)? != expected {
+        return Err(Error::unsupported_schema(
+            "Database schema is not the released Hive format 2.",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn validate_released_v1(db: &Connection) -> Result<()> {
     identity_for(db, super::super::format::RELEASED_V1)?;
     let expected = serde_json::from_str::<Vec<SchemaObject>>(include_str!(
@@ -150,7 +166,7 @@ mod tests {
     fn compatibility_schema_matches_native_object_contract() {
         let db = Connection::open_in_memory().unwrap();
         initialize(&db).unwrap();
-        crate::compatibility::contract("v2/runtime-schema.json", &objects(&db).unwrap());
+        crate::compatibility::contract("v3/runtime-schema.json", &objects(&db).unwrap());
     }
     #[test]
     fn database_identity_requires_current_application_and_format() {
@@ -163,12 +179,13 @@ mod tests {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
         crate::compatibility::contract(
-            "v2/database-marker.json",
+            "v3/database-marker.json",
             &serde_json::json!({"application_id": application, "user_version": format}),
         );
         for (application, format, code) in [
             (0x4c49_4e58, 1, "unsupported_schema"),
-            (APPLICATION_ID, 3, "newer_format"),
+            (APPLICATION_ID, 4, "newer_format"),
+            (APPLICATION_ID, 2, "unsupported_schema"),
             (APPLICATION_ID, 1, "unsupported_schema"),
             (APPLICATION_ID, 0, "unsupported_schema"),
             (0, 1, "unsupported_schema"),

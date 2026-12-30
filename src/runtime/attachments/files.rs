@@ -102,6 +102,17 @@ fn open_canonical(path: &Path, excluded: &[(u64, u64)]) -> std::io::Result<File>
         .peekable();
     while let Some(name) = components.next() {
         let metadata = directory.metadata()?;
+        if !excluded.is_empty() {
+            match rustix::fs::statat(
+                &directory,
+                crate::federation::PRIVATE_MARKER,
+                rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+            ) {
+                Err(rustix::io::Errno::NOENT) => {}
+                Err(error) => return Err(error.into()),
+                Ok(_) => return Err(std::io::ErrorKind::PermissionDenied.into()),
+            }
+        }
         if excluded.contains(&(metadata.dev(), metadata.ino())) {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
@@ -204,6 +215,35 @@ mod tests {
     use super::*;
     use crate::runtime::attachments::remove_snapshot;
     use std::os::unix::fs::PermissionsExt;
+    #[test]
+    fn federation_secrets_cannot_be_attached_before_enrollment() {
+        use crate::federation::{Command, run};
+        let temp = crate::runtime::test_directory();
+        let private = temp.path().join("state");
+        state::directory(&private).unwrap();
+        let excluded = Exclusions::new(&private, &private).unwrap();
+        let identity = temp.path().join("key");
+        let authority = temp.path().join("authority");
+        run(
+            &private,
+            &Command::Keygen {
+                identity: identity.clone(),
+            },
+        )
+        .unwrap();
+        run(
+            &private,
+            &Command::Init {
+                authority: authority.clone(),
+            },
+        )
+        .unwrap();
+        for path in [identity.join("key.json"), authority.join("authority.json")] {
+            assert!(path.exists());
+            assert!(SourceFile::open(&path, &excluded).is_err());
+        }
+    }
+
     #[test]
     fn excluded_directory_identity_is_refused_without_a_matching_path_prefix() {
         let temp = crate::runtime::test_directory();
