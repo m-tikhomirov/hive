@@ -11,6 +11,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Policy {
+    pub comb_targets: Vec<super::knowledge::Access>,
+    pub comb_exports: Vec<super::knowledge::Grant>,
     pub projects: BTreeMap<String, Project>,
     pub grants: Vec<Grant>,
     pub coordinators: Vec<Grant>,
@@ -61,19 +63,34 @@ impl Policy {
                     .as_ref()
                     .is_none_or(|id| id.kind == Kind::Agent && g.allow == [Permission::Spawn])
         };
-        self.projects.iter().all(|(name, p)| {
-            valid(name)
-                && p.cwd.is_absolute()
-                && !p.roles.is_empty()
-                && p.roles.iter().all(|r| config.roles.contains_key(r))
-        }) && self.grants.iter().all(|g| {
-            grant(g)
-                && self.projects.contains_key(&g.project)
-                && g.agent.as_ref().is_none_or(|a| a.issuer == g.peer)
-        }) && self
-            .coordinators
-            .iter()
-            .all(|g| grant(g) && g.agent.is_some())
+        self.comb_targets.len() <= 128
+            && self.comb_exports.len() <= 512
+            && self.comb_targets.iter().enumerate().all(|(i, g)| {
+                g.valid()
+                    && config.roles.contains_key(&g.role)
+                    && self.comb_targets[..i]
+                        .iter()
+                        .all(|p| p.role != g.role || p.comb_id != g.comb_id)
+            })
+            && self
+                .comb_exports
+                .iter()
+                .all(|g| g.peer > 0 && g.access.valid())
+            && self.projects.iter().all(|(name, p)| {
+                valid(name)
+                    && p.cwd.is_absolute()
+                    && !p.roles.is_empty()
+                    && p.roles.iter().all(|r| config.roles.contains_key(r))
+            })
+            && self.grants.iter().all(|g| {
+                grant(g)
+                    && self.projects.contains_key(&g.project)
+                    && g.agent.as_ref().is_none_or(|a| a.issuer == g.peer)
+            })
+            && self
+                .coordinators
+                .iter()
+                .all(|g| grant(g) && g.agent.is_some())
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

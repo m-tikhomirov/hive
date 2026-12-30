@@ -19,6 +19,10 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
+#[cfg(feature = "comb")]
+mod knowledge;
+#[cfg(feature = "comb")]
+pub(super) use knowledge::CombOperations;
 mod mail;
 mod observation;
 mod operations;

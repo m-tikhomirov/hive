@@ -78,6 +78,58 @@ impl CombService {
             thread: Some(thread),
         }
     }
+    pub(super) fn remote_bridge(&self) -> PathBuf {
+        let issued = self.request(Operation::CredentialCreate {
+            grant: Grant::Bridge {
+                name: "remote".into(),
+                reviewer_roles: vec![],
+            },
+        });
+        let credential = self
+            .directory
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("remote.json");
+        Connection {
+            format: hive_input::compatibility::Exact,
+            socket: self.human.socket.canonicalize().unwrap(),
+            credential: serde_json::from_value(issued).unwrap(),
+        }
+        .write(&credential)
+        .unwrap();
+        credential
+    }
+    pub(super) fn stop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            thread.join().unwrap();
+        }
+    }
+    pub(super) fn registered(&mut self, path: &std::path::Path) {
+        self.stop();
+        let root = self.directory.path().canonicalize().unwrap();
+        let prepared = Server::prepare(
+            &root,
+            Options {
+                socket: Some(root.join("comb.sock")),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let server = prepared.bind_registered(Some(path)).unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        self.stop = Some(stop);
+        self.thread = Some(std::thread::spawn(move || {
+            executor()
+                .block_on(server.run(async {
+                    let _ = stopped.await;
+                }))
+                .unwrap();
+        }));
+    }
     pub(super) fn get(&self, slug: &str) -> Value {
         self.request(Operation::Get {
             slug: slug.parse().unwrap(),
@@ -97,8 +149,7 @@ impl CombService {
 
 impl Drop for CombService {
     fn drop(&mut self) {
-        let _ = self.stop.take().unwrap().send(());
-        self.thread.take().unwrap().join().unwrap();
+        self.stop();
     }
 }
 pub(super) fn body(actions: Value) -> String {

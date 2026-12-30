@@ -35,6 +35,7 @@ pub(crate) enum Shell {
 pub(crate) struct SessionConfig {
     pub tool_catalog: crate::compatibility::AgentCatalog,
     pub comb_reviewer: Option<bool>,
+    pub remote_combs: Vec<crate::federation::knowledge::Access>,
     pub mcp_servers: crate::config::McpServers,
     pub id: String,
     pub history: History,
@@ -104,6 +105,7 @@ impl SessionConfig {
         Self {
             tool_catalog: crate::compatibility::AgentCatalog::CURRENT,
             comb_reviewer: None,
+            remote_combs: Vec::new(),
             mcp_servers: crate::config::McpServers::default(),
             id: id.into(),
             cwd,

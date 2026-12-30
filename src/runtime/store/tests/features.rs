@@ -12,13 +12,27 @@ fn bound(id: &str) -> Agent {
     a
 }
 
+fn with_comb(id: &str, n: usize) -> Agent {
+    let mut held = bound(id);
+    if n % 2 == 0 {
+        held.comb = None;
+        held.remote_combs = serde_json::from_value(serde_json::json!([{
+            "comb_id":"dh1.11223344556677881122334455667788.2.c.5","role":"worker","allow":["get"]
+        }]))
+        .unwrap();
+        assert!(!crate::runtime::features::available(&held));
+    }
+    held
+}
+
 #[test]
 fn core_admission_skips_held_agents_before_limit_and_preserves_their_input() {
     let tmp = crate::runtime::test_directory();
     let mut c = core(tmp.path());
     for n in 0..130 {
         let id = format!("held-{n:03}");
-        c.store().save(&bound(&id)).unwrap();
+        let held = with_comb(&id, n);
+        c.store().save(&held).unwrap();
         c.store().enqueue(&id, "human", &id, "retained").unwrap();
     }
     c.store().save(&agent("unrelated", None)).unwrap();
@@ -65,7 +79,8 @@ fn core_deadline_queries_skip_held_schedules_and_branches_before_limit() {
     c.store().save(&agent("source", None)).unwrap();
     for n in 0..130 {
         let id = format!("held-{n:03}");
-        c.store().save(&bound(&id)).unwrap();
+        let held = with_comb(&id, n);
+        c.store().save(&held).unwrap();
         c.store()
             .enqueue_scheduled(
                 crate::runtime::store::Input::new(&id, "human", &id, "retained"),

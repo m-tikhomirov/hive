@@ -5,6 +5,7 @@ use ::comb::service::{Operation, Options, Server, auth::Connection};
 use std::os::unix::fs::PermissionsExt;
 mod collectors;
 mod diagnostics;
+mod distributed;
 mod graph;
 mod outputs;
 

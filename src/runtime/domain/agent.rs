@@ -249,6 +249,7 @@ macro_rules! agent_record {
             }
         }
     };
+    (@public $this:ident, remote_combs) => {Vec::new()};
     (@listed instructions) => { false };
     (@listed profile) => { false };
     (@listed completion_pending) => { false };
@@ -322,6 +323,8 @@ pub struct CombCapability {
 }
 
 agent_record! {
+    #[serde(default)]
+    remote_combs:Vec<crate::federation::knowledge::Access> => Vec::is_empty,
     id: String,
     tool_catalog: crate::compatibility::AgentCatalog,
     #[serde(deserialize_with = "serde::Deserialize::deserialize")]

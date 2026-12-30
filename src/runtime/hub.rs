@@ -137,6 +137,8 @@ pub struct Hub {
     pub(super) purge_cleanup_gate: Arc<tokio::sync::Mutex<()>>,
     #[cfg(feature = "comb")]
     pub(super) comb_slots: Arc<tokio::sync::Semaphore>,
+    #[cfg(feature = "comb")]
+    pub(super) comb_operations: Arc<super::distributed::CombOperations>,
     sender: mpsc::Sender<Job>,
     shutdown: Arc<std::sync::atomic::AtomicBool>,
     uncertain: Arc<std::sync::atomic::AtomicBool>,
@@ -231,6 +233,8 @@ impl Hub {
                 purge_cleanup_gate: Arc::default(),
                 #[cfg(feature = "comb")]
                 comb_slots: Arc::new(tokio::sync::Semaphore::new(64)),
+                #[cfg(feature = "comb")]
+                comb_operations: Arc::default(),
                 sender,
                 shutdown,
                 uncertain,

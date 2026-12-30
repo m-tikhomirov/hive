@@ -924,6 +924,105 @@ Its own sandbox also limits the child. The new worker receives the
 coordinator's reply address. It gains no right to spawn on another node.
 A configured role alone cannot confer a coordinator's authority.
 
+### An agent on one node uses Comb on another
+
+Only the owner runs the knowledge service. Use a full Hive build on both
+machines. The following setup lets human-spawned agents in the
+`implementor` role on slot 1 use a Comb on slot 2. It never copies the
+credential, knowledge files, vector index or model to slot 1.
+
+On slot 2, create a dedicated bridge with no reviewer roles. Use absolute
+canonical paths. Stop the Hive daemon before exporting.
+
+```sh
+comb --root "$COMB" credential create remote-hive --bridge --out /private/remote.json
+hivectl federation export-comb --knowledge-root "$COMB" --credential-file /private/remote.json
+```
+
+Save the returned `comb_id` and `registration`. Restart the supervised Comb
+service with `COMB_HIVE_EXPORT` set to the registration file's absolute path.
+For a managed service put this line in its private service environment file.
+
+```text
+COMB_HIVE_EXPORT=/private/hive-identity/comb-1073741825.json
+```
+
+For a foreground service, use the same variable when launching `comb serve`.
+Only the trusted service account should have access to the registration, its
+generation file and the socket directory. The registration lives outside the
+knowledge root. Each service start verifies the root and bridge before
+listening. Hive checks the peer process on the connected socket before
+sending the credential.
+
+Set the following in slot 2's Hive configuration using the actual export ID.
+
+```yaml
+distributed:
+  comb_exports:
+    - peer: 1
+      role: implementor
+      comb_id: dh1.0723bf3207f7441582cdbb7dcf848cd4.2.c.1073741825
+      allow: [get, search, append, capture, put]
+```
+
+On slot 1 give the local role the matching target. Remove operations the
+role does not need. A read grant covers the whole root, including authored
+text. Use separate roots when readers should see different content.
+
+```yaml
+distributed:
+  comb_targets:
+    - role: implementor
+      comb_id: dh1.0723bf3207f7441582cdbb7dcf848cd4.2.c.1073741825
+      allow: [get, search, append]
+```
+
+Restart both Hive daemons and spawn the role locally. The agent's saved
+grants are a ceiling. Both nodes recheck current configuration. The agent
+can have remote access alone. A child created by an agent or a remote
+operator receives no remote Comb grants. A human branch retains its source
+grants. A hosted agent cannot branch a conversation with these grants.
+
+Use `hive_combs` with `{}` for the agent's permitted targets on its home
+node. The owner checks availability and permissions on use. For a remote
+target, pass `comb_id` on every call. Omission always selects the saved local
+credential. For example, call `comb_get` with the ID and `slug`, then call
+`comb_append` like this.
+
+```json
+{
+  "comb_id": "dh1.0723bf3207f7441582cdbb7dcf848cd4.2.c.1073741825",
+  "slug": "components/writer",
+  "text": "The fixture retained one entry after a restart.",
+  "source": "commit:abc123",
+  "request_id": "observation-7"
+}
+```
+
+`comb_get` returns structured page content and the original revision hash.
+`comb_search` returns scoped hits. Use `comb_capture` for an inbox note.
+Remote search excludes graph reports, and it omits snippets for timeline
+hits. Service-generated consolidation and review entries omit nested text.
+Remote `comb_put` creates a page only. Omit `expected_hash` on creation.
+Use `comb_append` with `summary` and `expected_hash` for a summary revision.
+No remote calls accept a run label. Administration, review and removal stay
+local. Every remote write needs an explicit `request_id`. Keep it separate
+from the returned `operation_id`. A key belongs to one agent and one target.
+After a busy or uncertain result retry with the exact key, target, operation
+and inputs. After a conflict read again and use a fresh key. A retry can
+report the current hash or a removed result.
+
+A request is limited to 64 KiB including its envelope, a response to 1 MiB.
+The owner bounds unresolved writes at 4,096 per peer and 32,768 in total.
+Established keys can still recover at this limit. Once a result is known
+Hive drops the request payload and keeps a compact record of the decision.
+
+Before replacing or restoring a root, stop the services and permanently retire
+its ID with `hivectl federation retire-comb --comb-id "$COMB_ID"`. This is also
+required for in-place restores, which can retain the directory identity.
+Register a new bridge and export and update both configurations. Never reuse
+a registration file for a copy or for a rotated bridge.
+
 ### Changing membership
 
 Stop the affected daemon before changing its installation. To rename a node

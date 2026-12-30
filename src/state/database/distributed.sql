@@ -276,3 +276,25 @@ CREATE TABLE dh_history_outputs(
 CREATE TRIGGER dh_expire_history AFTER DELETE ON events BEGIN
     DELETE FROM dh_history_outputs WHERE event=old.seq;
 END;
+
+-- The derived hold flag also covers a role with no local credential.
+ALTER TABLE agents DROP COLUMN comb_bound;
+ALTER TABLE agents ADD COLUMN comb_bound INTEGER GENERATED ALWAYS AS
+    (json_extract(data,'$.comb') IS NOT NULL OR json_extract(data,'$.remote_combs') IS NOT NULL) VIRTUAL;
+CREATE TABLE dh_knowledge_roots(
+    id TEXT PRIMARY KEY, store TEXT NOT NULL, registration TEXT NOT NULL,
+    binding TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1))
+) STRICT;
+CREATE UNIQUE INDEX dh_one_export ON dh_knowledge_roots(store) WHERE retired=0;
+-- A local reservation can release its input on definite refusal but may
+-- never switch to a remote store. Remote keys stay pinned across turns.
+CREATE TABLE dh_knowledge_keys(
+    agent TEXT NOT NULL, request TEXT NOT NULL, destination TEXT NOT NULL,
+    digest TEXT, operation TEXT UNIQUE, claim TEXT, attempts INTEGER NOT NULL, PRIMARY KEY(agent,request)
+) STRICT;
+CREATE TABLE dh_knowledge_writes(
+    operation TEXT PRIMARY KEY, peer INTEGER NOT NULL, binding TEXT NOT NULL,
+    digest TEXT NOT NULL, request TEXT, attempts INTEGER NOT NULL,
+    decision TEXT
+) STRICT;
+CREATE INDEX dh_knowledge_peer ON dh_knowledge_writes(peer) WHERE request IS NOT NULL;

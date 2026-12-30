@@ -189,9 +189,10 @@ impl Codec {
             }
             wire::McpMethod::ToolsList => {
                 let mut tools =
-                    Vec::<mcp::Definition>::deserialize(crate::runtime::tool_registry::tools(
+                    Vec::<mcp::Definition>::deserialize(crate::runtime::tool_registry::tools_for(
                         self.config.tool_catalog,
                         self.config.comb_reviewer,
+                        &self.config.remote_combs,
                     ))
                     .map_err(|cause| protocol().with_source(cause))?;
                 for tool in &mut tools {

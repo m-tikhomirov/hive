@@ -46,10 +46,13 @@
       }
     },
     "outcome": null,
-    "lookup": {
-      "query": "result",
-      "id": "dh1.00000000000000000000000000000000.1.m.12"
-    }
+    "lookup": [
+      1,
+      {
+        "query": "result",
+        "id": "dh1.00000000000000000000000000000000.1.m.12"
+      }
+    ]
   },
   {
     "type": "traffic",
@@ -65,9 +68,12 @@
       "id": "dh1.00000000000000000000000000000000.1.m.12",
       "failure": "interrupted"
     },
-    "answer": {
-      "reply": "expired"
-    },
+    "answer": [
+      1,
+      {
+        "reply": "expired"
+      }
+    ],
     "envelope": null,
     "outcome": null,
     "lookup": null

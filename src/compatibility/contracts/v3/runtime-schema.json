@@ -17,7 +17,7 @@
   },
   {
     "name": "agents",
-    "sql": "CREATE TABLE agents(\n    id TEXT PRIMARY KEY,\n    data TEXT NOT NULL,\n    process_options TEXT NOT NULL,\n    reserved_process_options TEXT,\n    comb_bound INTEGER GENERATED ALWAYS AS (json_extract(data, '$.comb') IS NOT NULL) VIRTUAL,\n    parent_id TEXT,\n    auth TEXT,\n    auth_group TEXT,\n    auth_checked_revision INTEGER NOT NULL,\n    waiting_reason TEXT,\n    quota_wait_until INTEGER,\n    waiting INTEGER GENERATED ALWAYS AS (waiting_reason IS NOT NULL) VIRTUAL,\n    lifetime TEXT,\n    state TEXT,\n    task_outcome TEXT,\n    paused INTEGER,\n    expired INTEGER,\n    thread_id TEXT,\n    execution_id TEXT,\n    turn_id TEXT,\n    control TEXT,\n    completion_pending TEXT,\n    result TEXT,\n    error TEXT,\n    provider_id TEXT,\n    provider_pid INTEGER,\n    provider_spawn_before INTEGER,\n    provider_spawn_after INTEGER,\n    listing_seq INTEGER,\n    ended_at INTEGER CHECK (ended_at IS NULL\n            OR (typeof(ended_at) = 'integer'\n                AND ended_at >= 0)),\n    branch_hold INTEGER NOT NULL DEFAULT 0 CHECK (branch_hold >= 0),\n    branch_gate TEXT CHECK (branch_gate IS NULL\n            OR branch_gate IN ('waiting_for_source', 'ready_to_fork', 'forking', 'bound', 'failed',\n                'uncertain')),\n    branch_priority INTEGER NOT NULL DEFAULT 1 CHECK (branch_priority IN (0, 1)),\n    coordinator INTEGER NOT NULL DEFAULT 0,\n    claimed INTEGER NOT NULL DEFAULT 0,\n    blocked INTEGER NOT NULL DEFAULT 0,\n    pending_count INTEGER NOT NULL DEFAULT 0,\n    mail_count INTEGER NOT NULL DEFAULT 0,\n    pending_seq INTEGER,\n    head_startup INTEGER,\n    priority INTEGER GENERATED ALWAYS AS (CASE\n        WHEN coordinator = 1 THEN 0\n        WHEN mail_count > 0 THEN 1\n        ELSE 2\n        END) VIRTUAL,\n    admission_class INTEGER GENERATED ALWAYS AS (CASE\n        WHEN branch_gate = 'ready_to_fork' THEN branch_priority\n        WHEN head_startup = 0 THEN CASE\n        WHEN coordinator = 1 THEN 0\n        ELSE 1\n        END\n        WHEN parent_id IS NOT NULL THEN 2\n        ELSE 3\n        END) VIRTUAL,\n    runnable INTEGER GENERATED ALWAYS AS (branch_hold = 0\n            AND (branch_gate IS NULL\n                OR branch_gate IN ('bound', 'ready_to_fork'))\n            AND claimed = 0\n            AND blocked = 0\n            AND waiting = 0\n            AND paused = 0\n            AND expired = 0\n            AND task_outcome NOT IN ('completed', 'cancelled')\n            AND state IN ('starting', 'idle', 'stopped')\n            AND control IS NULL\n            AND completion_pending IS NULL\n            AND (pending_count > 0\n                OR state = 'starting')) VIRTUAL,\n    CHECK (((task_outcome IN ('completed', 'cancelled')\n                    OR expired = 1) = (ended_at IS NOT NULL)) IS TRUE),\n    CHECK ((pending_seq IS NULL\n                AND head_startup IS NULL)\n            OR (pending_seq IS NOT NULL\n                AND head_startup IS NOT NULL\n                AND head_startup IN (0, 1)))\n)"
+    "sql": "CREATE TABLE agents(\n    id TEXT PRIMARY KEY,\n    data TEXT NOT NULL,\n    process_options TEXT NOT NULL,\n    reserved_process_options TEXT,\n    parent_id TEXT,\n    auth TEXT,\n    auth_group TEXT,\n    auth_checked_revision INTEGER NOT NULL,\n    waiting_reason TEXT,\n    quota_wait_until INTEGER,\n    waiting INTEGER GENERATED ALWAYS AS (waiting_reason IS NOT NULL) VIRTUAL,\n    lifetime TEXT,\n    state TEXT,\n    task_outcome TEXT,\n    paused INTEGER,\n    expired INTEGER,\n    thread_id TEXT,\n    execution_id TEXT,\n    turn_id TEXT,\n    control TEXT,\n    completion_pending TEXT,\n    result TEXT,\n    error TEXT,\n    provider_id TEXT,\n    provider_pid INTEGER,\n    provider_spawn_before INTEGER,\n    provider_spawn_after INTEGER,\n    listing_seq INTEGER,\n    ended_at INTEGER CHECK (ended_at IS NULL\n            OR (typeof(ended_at) = 'integer'\n                AND ended_at >= 0)),\n    branch_hold INTEGER NOT NULL DEFAULT 0 CHECK (branch_hold >= 0),\n    branch_gate TEXT CHECK (branch_gate IS NULL\n            OR branch_gate IN ('waiting_for_source', 'ready_to_fork', 'forking', 'bound', 'failed',\n                'uncertain')),\n    branch_priority INTEGER NOT NULL DEFAULT 1 CHECK (branch_priority IN (0, 1)),\n    coordinator INTEGER NOT NULL DEFAULT 0,\n    claimed INTEGER NOT NULL DEFAULT 0,\n    blocked INTEGER NOT NULL DEFAULT 0,\n    pending_count INTEGER NOT NULL DEFAULT 0,\n    mail_count INTEGER NOT NULL DEFAULT 0,\n    pending_seq INTEGER,\n    head_startup INTEGER,\n    priority INTEGER GENERATED ALWAYS AS (CASE\n        WHEN coordinator = 1 THEN 0\n        WHEN mail_count > 0 THEN 1\n        ELSE 2\n        END) VIRTUAL,\n    admission_class INTEGER GENERATED ALWAYS AS (CASE\n        WHEN branch_gate = 'ready_to_fork' THEN branch_priority\n        WHEN head_startup = 0 THEN CASE\n        WHEN coordinator = 1 THEN 0\n        ELSE 1\n        END\n        WHEN parent_id IS NOT NULL THEN 2\n        ELSE 3\n        END) VIRTUAL,\n    runnable INTEGER GENERATED ALWAYS AS (branch_hold = 0\n            AND (branch_gate IS NULL\n                OR branch_gate IN ('bound', 'ready_to_fork'))\n            AND claimed = 0\n            AND blocked = 0\n            AND waiting = 0\n            AND paused = 0\n            AND expired = 0\n            AND task_outcome NOT IN ('completed', 'cancelled')\n            AND state IN ('starting', 'idle', 'stopped')\n            AND control IS NULL\n            AND completion_pending IS NULL\n            AND (pending_count > 0\n                OR state = 'starting')) VIRTUAL, comb_bound INTEGER GENERATED ALWAYS AS\n    (json_extract(data,'$.comb') IS NOT NULL OR json_extract(data,'$.remote_combs') IS NOT NULL) VIRTUAL,\n    CHECK (((task_outcome IN ('completed', 'cancelled')\n                    OR expired = 1) = (ended_at IS NOT NULL)) IS TRUE),\n    CHECK ((pending_seq IS NULL\n                AND head_startup IS NULL)\n            OR (pending_seq IS NOT NULL\n                AND head_startup IS NOT NULL\n                AND head_startup IN (0, 1)))\n)"
   },
   {
     "name": "agents_auth",
@@ -304,6 +304,22 @@
     "sql": "CREATE TABLE dh_inbound(\n    message TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    serial INTEGER NOT NULL,\n    recipient TEXT NOT NULL,\n    external INTEGER NOT NULL,\n    pending INTEGER NOT NULL DEFAULT 1,\n    UNIQUE(peer,serial)\n) STRICT"
   },
   {
+    "name": "dh_knowledge_keys",
+    "sql": "CREATE TABLE dh_knowledge_keys(\n    agent TEXT NOT NULL, request TEXT NOT NULL, destination TEXT NOT NULL,\n    digest TEXT, operation TEXT UNIQUE, claim TEXT, attempts INTEGER NOT NULL, PRIMARY KEY(agent,request)\n) STRICT"
+  },
+  {
+    "name": "dh_knowledge_peer",
+    "sql": "CREATE INDEX dh_knowledge_peer ON dh_knowledge_writes(peer) WHERE request IS NOT NULL"
+  },
+  {
+    "name": "dh_knowledge_roots",
+    "sql": "CREATE TABLE dh_knowledge_roots(\n    id TEXT PRIMARY KEY, store TEXT NOT NULL, registration TEXT NOT NULL,\n    binding TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1))\n) STRICT"
+  },
+  {
+    "name": "dh_knowledge_writes",
+    "sql": "CREATE TABLE dh_knowledge_writes(\n    operation TEXT PRIMARY KEY, peer INTEGER NOT NULL, binding TEXT NOT NULL,\n    digest TEXT NOT NULL, request TEXT, attempts INTEGER NOT NULL,\n    decision TEXT\n) STRICT"
+  },
+  {
     "name": "dh_mail_capacity",
     "sql": "CREATE INDEX dh_mail_capacity ON dh_inbound(peer,recipient) WHERE pending=1"
   },
@@ -314,6 +330,10 @@
   {
     "name": "dh_node",
     "sql": "CREATE TABLE dh_node(\n    id INTEGER PRIMARY KEY CHECK(id=1),\n    federation TEXT NOT NULL,\n    slot INTEGER NOT NULL CHECK(slot>0),\n    anchor TEXT NOT NULL,\n    authority TEXT NOT NULL,\n    operator INTEGER NOT NULL CHECK(operator IN (0,1)),\n    revision INTEGER NOT NULL CHECK(revision>0),\n    scan_after TEXT DEFAULT '',\n    used INTEGER NOT NULL CHECK(used>=0 AND used<=ceiling),\n    ceiling INTEGER NOT NULL CHECK(ceiling>=0)\n) STRICT"
+  },
+  {
+    "name": "dh_one_export",
+    "sql": "CREATE UNIQUE INDEX dh_one_export ON dh_knowledge_roots(store) WHERE retired=0"
   },
   {
     "name": "dh_operations",

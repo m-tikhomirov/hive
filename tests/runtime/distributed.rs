@@ -2,7 +2,7 @@
 use super::*;
 use std::net::TcpListener;
 
-fn ctl(f: &Harness, args: &[&str]) -> Value {
+pub(super) fn ctl(f: &Harness, args: &[&str]) -> Value {
     let mut command = support::command(cli_binary());
     let result = command
         .arg("--state-dir")
@@ -20,7 +20,7 @@ fn ctl(f: &Harness, args: &[&str]) -> Value {
     serde_json::from_slice(&result.stdout).unwrap()
 }
 
-fn pair() -> (Harness, Harness) {
+pub(super) fn pair() -> (Harness, Harness) {
     let (a, b, _) = network();
     (a, b)
 }
@@ -273,7 +273,10 @@ fn disconnected_send_resumes_exactly_one_external_call() {
     a.expect_err(request, "result_expired");
 }
 
-fn remote_tool(f: &Harness, agent: &str, name: &str, args: Value) -> Value {
+pub(super) fn remote_tool(f: &Harness, agent: &str, name: &str, args: Value) -> Value {
+    hosted(f, agent, name, args, true)
+}
+pub(super) fn hosted(f: &Harness, agent: &str, name: &str, args: Value, success: bool) -> Value {
     let body = format!("tool:{}", json!({"name":name,"arguments":args}));
     let result = ctl(
         f,
@@ -281,7 +284,7 @@ fn remote_tool(f: &Harness, agent: &str, name: &str, args: Value) -> Value {
     );
     let reply: Value =
         serde_json::from_str(result["result"]["output"]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(reply["success"], true, "{reply}");
+    assert_eq!(reply["success"], success, "{reply}");
     serde_json::from_str(reply["text"].as_str().unwrap()).unwrap()
 }
 

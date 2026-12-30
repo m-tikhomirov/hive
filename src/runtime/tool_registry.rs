@@ -1,5 +1,6 @@
 //! Compiled provider-facing tools and stable native request identities.
 use super::api;
+use crate::federation::knowledge::Access;
 #[cfg(feature = "comb")]
 use comb_protocol::service::mcp;
 use serde_json::Value;
@@ -9,31 +10,95 @@ use sha2::{Digest, Sha256};
 /// Both the worker and provider callback queue retire these on interrupt.
 pub(super) fn deferred(name: &str, args: &Value) -> bool {
     (name == "hive_spawn" && args.get("node").is_some())
-        || (cfg!(feature = "comb") && name.starts_with("comb_"))
+        || (cfg!(feature = "comb") && (name.starts_with("comb_") || name == "hive_combs"))
 }
+#[cfg(test)]
 pub(super) fn tools(catalog: crate::compatibility::AgentCatalog, reviewer: Option<bool>) -> Value {
-    #[cfg(not(feature = "comb"))]
-    let _ = reviewer;
-    let catalog = api::catalog_tools(catalog)
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    #[cfg(feature = "comb")]
-    let catalog = {
-        let mut catalog = catalog;
-        if let Some(reviewer) = reviewer {
-            catalog.extend(mcp::tools(reviewer).into_iter().map(|tool| {
-                json!({
-                    "type":"function", "name":tool.name, "description":tool.description,
-                    "inputSchema":tool.input_schema
-                })
-            }));
-        }
-        catalog
-    };
-    Value::Array(catalog)
+    tools_for(catalog, reviewer, &[])
 }
-
+#[cfg(feature = "comb")]
+fn remote_tool(name: &str, remote: &[Access]) -> bool {
+    if name == "hive_combs" {
+        return !remote.is_empty();
+    }
+    remote
+        .iter()
+        .any(|g| g.allow.iter().any(|r| r.tool() == name))
+}
+pub(super) fn tools_for(
+    catalog: crate::compatibility::AgentCatalog,
+    reviewer: Option<bool>,
+    remote: &[Access],
+) -> Value {
+    let base = api::catalog_tools(catalog);
+    #[cfg(not(feature = "comb"))]
+    {
+        let _ = (reviewer, remote);
+        base
+    }
+    #[cfg(feature = "comb")]
+    {
+        let mut all = base.as_array().cloned().unwrap_or_default();
+        if !remote.is_empty() {
+            all.push(json!({"type":"function","name":"hive_combs","description":"List the remote Comb IDs and operations currently allowed for this agent. Service availability is checked on use.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}));
+        }
+        if reviewer.is_some() || !remote.is_empty() {
+            for tool in mcp::tools(reviewer.unwrap_or(false)) {
+                let shared = remote_tool(&tool.name, remote);
+                if !shared && reviewer.is_none() {
+                    continue;
+                }
+                let mut definition = json!({"type":"function","name":tool.name,"description":tool.description,"inputSchema":tool.input_schema});
+                if shared {
+                    let schema = &mut definition["inputSchema"];
+                    schema["properties"]["comb_id"] = json!({"type":"string","description":"Exact remote ID returned by hive_combs. Omission selects only a configured local Comb."});
+                    if reviewer.is_none() {
+                        if let Some(properties) = schema["properties"].as_object_mut() {
+                            properties.remove("run");
+                            properties.remove("graph");
+                            if tool.name == "comb_put" {
+                                properties.remove("expected_hash");
+                            }
+                        }
+                        if !schema["required"].is_array() {
+                            schema["required"] = json!([])
+                        }
+                        if let Some(required) = schema["required"].as_array_mut() {
+                            required.push(json!("comb_id"));
+                            if matches!(
+                                tool.name.as_str(),
+                                "comb_append" | "comb_put" | "comb_capture"
+                            ) && !required.contains(&json!("request_id"))
+                            {
+                                required.push(json!("request_id"))
+                            }
+                        }
+                    }
+                    definition["description"] = json!(format!(
+                        "{} Remote writes require an explicit stable request_id. Reuse the exact input after uncertainty. After a stale hash, reread and use a fresh key. Remote targets do not accept run labels or graph reports. Remote put creates only. Omit expected_hash on remote put.",
+                        tool.description
+                    ));
+                }
+                all.push(definition)
+            }
+        }
+        Value::Array(all)
+    }
+}
+pub(super) fn advertised_for(
+    catalog: crate::compatibility::AgentCatalog,
+    name: &str,
+    reviewer: Option<bool>,
+    remote: &[Access],
+) -> bool {
+    #[cfg(feature = "comb")]
+    if remote_tool(name, remote) {
+        return true;
+    }
+    #[cfg(not(feature = "comb"))]
+    let _ = remote;
+    advertised(catalog, name, reviewer)
+}
 pub(super) fn advertised(
     catalog: crate::compatibility::AgentCatalog,
     name: &str,
@@ -132,4 +197,30 @@ fn saved_catalog_is_required_and_unsupported_catalogs_are_not_rebound() {
         tools(restored.tool_catalog, None),
         tools(agent.tool_catalog, None)
     );
+}
+
+#[cfg(all(test, feature = "comb"))]
+#[test]
+fn remote_only_tools_are_pinned_and_require_a_selector() {
+    let grants:Vec<Access>=serde_json::from_value(json!([{
+        "comb_id":"dh1.11223344556677881122334455667788.2.c.5","role":"worker","allow":["get","append"]
+    }])).unwrap();
+    let tools = tools_for(crate::compatibility::AgentCatalog::CURRENT, None, &grants);
+    let tools = tools.as_array().unwrap();
+    for name in ["hive_combs", "comb_get", "comb_append"] {
+        let t = tools.iter().find(|t| t["name"] == name).unwrap();
+        if name.starts_with("comb_") {
+            assert!(t["inputSchema"]["properties"]["comb_id"].is_object());
+            assert!(
+                t["inputSchema"]["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("comb_id"))
+            );
+        }
+    }
+    assert!(!tools.iter().any(|t| matches!(
+        t["name"].as_str(),
+        Some("comb_promote" | "comb_search" | "comb_capture")
+    )));
 }

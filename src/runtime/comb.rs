@@ -28,6 +28,8 @@ pub(super) struct NativeError {
     file_committed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     request_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operation_id: Option<String>,
 }
 pub(super) type Result<T> = std::result::Result<T, Error>;
 
@@ -38,7 +40,21 @@ impl Error {
             message: message.into(),
             file_committed: false,
             request_id: None,
+            operation_id: None,
         })
+    }
+    pub(super) fn remote(
+        mut self,
+        key: Option<String>,
+        operation: Option<String>,
+        uncertain: bool,
+    ) -> Self {
+        if let Self::Native(e) = &mut self {
+            e.request_id = key;
+            e.operation_id = operation;
+            e.file_committed = uncertain;
+        }
+        self
     }
     fn set_uncertain(&mut self, op: &Operation, submitted: bool) {
         match self {
@@ -61,11 +77,12 @@ impl From<comb_protocol::Error> for Error {
 
 pub(super) struct Attestation {
     pub tool_catalog: crate::compatibility::AgentCatalog,
-    pub binding: CombBinding,
+    pub binding: Option<CombBinding>,
+    pub remote: bool,
     pub claim: Claim,
 }
 
-fn runtime_error(error: crate::error::Error) -> Error {
+pub(super) fn runtime_error(error: crate::error::Error) -> Error {
     crate::observability::observation_failed("hosted_comb_runtime", &error);
     Error::new(error.code(), error.message().to_owned())
 }
@@ -85,6 +102,9 @@ impl Hub {
         args: Value,
         id: String,
     ) -> Result<Value> {
+        if name == "hive_combs" || args.get("comb_id").is_some() {
+            return self.remote_knowledge(caller, name, args).await;
+        }
         let permit = self
             .comb_slots
             .clone()
@@ -96,14 +116,32 @@ impl Hub {
                     "The daemon's 64 hosted Comb calls are occupied.",
                 )
             })?;
+        let explicit = args
+            .get("request_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let input = explicit.as_ref().map(|_| args.clone());
         let op = mcp::operation(&name, args, Some(&id))?;
         let submitted = AtomicBool::new(false);
         let result = tokio::time::timeout(CALL_TIMEOUT, async {
             let attestation = self.comb_attestation(caller.clone()).await?;
+            if attestation.remote
+                && let Some(key) = &explicit
+            {
+                self.require_local_key(&caller, key)
+                    .await
+                    .map_err(runtime_error)?;
+            }
+            let binding = attestation.binding.ok_or_else(|| {
+                Error::new(
+                    "forbidden",
+                    "No local Comb is configured. Choose a comb_id from hive_combs.",
+                )
+            })?;
             if !super::tool_registry::advertised(
                 attestation.tool_catalog,
                 &name,
-                Some(attestation.binding.reviewer),
+                Some(binding.reviewer),
             ) {
                 return Err(Error::new(
                     "forbidden",
@@ -112,8 +150,7 @@ impl Hub {
                 ));
             }
             let (connection, _permit) = tokio::task::spawn_blocking(move || {
-                Connection::read(&attestation.binding.credential_file)
-                    .map(|connection| (connection, permit))
+                Connection::read(&binding.credential_file).map(|connection| (connection, permit))
             })
             .await
             .map_err(|cause| {
@@ -125,8 +162,30 @@ impl Hub {
                 Error::new("worker_failed", "Could not read the Comb binding.")
             })??;
             // Recheck ownership after file I/O and immediately before submission.
+            let reservation = if attestation.remote
+                && op.is_mutation()
+                && let (Some(key), Some(args)) = (explicit.as_ref(), input)
+            {
+                Some(
+                    self.reserve_local_knowledge(&caller, key, &name, &connection, args)
+                        .await
+                        .map_err(runtime_error)?,
+                )
+            } else {
+                None
+            };
             let current = self.comb_attestation(caller).await?;
-            submit(&name, &connection, &op, current.claim, &submitted).await
+            let result = submit(&name, &connection, &op, current.claim, &submitted).await;
+            if let Some(reservation) = reservation
+                && let Err(Error::Comb(err)) = &result
+                && !err.file_committed
+                && err.code.as_str() != "uncertain"
+            {
+                self.release_local_knowledge(reservation)
+                    .await
+                    .map_err(runtime_error)?;
+            }
+            result
         })
         .await
         .unwrap_or_else(|cause| {

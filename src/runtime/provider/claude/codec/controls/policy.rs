@@ -56,10 +56,11 @@ impl Codec {
                     .is_some_and(|path| Path::new(path) == self.config.cwd.join("fixed.txt")));
         }
         if let Some(tool) = full_name.strip_prefix("mcp__hive__") {
-            return Ok(crate::runtime::tool_registry::advertised(
+            return Ok(crate::runtime::tool_registry::advertised_for(
                 self.config.tool_catalog,
                 tool,
                 self.config.comb_reviewer,
+                &self.config.remote_combs,
             ));
         }
         if self.config.mcp_servers.keys().any(|server| {

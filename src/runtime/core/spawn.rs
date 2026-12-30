@@ -79,7 +79,37 @@ impl Core {
         let catalog = choice
             .source
             .map_or(caller_catalog, |s| s.agent.tool_catalog);
-        let plan = self.build_spawn_plan(args, choice, identity, catalog)?;
+        // Only a local human can endow a fresh role. No delegated grant
+        // means no remote authority, including batches and peer spawns.
+        let inherited = choice.source.map(|s| s.agent.remote_combs.clone());
+        let mut plan = self.build_spawn_plan(args, choice, identity, catalog)?;
+        if let Some(saved) = inherited {
+            if !saved.is_empty()
+                && (!caller.is_human()
+                    || saved
+                        .iter()
+                        .any(|g| Some(&g.role) != plan.agent.role.as_ref()))
+            {
+                return Err(crate::federation::denied());
+            }
+            plan.agent.remote_combs = saved;
+        } else if caller.is_human()
+            && catalog.number() >= 3
+            && let Some(role) = plan.agent.role.as_ref()
+        {
+            plan.agent.remote_combs = self
+                .config
+                .distributed
+                .comb_targets
+                .iter()
+                .filter(|g| g.role == *role)
+                .cloned()
+                .collect();
+            if !plan.agent.remote_combs.is_empty() && self.store.installation.is_none() {
+                return Err(crate::federation::denied());
+            }
+        }
+        crate::runtime::features::require(&plan.agent)?;
         self.persist_spawn(caller, args, plan, facts.attachments(envelope)?)
     }
     fn spawn_choice<'a>(
@@ -406,6 +436,7 @@ impl AgentSeed {
         Agent {
             tool_catalog: self.tool_catalog,
             id: self.id,
+            remote_combs: Vec::new(),
             comb: resolved.comb,
             mcp_servers: resolved.mcp_servers,
             role: self.role,

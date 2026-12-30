@@ -53,6 +53,12 @@ impl Prepared {
             .map(|launch| (launch, self.state.llama.clone()))
     }
     pub fn bind(self) -> Result<Server> {
+        let path = std::env::var_os(comb_protocol::service::export::ENV).map(PathBuf::from);
+        self.bind_registered(path.as_deref())
+    }
+    /// Bind under an explicit external registration (also used by the
+    /// supervised startup path). Always verify it before listening.
+    pub fn bind_registered(self, registration: Option<&Path>) -> Result<Server> {
         let Self {
             state,
             queries,
@@ -60,6 +66,19 @@ impl Prepared {
             llama: _,
         } = self;
         state.health.check()?;
+        if let Some(path) = registration {
+            let binding = comb_protocol::service::export::Binding::read(path)?;
+            let comb = state.writer.lock()?;
+            lease.check_path(&binding.socket)?;
+            if comb.disk.id() != binding.store || comb.disk.root.canonicalize()? != binding.root {
+                return Err(Error::forbidden());
+            }
+            super::auth::inspect_bridge(&comb.disk.root, &binding.connection()?, &[])?;
+            crate::provision::files::write_json(
+                &path.with_extension("generation"),
+                &binding.generation()?,
+            )?;
+        }
         let (listener, socket) = lease.bind()?;
         Ok(Server {
             state,
@@ -114,6 +133,14 @@ impl Server {
         }
         let mut comb = Comb::open_checked(root, &|disk| {
             lease.check_disk(disk)?;
+            if let Some(path) = std::env::var_os(comb_protocol::service::export::ENV) {
+                let binding = comb_protocol::service::export::Binding::read(Path::new(&path))?;
+                lease.check_path(&binding.socket)?;
+                if disk.id() != binding.store || disk.root.canonicalize()? != binding.root {
+                    return Err(Error::forbidden());
+                }
+                super::auth::inspect_bridge(&disk.root, &binding.connection()?, &[])?;
+            }
             check(disk)
         })?;
         lease.reclaim(&comb.disk)?;

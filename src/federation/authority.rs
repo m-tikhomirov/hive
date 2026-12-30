@@ -99,6 +99,19 @@ pub(crate) enum Command {
         #[arg(long)]
         new_key: Option<PathBuf>,
     },
+    /// Register one local Comb and its dedicated non-reviewer bridge while stopped.
+    #[cfg(feature = "comb")]
+    ExportComb {
+        #[arg(long)]
+        knowledge_root: PathBuf,
+        #[arg(long)]
+        credential_file: PathBuf,
+    },
+    /// Permanently retire an exported Comb ID.
+    RetireComb {
+        #[arg(long)]
+        comb_id: String,
+    },
     /// Share one local agent with a peer or withdraw that grant while stopped.
     Export {
         /// Qualified ID of a local agent from the agent directory.

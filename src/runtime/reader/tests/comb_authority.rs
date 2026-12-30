@@ -46,7 +46,7 @@ async fn comb_identity_uses_committed_reader_and_rejects_old_turns() {
     release.release();
     held.await.unwrap().unwrap();
     assert_eq!(
-        observed.unwrap().unwrap().binding.credential_file,
+        observed.unwrap().unwrap().binding.unwrap().credential_file,
         std::path::Path::new("/private/comb.json")
     );
     runtime

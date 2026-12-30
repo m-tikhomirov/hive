@@ -76,6 +76,7 @@ pub(super) fn run(
         instructions: role.clone(),
         catalog: crate::compatibility::AgentCatalog::CURRENT,
         reviewer: None,
+        remote_combs: Vec::new(),
     });
     let home = binding.directory.join("provider");
     let mut cmd = crate::process::command(

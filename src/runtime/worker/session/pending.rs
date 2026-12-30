@@ -58,10 +58,11 @@ impl SessionLoop<'_> {
                 value
             } else {
                 api::value(api::ValueError {
-                    error: crate::runtime::comb::Error::new(
-                        "comb_busy",
-                        "Agent is interrupting or already has eight pending Comb calls.",
-                    ),
+                    error: self
+                        .execution
+                        .shared
+                        .busy_knowledge(self.execution.id, name, params.arguments())
+                        .await,
                 })
             };
             self.rpc

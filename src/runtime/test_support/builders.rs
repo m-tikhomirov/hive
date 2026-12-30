@@ -16,6 +16,7 @@ pub(crate) struct AgentBuilder(Agent);
 impl AgentBuilder {
     pub fn new(id: &str) -> Self {
         Self(Agent {
+            remote_combs: Vec::new(),
             tool_catalog: crate::compatibility::AgentCatalog::CURRENT,
             id: id.into(),
             comb: None,

@@ -37,6 +37,60 @@ use tokio_rustls::{
 
 pub(super) const HOST: &str = "node.hive.invalid";
 const HANDSHAKE: Duration = Duration::from_secs(6);
+const CALLS: usize = 8;
+#[derive(Default)]
+struct Calls {
+    last_sent: u64,
+    last_received: u64,
+    waiting: std::collections::BTreeMap<
+        u64,
+        (
+            tokio::time::Instant,
+            tokio::sync::oneshot::Sender<mail::Answer>,
+        ),
+    >,
+    answering: JoinSet<Result<(u64, mail::Answer)>>,
+}
+impl Calls {
+    fn issue(
+        &mut self,
+        lookup: mail::Lookup,
+        reply: tokio::sync::oneshot::Sender<mail::Answer>,
+    ) -> Result<(u64, mail::Lookup)> {
+        self.last_sent = self.last_sent.checked_add(1).ok_or_else(denied)?;
+        self.waiting
+            .insert(self.last_sent, (tokio::time::Instant::now(), reply));
+        Ok((self.last_sent, lookup))
+    }
+    fn finish(&mut self, id: u64, answer: mail::Answer) -> Result<()> {
+        let (_, tx) = self.waiting.remove(&id).ok_or_else(denied)?;
+        // A cancelled or timed out observer no longer owns the response.
+        drop(tx.send(answer));
+        Ok(())
+    }
+    fn accept(&mut self, hub: Shared, peer: i64, id: u64, query: mail::Lookup) -> Result<()> {
+        if self.last_received.checked_add(1) != Some(id) || self.answering.len() >= CALLS {
+            return Err(denied());
+        }
+        self.last_received = id;
+        self.answering
+            .spawn(async move { hub.answer(peer, query).await.map(|v| (id, v)) });
+        Ok(())
+    }
+    fn ready(&mut self) -> Result<Option<(u64, mail::Answer)>> {
+        if self
+            .waiting
+            .first_key_value()
+            .is_some_and(|(_, (at, _))| at.elapsed() > Duration::from_secs(20))
+        {
+            return Err(denied());
+        }
+        self.answering
+            .try_join_next()
+            .map(|r| r.map_err(|e| invalid().with_source(e))?)
+            .transpose()
+    }
+}
 const MAX_FRAME: usize = 2 * 1024 * 1024;
 type Stream = TlsStream<TcpStream>;
 fn certificate(s: &str) -> Result<CertificateDer<'static>> {
@@ -233,6 +287,9 @@ impl Mesh {
         let mut refresh = tokio::time::Instant::now();
         let mut queries = hub.register_link(peer).await;
         let mut pending = Traffic::default();
+        // Link-local numbers are never reused across streams. Disconnect
+        // drops every waiter and cancels any unfinished service work.
+        let mut calls = Calls::default();
         let mut tick = 0;
         let result = async {
             loop {
@@ -282,24 +339,30 @@ impl Mesh {
                 // carries its receipt. Keep the expected identities on the
                 // connection stack, never in a shared reconnect queue.
                 let (envelope, outcome) = hub.next_mail(peer, true, true).await?;
-                let (query, reply) = queries
-                    .try_recv()
-                    .ok()
-                    .filter(|(_, reply)| !reply.is_closed())
-                    .map_or((None, None), |(q, r)| (Some(q), Some(r)));
+                let answer = calls.ready()?;
+                let lookup = if calls.waiting.len() < CALLS {
+                    queries
+                        .try_recv()
+                        .ok()
+                        .and_then(|(q, tx, start)| {
+                            (!tx.is_closed() && start.send(()).is_ok()).then_some((q, tx))
+                        })
+                        .map(|(q, tx)| calls.issue(q, tx))
+                        .transpose()?
+                } else {
+                    None
+                };
                 let key = envelope.as_ref().map(|e| e.key.clone());
                 let expected = outcome.clone();
                 let send_packet = Traffic {
                     envelope,
                     outcome,
-                    lookup: query,
+                    lookup,
+                    answer,
                     ..std::mem::take(&mut pending)
                 };
                 let received = exchange(&mut read, &mut write, send_packet).await?;
-                if received.receipt.is_some()
-                    || received.confirmation.is_some()
-                    || received.answer.is_some()
-                {
+                if received.receipt.is_some() || received.confirmation.is_some() {
                     return Err(denied());
                 }
                 if let Some(env) = received.envelope {
@@ -308,15 +371,16 @@ impl Mesh {
                 if let Some(o) = received.outcome {
                     pending.confirmation = Some(hub.accept_outcome(peer, o).await?);
                 }
-                if let Some(q) = received.lookup {
-                    pending.answer = Some(hub.answer(peer, q).await?);
+                if let Some((id, value)) = received.answer {
+                    calls.finish(id, value)?;
+                }
+                if let Some((id, q)) = received.lookup {
+                    calls.accept(hub.clone(), peer, id, q)?;
                 }
                 if key.is_some()
                     || expected.is_some()
-                    || reply.is_some()
                     || pending.receipt.is_some()
                     || pending.confirmation.is_some()
-                    || pending.answer.is_some()
                 {
                     let returned =
                         exchange(&mut read, &mut write, std::mem::take(&mut pending)).await?;
@@ -325,7 +389,7 @@ impl Mesh {
                         || returned.lookup.is_some()
                         || returned.receipt.as_ref().map(|a| &a.key) != key.as_ref()
                         || returned.confirmation != expected
-                        || returned.answer.is_some() != reply.is_some()
+                        || returned.answer.is_some()
                     {
                         return Err(denied());
                     }
@@ -338,12 +402,6 @@ impl Mesh {
                     }
                     if let Some(o) = returned.confirmation {
                         hub.confirm_outcome(peer, o).await?;
-                    }
-                    if let Some(tx) = reply
-                        && let Some(answer) = returned.answer
-                    {
-                        // The bounded CLI observer can time out independently.
-                        drop(tx.send(answer));
                     }
                 } else {
                     sleep(Duration::from_millis(100)).await;
@@ -564,7 +622,7 @@ fn peer_protocol_contract() {
             key: key.clone(),
             letter: Some(letter),
         }),
-        lookup: Some(mail::Lookup::Result { id: id.clone() }),
+        lookup: Some((1, mail::Lookup::Result { id: id.clone() })),
         ..Traffic::default()
     };
     let reply = Traffic {
@@ -576,7 +634,7 @@ fn peer_protocol_contract() {
             id,
             failure: mail::Failure::Interrupted,
         }),
-        answer: Some(mail::Answer::Expired),
+        answer: Some((1, mail::Answer::Expired)),
         ..Traffic::default()
     };
     crate::compatibility::contract(
@@ -601,4 +659,48 @@ fn peer_protocol_contract() {
             },
         ),
     );
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn slow_service_does_not_hold_other_peer_replies() {
+    let mut calls = Calls::default();
+    let (tx1, mut rx1) = tokio::sync::oneshot::channel();
+    let (tx2, rx2) = tokio::sync::oneshot::channel();
+    let lookup = || mail::Lookup::Result {
+        id: format!("dh1.{}.1.m.1", "a".repeat(32)).parse().unwrap(),
+    };
+    let (first, _) = calls.issue(lookup(), tx1).unwrap();
+    let (second, _) = calls.issue(lookup(), tx2).unwrap();
+    let (gate, held) = tokio::sync::oneshot::channel();
+    calls.answering.spawn(async move {
+        held.await.unwrap();
+        Ok((first, mail::Answer::Expired))
+    });
+    calls
+        .answering
+        .spawn(async move { Ok((second, mail::Answer::Expired)) });
+    async fn next(calls: &mut Calls) -> u64 {
+        timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some((id, reply)) = calls.ready().unwrap() {
+                    calls.finish(id, reply).unwrap();
+                    return id;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+    assert_eq!(next(&mut calls).await, second);
+    assert!(matches!(rx2.await.unwrap(), mail::Answer::Expired));
+    assert!(matches!(
+        rx1.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+    assert!(calls.finish(second, mail::Answer::Expired).is_err());
+    gate.send(()).unwrap();
+    assert_eq!(next(&mut calls).await, first);
+    assert!(matches!(rx1.await.unwrap(), mail::Answer::Expired));
 }

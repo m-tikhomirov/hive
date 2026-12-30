@@ -183,6 +183,15 @@ fn preflight_service(plan: &Plan, options: &Options) -> Result<()> {
     } else {
         vec![]
     });
+    if let Some(record) =
+        hive_setup_support::environment::read(path)?.get(comb_protocol::service::export::ENV)
+    {
+        let export = comb_protocol::service::export::Binding::read(Path::new(record))?;
+        if export.root != plan.root.canonicalize()? {
+            return Err(Error::forbidden());
+        }
+        crate::service::auth::inspect_bridge(&plan.root, &export.connection()?, &[])?;
+    }
     let missing = hive_setup_support::environment::missing(path, &names)?;
     if !missing.is_empty() {
         return Err(Error::service_environment_required(&missing));

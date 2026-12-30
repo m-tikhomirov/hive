@@ -28,9 +28,16 @@ pub async fn call_observed(
     deadline: Duration,
     on_submit: impl FnOnce(),
 ) -> Result<Value> {
-    try_call_observed(connection, operation, claim, deadline, on_submit)
-        .await?
-        .ok_or_else(Error::service_not_listening)
+    try_call_observed(
+        connection,
+        operation,
+        claim,
+        deadline,
+        |_| Ok(()),
+        on_submit,
+    )
+    .await?
+    .ok_or_else(Error::service_not_listening)
 }
 /// None is returned only before submission, for not-found/refused connections.
 /// Once connected, no error authorizes automatic offline execution.
@@ -40,7 +47,29 @@ pub async fn try_call(
     claim: Option<Claim>,
     deadline: Duration,
 ) -> Result<Option<Value>> {
-    try_call_observed(connection, operation, claim, deadline, || {}).await
+    try_call_observed(connection, operation, claim, deadline, |_| Ok(()), || {}).await
+}
+
+/// Check the actual connected peer before any credential or request byte
+/// can be sent. A separate connection for verification would race replacement.
+pub async fn call_checked(
+    connection: &Connection,
+    operation: &Operation,
+    claim: Claim,
+    deadline: Duration,
+    check: impl FnOnce(&UnixStream) -> Result<()>,
+    on_submit: impl FnOnce(),
+) -> Result<Value> {
+    try_call_observed(
+        connection,
+        operation,
+        Some(claim),
+        deadline,
+        check,
+        on_submit,
+    )
+    .await?
+    .ok_or_else(Error::service_not_listening)
 }
 
 async fn try_call_observed(
@@ -48,6 +77,7 @@ async fn try_call_observed(
     operation: &Operation,
     claim: Option<Claim>,
     deadline: Duration,
+    check: impl FnOnce(&UnixStream) -> Result<()>,
     on_submit: impl FnOnce(),
 ) -> Result<Option<Value>> {
     let stream = match tokio::time::timeout(
@@ -73,6 +103,7 @@ async fn try_call_observed(
         }
     };
     super::check_socket(&connection.socket)?;
+    check(&stream)?;
     let request = Request {
         protocol: crate::compatibility::SERVICE_PROTOCOL,
         credential: connection.credential.clone(),

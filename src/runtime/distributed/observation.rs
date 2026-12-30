@@ -15,7 +15,7 @@ use crate::{
 use std::collections::HashMap;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
-pub(crate) type Probe = (Lookup, oneshot::Sender<Answer>);
+pub(crate) type Probe = (Lookup, oneshot::Sender<Answer>, oneshot::Sender<()>);
 pub(in crate::runtime) type Routes = Mutex<HashMap<i64, mpsc::Sender<Probe>>>;
 enum Action {
     Local,
@@ -34,24 +34,51 @@ impl Shared {
         receive
     }
     pub(super) async fn probe(&self, peer: i64, lookup: Lookup) -> Option<Answer> {
-        let deadline = if matches!(lookup, Lookup::Operation { .. }) {
+        self.dispatch_probe(peer, lookup).await.ok().flatten()
+    }
+    // Err means the transport never took ownership. Once taken, a missing
+    // answer cannot prove the peer didn't receive and commit the request.
+    pub(super) async fn dispatch_probe(
+        &self,
+        peer: i64,
+        lookup: Lookup,
+    ) -> std::result::Result<Option<Answer>, ()> {
+        let deadline = if matches!(lookup, Lookup::Operation { .. } | Lookup::Knowledge { .. }) {
             14
         } else {
             3
         };
         let (send, response) = oneshot::channel();
+        let (start, mut started) = oneshot::channel();
         self.routes
             .lock()
             .await
-            .get(&peer)?
-            .try_send((lookup, send))
-            .ok()?;
-        tokio::time::timeout(std::time::Duration::from_secs(deadline), response)
+            .get(&peer)
+            .ok_or(())?
+            .try_send((lookup, send, start))
+            .map_err(|_| ())?;
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(deadline), response)
             .await
-            .ok()?
             .ok()
+            .and_then(std::result::Result::ok);
+        // Race timeout against the transport's send. close prevents a
+        // previously queued request from being issued after this decision.
+        started.close();
+        started.try_recv().map_err(|_| ())?;
+        Ok(answer)
     }
     pub(crate) async fn answer(&self, peer: i64, lookup: Lookup) -> Result<Answer> {
+        if let Lookup::Knowledge { call } = lookup {
+            #[cfg(feature = "comb")]
+            return Ok(Answer::Knowledge(self.answer_knowledge(peer, *call).await));
+            #[cfg(not(feature = "comb"))]
+            {
+                let _ = call;
+                return Ok(Answer::Knowledge(
+                    crate::federation::knowledge::Outcome::Unavailable,
+                ));
+            }
+        }
         if let Lookup::Operation { operation } = lookup {
             return self.answer_operation(peer, *operation).await;
         }
@@ -318,7 +345,7 @@ impl Scope<'_> {
     }
     fn observe(&self, q: &Queries, peer: i64, lookup: Lookup) -> Result<Answer> {
         let id = match &lookup {
-            Lookup::Operation { .. } => return Err(denied()),
+            Lookup::Operation { .. } | Lookup::Knowledge { .. } => return Err(denied()),
             Lookup::Result { id } => {
                 self.verify(id, peer, Kind::Message)?;
                 id

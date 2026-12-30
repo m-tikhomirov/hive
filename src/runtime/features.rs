@@ -18,7 +18,7 @@ pub(crate) const VERSION: &str = match BUILD {
     (false, true) => concat!(env!("CARGO_PKG_VERSION"), " (core, barrier-delay)"),
 };
 pub(crate) fn available(agent: &Agent) -> bool {
-    cfg!(feature = "comb") || agent.comb.is_none()
+    cfg!(feature = "comb") || (agent.comb.is_none() && agent.remote_combs.is_empty())
 }
 pub(crate) fn required_build(agent: &Agent) -> Option<super::api::RequiredBuild> {
     (!available(agent) && !agent.terminal()).then_some(super::api::RequiredBuild::Comb)

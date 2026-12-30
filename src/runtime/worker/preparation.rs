@@ -70,6 +70,7 @@ pub(super) fn execution_backend(
         Backend::Claude(Arc::new(SessionConfig {
             tool_catalog: agent.tool_catalog,
             comb_reviewer: agent.comb.as_ref().map(|b| b.reviewer),
+            remote_combs: agent.remote_combs.clone(),
             mcp_servers: agent.mcp_servers.clone(),
             id: agent.thread_id.clone().ok_or(Error::session_mismatch(
                 "Missing Claude session reservation.",

@@ -533,6 +533,106 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
     let mut anchor = read(root)?;
     anchor.validate(root, &db)?;
     match cmd {
+        #[cfg(feature = "comb")]
+        Command::ExportComb {
+            knowledge_root,
+            credential_file,
+        } => {
+            if anchor.fenced || anchor.paused || anchor.roster()?.member(binding.slot)?.operator {
+                return Err(denied());
+            }
+            use comb_protocol::service::{auth::Connection as Bridge, export::Binding as Record};
+            let root = knowledge_root
+                .canonicalize()
+                .map_err(Error::state_io_from)?;
+            let metadata = root.symlink_metadata().map_err(Error::state_io_from)?;
+            if !credential_file.is_absolute()
+                || root.as_os_str() != knowledge_root.as_os_str()
+                || !metadata.is_dir()
+                || binding.directory.starts_with(&root)
+                || root.starts_with(&binding.directory)
+            {
+                return Err(denied());
+            }
+            let connection = Bridge::read(credential_file).map_err(|e| denied().with_source(e))?;
+            let store = connection.credential.comb_id;
+            let name = String::from_utf8(encode(&store)?).map_err(|e| invalid().with_source(e))?;
+            let prior=db.query_row("SELECT id,registration,binding FROM dh_knowledge_roots WHERE store=?1 AND retired=0",[&name],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional().runtime()?;
+            let record = |export| Record {
+                format: 1,
+                export,
+                root,
+                device: metadata.dev(),
+                inode: metadata.ino(),
+                store,
+                bridge: connection.credential.id,
+                credential_file: credential_file.clone(),
+                socket: connection.socket,
+            };
+            if let Some((id, path, saved)) = prior {
+                let value = record(id.clone());
+                if encode(&value)? != saved.as_bytes() || load::<Record>(Path::new(&path))? != value
+                {
+                    return Err(denied());
+                }
+                return Ok(json!({"comb_id":id,"registration":path}));
+            }
+            // Reserve before publication. Failure burns the ID even if the
+            // external record was committed but SQLite was never updated.
+            let (used, ceiling) = anchor.reserve()?;
+            let serial = used + 1;
+            let id = super::id::Id {
+                federation: binding.federation,
+                issuer: binding.slot,
+                kind: super::id::Kind::Comb,
+                serial,
+            }
+            .to_string();
+            let path = binding.directory.join(format!("comb-{serial}.json"));
+            let value = record(id.clone());
+            save(&path, &value, false)?;
+            let tx = db.unchecked_transaction().runtime()?;
+            tx.execute(
+                "UPDATE dh_node SET ceiling=?1,used=?2 WHERE id=1",
+                params![ceiling, serial],
+            )
+            .runtime()?;
+            tx.execute(
+                "INSERT INTO dh_ids VALUES('c',?1,?2,?3)",
+                params![id, binding.slot, serial],
+            )
+            .runtime()?;
+            tx.execute(
+                "INSERT INTO dh_knowledge_roots(id,store,registration,binding) VALUES(?1,?2,?3,?4)",
+                params![
+                    id,
+                    name,
+                    path.to_str().ok_or_else(invalid)?,
+                    String::from_utf8(encode(&value)?).map_err(|e| invalid().with_source(e))?
+                ],
+            )
+            .runtime()?;
+            tx.commit().runtime()?;
+            return Ok(json!({"comb_id":id,"registration":path}));
+        }
+        Command::RetireComb { comb_id } => {
+            let tx = db.unchecked_transaction().runtime()?;
+            if tx
+                .execute(
+                    "UPDATE dh_knowledge_roots SET retired=1 WHERE id=?1",
+                    [comb_id],
+                )
+                .runtime()?
+                != 1
+            {
+                return Err(denied());
+            }
+            // A retired binding can never run again. Keep its operation
+            // identities but release any unresolved payload quota.
+            tx.execute("UPDATE dh_knowledge_writes SET request=NULL WHERE binding=?1 AND request IS NOT NULL",[comb_id]).runtime()?;
+            tx.commit().runtime()?;
+            return Ok(json!({"comb_id":comb_id,"retired":true}));
+        }
         Command::Skip { message } => {
             let id: super::id::Id = message.parse()?;
             if id.kind != super::id::Kind::Message

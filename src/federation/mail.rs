@@ -91,6 +91,9 @@ pub(crate) struct Outcome {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case", tag = "query")]
 pub(crate) enum Lookup {
+    Knowledge {
+        call: Box<super::knowledge::Call>,
+    },
     Operation {
         operation: Box<super::operations::Operation>,
     },
@@ -111,6 +114,7 @@ pub(crate) enum Lookup {
     content = "value"
 )]
 pub(crate) enum Answer {
+    Knowledge(super::knowledge::Outcome),
     Operation(Box<super::operations::Reply>),
     InvalidOffset,
     ArtifactUnavailable,
@@ -148,8 +152,8 @@ pub(crate) struct Artifact {
 pub(super) struct Traffic {
     pub receipt: Option<Receipt>,
     pub confirmation: Option<Outcome>,
-    pub answer: Option<Answer>,
+    pub answer: Option<(u64, Answer)>,
     pub envelope: Option<Envelope>,
     pub outcome: Option<Outcome>,
-    pub lookup: Option<Lookup>,
+    pub lookup: Option<(u64, Lookup)>,
 }

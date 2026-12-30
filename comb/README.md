@@ -661,6 +661,14 @@ Hybrid search propagates this error instead of hiding it with text fallback.
 Socket requests are capped at 8 MiB, replies at 32 MiB, and MCP output at 64 MiB to
 cover escaping of valid 1 MiB pages. Service requests have a 60-second deadline.
 
+A supervised Comb can also serve an explicitly enrolled Hive export.
+Set `COMB_HIVE_EXPORT` to the external registration file created by
+`hivectl federation export-comb`. Startup checks the original directory,
+store ID, socket and dedicated non-reviewer bridge, then publishes the
+running process identity beside the registration. Keep both files private.
+Only Hive connects across machines. Comb still listens on its local socket.
+See [remote knowledge setup](../docs/cli-reference.md#an-agent-on-one-node-uses-comb-on-another).
+
 Issue private credentials using the human CLI. Names are for administration;
 server-generated IDs bind identity and durable retry receipts.
 

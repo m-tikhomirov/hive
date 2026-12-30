@@ -42,6 +42,7 @@
     "A compatible Codex subscription login is required."
   ],
   "binding_conflict": [
+    "This Comb request ID is bound to another target or input.",
     "The operation expired or its preconditions changed. This request ID is closed. Use a new ID for a new attempt.",
     "A branch must retain its source sandbox mode.",
     "A child cannot have a wider sandbox mode than its spawning agent. Choose the same or a narrower sandbox.",

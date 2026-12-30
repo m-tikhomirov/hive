@@ -23,10 +23,15 @@ pub(crate) struct Config {
     pub instructions: String,
     pub catalog: AgentCatalog,
     pub reviewer: Option<bool>,
+    pub remote_combs: Vec<crate::federation::knowledge::Access>,
 }
 impl Config {
     pub(super) fn definitions(&self) -> Result<Vec<serde_json::Value>> {
-        let defs = crate::runtime::tool_registry::tools(self.catalog, self.reviewer);
+        let defs = crate::runtime::tool_registry::tools_for(
+            self.catalog,
+            self.reviewer,
+            &self.remote_combs,
+        );
         let mut tools = defs.as_array().cloned().ok_or_else(super::invalid)?;
         if self.terminal_enabled() {
             tools.push(super::terminal::definition());
@@ -46,7 +51,12 @@ impl Config {
     }
     pub(super) fn advertised(&self, name: &str) -> bool {
         (self.terminal_enabled() && name == crate::process::acp::terminal::TOOL)
-            || crate::runtime::tool_registry::advertised(self.catalog, name, self.reviewer)
+            || crate::runtime::tool_registry::advertised_for(
+                self.catalog,
+                name,
+                self.reviewer,
+                &self.remote_combs,
+            )
     }
     pub(super) fn terminal_enabled(&self) -> bool {
         self.permit.is_some()
@@ -131,6 +141,7 @@ impl Config {
             instructions,
             catalog: agent.tool_catalog,
             reviewer: agent.comb.as_ref().map(|c| c.reviewer),
+            remote_combs: agent.remote_combs.clone(),
         })
     }
 }
