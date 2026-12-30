@@ -286,30 +286,54 @@ fn bad_identity() -> Error {
         "a dedicated keygen directory admitted to this roster, outside and separate from the state root",
     )
 }
+fn bad_key() -> Error {
+    input(
+        "federation join",
+        "--identity",
+        Code::InvalidFile,
+        "an intact private keygen directory with a mode-0600 key matching the admitted certificate",
+    )
+}
+fn selected_key(path: &Path, bad: impl Fn() -> Error) -> Result<Key> {
+    state::check_path(path, false).map_err(|e| super::selected_path(e, &bad))?;
+    load(path).map_err(|e| {
+        if e.code() == "newer_format"
+            || (e.code() == "state_io"
+                && !e.is_input_path_error()
+                && e.io_kind() != Some(std::io::ErrorKind::InvalidData))
+        {
+            e
+        } else {
+            bad().with_source(e)
+        }
+    })
+}
 fn join_identity(root: &Path, dir: &Path) -> Result<(PathBuf, PathBuf)> {
-    let directory = files::absolute(dir).map_err(|e| bad_identity().with_source(e))?;
+    let directory = files::absolute(dir).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::InvalidData {
+            bad_identity().with_source(e)
+        } else {
+            super::path_error(e, bad_identity)
+        }
+    })?;
     let state_path = files::absolute(root).map_err(Error::state_io_from)?;
     if directory.starts_with(&state_path) || state_path.starts_with(&directory) {
         return Err(bad_identity());
     }
-    state::check_path(dir, true).map_err(|e| bad_identity().with_source(e))?;
-    let path = dir.join("key.json");
-    if !path.try_exists().map_err(Error::state_io_from)? {
-        return Err(bad_identity());
-    }
-    Ok((directory, path))
+    state::check_path(dir, true).map_err(|e| super::selected_path(e, bad_identity))?;
+    Ok((directory, dir.join("key.json")))
 }
 fn join(root: &Path, dir: &Path, roster: &Path, authority: &str) -> Result<Value> {
     let signed = selected_roster("federation join", roster)?;
     let list = verify_selected(&signed, authority, "federation join")?;
     let (directory, path) = join_identity(root, dir)?;
-    let key: Key = load(&path)?;
+    let key = selected_key(&path, bad_key)?;
     let me = list
         .members
         .iter()
         .find(|m| m.certificate == key.certificate && m.generation == 1 && !m.retired)
         .ok_or_else(bad_identity)?;
-    transport::Mesh::new(&key, list.clone(), me.slot)?;
+    transport::Mesh::new(&key, list.clone(), me.slot).map_err(|e| bad_key().with_source(e))?;
     // No state creation or maintenance lock until the selected inputs agree.
     // Use the verified roster snapshot, and recheck the identity under its lock.
     let _maintenance = crate::runtime::maintenance_lock(root)?;
@@ -822,12 +846,8 @@ fn rotation_key(binding: &Binding, dir: &Path, updated: &Roster) -> Result<Key> 
     if rotation_path(binding, dir)? != selected {
         return Err(key_argument(Code::InvalidPath));
     }
-    let key: Key = load(&selected.join("key.json")).map_err(|e| {
-        if matches!(e.code(), "state_io" | "newer_format") {
-            e
-        } else {
-            key_argument(Code::InvalidFile).with_source(e)
-        }
+    let key = selected_key(&selected.join("key.json"), || {
+        key_argument(Code::InvalidFile)
     })?;
     if key.format != 1 || key.certificate != updated.member(binding.slot)?.certificate {
         return Err(key_argument(Code::InvalidValue));

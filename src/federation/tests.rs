@@ -874,3 +874,57 @@ fn export_comb_checks_selected_bridge_before_entering_state() {
         assert!(!state.exists());
     }
 }
+
+#[test]
+fn unusable_selected_identity_has_a_field_and_never_creates_state() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let n = Network::new(1);
+    let base = n.dir.path();
+    let root = base.join("unused");
+    let original = base.join("key1/key.json");
+    let bytes = std::fs::read(&original).unwrap();
+    let mut mismatch: Value = serde_json::from_slice(&bytes).unwrap();
+    mismatch["secret"] = json!("broken");
+    for case in [
+        "mode",
+        "symlink",
+        "hardlink",
+        "truncated",
+        "secret",
+        "newer",
+    ] {
+        let identity = base.join(case);
+        state::directory(&identity).unwrap();
+        let path = identity.join("key.json");
+        match case {
+            "mode" => {
+                std::fs::copy(&original, &path).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+            }
+            "symlink" => symlink(&original, &path).unwrap(),
+            "hardlink" => std::fs::hard_link(&original, &path).unwrap(),
+            "truncated" => files::write(&path, b"{", false).unwrap(),
+            "secret" => save(&path, &mismatch, false).unwrap(),
+            "newer" => save(&path, &json!({"format":2}), false).unwrap(),
+            _ => unreachable!(),
+        }
+        let error = run(
+            &root,
+            &Command::Join {
+                identity,
+                roster: n.roster.clone(),
+                authority_key: n.key.clone(),
+            },
+        )
+        .unwrap_err();
+        if case == "newer" {
+            assert_eq!(error.code(), "newer_format");
+        } else {
+            assert!(
+                matches!(&error,Error::Input{input,..} if input.field()=="--identity"),
+                "{case}: {error:?}"
+            );
+        }
+        assert!(!root.exists());
+    }
+}
