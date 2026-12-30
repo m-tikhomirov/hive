@@ -821,6 +821,7 @@ fn refused_rotation(n: &Network, roster: &std::path::Path) {
         (Some(unrelated.clone()), "invalid_path"),
         (Some(empty.clone()), "invalid_path"),
         (Some(identity.join("missing")), "invalid_path"),
+        (Some(identity.join("rotate/key.json")), "invalid_path"),
         (Some(link), "invalid_path"),
         (Some(other), "invalid_value"),
     ] {
@@ -846,5 +847,28 @@ fn refused_rotation(n: &Network, roster: &std::path::Path) {
     assert_eq!(e.code(), "invalid_path");
     for path in [empty, unrelated] {
         assert!(std::fs::read_dir(path).unwrap().next().is_none());
+    }
+}
+
+#[test]
+#[cfg(feature = "comb")]
+fn export_comb_checks_selected_bridge_before_entering_state() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = test_directory();
+    let cwd = dir.path().canonicalize().unwrap();
+    let state = cwd.join("absent");
+    let path = cwd.join("bridge.json");
+    let cmd = Command::ExportComb {
+        knowledge_root: cwd.clone(),
+        credential_file: path.clone(),
+    };
+    for mode in [None, Some(0o644), Some(0o600)] {
+        if let Some(mode) = mode {
+            std::fs::write(&path, b"{}").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let err = run(&state, &cmd).unwrap_err();
+        assert!(matches!(err, Error::Input { .. }), "{err:?}");
+        assert!(!state.exists());
     }
 }

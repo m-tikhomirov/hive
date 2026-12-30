@@ -73,6 +73,7 @@ fn agent(a: &Value, target: &Id) -> bool {
             .as_str()
             .and_then(crate::runtime::domain::AgentState::parse)
             .is_some()
+        && a["sandbox"].is_string()
         && serde_json::from_value::<Sandbox>(a["sandbox"].clone()).is_ok()
         && ["role", "name"]
             .iter()
@@ -119,8 +120,11 @@ fn events(page: &Value, target: &Id, after: Option<u64>, before: Option<u64>, li
             )
             || !event["execution_id"].is_null()
             || event["agent_id"] != target.to_string()
-            || !event["timestamp"].is_number()
-            || !event["type"].is_string()
+            || !event["timestamp"].is_i64()
+            || event["type"]
+                .as_str()
+                .and_then(crate::runtime::domain::EventKind::parse)
+                .is_none()
         {
             return false;
         }
@@ -399,6 +403,11 @@ fn peer_pages_have_consistent_pruning_and_make_progress() {
     back["older"] = json!(13);
     back["events"] = json!([{"agent_id":target,"execution_id":null,"timestamp":1,"type":"turn_started","seq":13,"data":{}}]);
     assert!(events(&back, &target, None, Some(20), 1));
+    for (key, value) in [("timestamp", json!(1.5)), ("type", json!("not_an_event"))] {
+        let mut bad = back.clone();
+        bad["events"][0][key] = value;
+        assert!(!events(&bad, &target, None, Some(20), 1));
+    }
     back["pruned_through"] = json!(13);
     assert!(!events(&back, &target, None, Some(20), 1));
 }

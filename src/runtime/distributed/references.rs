@@ -16,6 +16,21 @@ pub(super) fn invalid_identity(field: &str, kind: &str) -> crate::error::Error {
     Op::Control.error(hive_input::Code::InvalidValue, field, expected)
 }
 
+fn identity_fields(op: &str) -> &'static [(&'static str, &'static str)] {
+    match op {
+        "spawn" => &[("from_agent", "a")],
+        "approvals" => &[("agent", "a")],
+        "approval" | "respond" => &[("approval_id", "p")],
+        "message_result" => &[("message_id", "m")],
+        "tree" => &[("root", "a")],
+        "agents" => &[("parent", "a")],
+        "output" => &[("id", "f")],
+        "send" | "terminate" | "complete" | "stop" | "resume" | "interrupt" | "purge"
+        | "status" | "read" | "messages" | "live" | "attach" | "set_name" | "set_options"
+        | "set_auth" => &[("target", "a")],
+        _ => &[],
+    }
+}
 impl Scope<'_> {
     pub(in crate::runtime) fn turn(&self, execution: &str, native: &str) -> Result<Option<String>> {
         let serial = self
@@ -139,29 +154,14 @@ impl Scope<'_> {
             && let Some(items) = fields.get_mut("operations").and_then(Value::as_array_mut)
         {
             for (i, item) in items.iter_mut().enumerate() {
-                if item["op"] == "batch" {
-                    return Err(invalid());
+                if !matches!(item["op"].as_str(), Some("spawn" | "send" | "terminate")) {
+                    continue; // the batch header validator owns unsupported operations
                 }
                 self.input(item, agent)
                     .map_err(|e| crate::runtime::api::batch::at_index(e, i))?;
             }
         }
-        for (field, kind) in [
-            ("target", "a"),
-            ("from_agent", "a"),
-            ("agent", "a"),
-            ("root", "a"),
-            ("parent", "a"),
-            ("message_id", "m"),
-            ("approval_id", "p"),
-            ("id", "f"),
-        ] {
-            if field == "id" && op != "output"
-                || field == "agent" && op != "approvals"
-                || field == "root" && op != "tree"
-            {
-                continue;
-            }
+        for &(field, kind) in identity_fields(&op) {
             let Some(Value::String(text)) = fields.get_mut(field) else {
                 continue;
             };

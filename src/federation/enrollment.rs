@@ -233,14 +233,7 @@ fn selected_roster(command: &'static str, roster: &Path) -> Result<Signed> {
             bad().with_source(e)
         }
     })?;
-    let payload = super::binary(&signed.payload).map_err(|e| bad().with_source(e))?;
-    let _: Roster = super::parse_record(&payload).map_err(|e| {
-        if e.code() == "newer_format" {
-            e
-        } else {
-            bad().with_source(e)
-        }
-    })?;
+    super::binary(&signed.payload).map_err(|e| bad().with_source(e))?;
     if super::binary(&signed.signature)
         .map_err(|e| bad().with_source(e))?
         .len()
@@ -249,6 +242,40 @@ fn selected_roster(command: &'static str, roster: &Path) -> Result<Signed> {
         return Err(bad());
     }
     Ok(signed)
+}
+
+fn verify_selected(signed: &Signed, key: &str, command: &'static str) -> Result<Roster> {
+    let payload = signed.authenticate(key).map_err(|e| {
+        if command == "federation join" {
+            input(
+                command,
+                "--authority-key",
+                Code::InvalidValue,
+                "the verified authority key matching the signed roster",
+            )
+        } else {
+            input(
+                command,
+                "--roster",
+                Code::InvalidFile,
+                "a roster signed by the enrolled authority",
+            )
+        }
+        .with_source(e)
+    })?;
+    Signed::authenticated_roster(&payload).map_err(|e| {
+        if e.code() == "newer_format" {
+            e
+        } else {
+            input(
+                command,
+                "--roster",
+                Code::InvalidFile,
+                "a valid signed roster from federation roster",
+            )
+            .with_source(e)
+        }
+    })
 }
 
 fn bad_identity() -> Error {
@@ -274,15 +301,7 @@ fn join_identity(root: &Path, dir: &Path) -> Result<(PathBuf, PathBuf)> {
 }
 fn join(root: &Path, dir: &Path, roster: &Path, authority: &str) -> Result<Value> {
     let signed = selected_roster("federation join", roster)?;
-    let list = signed.verify(authority).map_err(|e| {
-        input(
-            "federation join",
-            "--authority-key",
-            Code::InvalidValue,
-            "the verified key of the authority that signed this roster",
-        )
-        .with_source(e)
-    })?;
+    let list = verify_selected(&signed, authority, "federation join")?;
     let (directory, path) = join_identity(root, dir)?;
     let key: Key = load(&path)?;
     let me = list
@@ -579,6 +598,31 @@ fn inspect_enrolled(root: &Path, path: &Path) -> Result<Anchor> {
     tx.commit().runtime()?;
     Ok(anchor)
 }
+#[cfg(feature = "comb")]
+use comb_protocol::service::auth::Connection as Bridge;
+
+#[cfg(feature = "comb")]
+fn selected_bridge(file: &Path) -> Result<Bridge> {
+    use std::error::Error as _;
+    Bridge::read(file).map_err(|e| {
+        if e.code == comb_protocol::error::ErrorCode::NewerFormat {
+            return crate::compatibility::newer().with_source(e);
+        }
+        if let Some(io) = e.source().and_then(|c| c.downcast_ref::<std::io::Error>())
+            && !crate::os::input_path_error(io)
+            && io.kind() != std::io::ErrorKind::InvalidData
+        {
+            return Error::state_io("Cannot safely access Hive state.").with_source(e);
+        }
+        input(
+            "federation export-comb",
+            "--credential-file",
+            Code::InvalidFile,
+            "a private Comb bridge connection file for this knowledge root",
+        )
+        .with_source(e)
+    })
+}
 pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
     if matches!(cmd, Command::Doctor) {
         return nodes(root);
@@ -591,6 +635,13 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
     {
         return join(root, identity, roster, authority_key);
     }
+    #[cfg(feature = "comb")]
+    let bridge = match cmd {
+        Command::ExportComb {
+            credential_file, ..
+        } => Some(selected_bridge(credential_file)?),
+        _ => None,
+    };
     if !enrollment_present(root)? && inspect(root)?.is_none() {
         return Err(Error::unsupported_operation(
             "This installation is not enrolled. Run hivectl federation join before managing membership.",
@@ -628,6 +679,23 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
     let _identity = exclusive(&binding.directory)?;
     let mut anchor = read(root)?;
     anchor.validate(root, &db)?;
+    if binding != anchor.binding {
+        return Err(damaged());
+    }
+    #[cfg(feature = "comb")]
+    if let Command::ExportComb {
+        knowledge_root,
+        credential_file,
+    } = cmd
+    {
+        return export_comb(
+            &db,
+            &binding,
+            &mut anchor,
+            knowledge_root,
+            (credential_file, bridge.ok_or_else(invalid)?),
+        );
+    }
     edit_enrollment(root, &db, cmd, &binding, &mut anchor)
 }
 fn edit_enrollment(
@@ -638,13 +706,6 @@ fn edit_enrollment(
     anchor: &mut Anchor,
 ) -> Result<Value> {
     match cmd {
-        #[cfg(feature = "comb")]
-        Command::ExportComb {
-            knowledge_root,
-            credential_file,
-        } => {
-            return export_comb(db, binding, anchor, knowledge_root, credential_file);
-        }
         Command::RetireComb { comb_id } => {
             let tx = db.unchecked_transaction().runtime()?;
             if tx
@@ -730,7 +791,7 @@ fn rotation_path(binding: &Binding, dir: &Path) -> Result<PathBuf> {
         || path
             .join("enrollment.json")
             .try_exists()
-            .map_err(Error::state_io_from)?
+            .map_err(|e| super::path_error(e, bad))?
     {
         return Err(bad());
     }
@@ -770,15 +831,7 @@ fn refresh(
     new_key: Option<&Path>,
 ) -> Result<()> {
     let signed = selected_roster("federation refresh", roster)?;
-    let updated = signed.verify(&binding.authority).map_err(|e| {
-        input(
-            "federation refresh",
-            "--roster",
-            Code::InvalidFile,
-            "a roster signed by the enrolled authority",
-        )
-        .with_source(e)
-    })?;
+    let updated = verify_selected(&signed, &binding.authority, "federation refresh")?;
     let old = anchor.roster()?;
     if updated.federation == old.federation
         && (updated.revision < old.revision
@@ -848,9 +901,9 @@ fn export_comb(
     binding: &Binding,
     anchor: &mut Anchor,
     knowledge_root: &Path,
-    credential_file: &Path,
+    (credential_file, connection): (&Path, Bridge),
 ) -> Result<Value> {
-    use comb_protocol::service::{auth::Connection as Bridge, export::Binding as Record};
+    use comb_protocol::service::export::Binding as Record;
     if anchor.fenced || anchor.paused || anchor.roster()?.member(binding.slot)?.operator {
         return Err(denied());
     }
@@ -866,7 +919,6 @@ fn export_comb(
     {
         return Err(denied());
     }
-    let connection = Bridge::read(credential_file).map_err(|e| denied().with_source(e))?;
     let store = connection.credential.comb_id;
     let name = String::from_utf8(encode(&store)?).map_err(|e| invalid().with_source(e))?;
     let prior = registered_comb(db, &name)?;

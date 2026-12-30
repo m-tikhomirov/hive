@@ -1092,3 +1092,53 @@ fn check_remote_status_input(f: &Harness, agent: &str) {
         assert!(!value.to_string().contains(target));
     }
 }
+
+#[test]
+fn bare_authority_identity_and_roster_paths_use_the_calling_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir_in("/tmp").unwrap();
+    let home = temp.path();
+    let exec = |args: &[&str]| {
+        support::command(cli_binary())
+            .current_dir(home)
+            .arg("federation")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for name in ["keys", "public"] {
+        let path = home.join(name);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(
+            &path,
+            std::fs::Permissions::from_mode(if name == "keys" { 0o700 } else { 0o777 }),
+        )
+        .unwrap();
+    }
+    for args in [
+        &["init", "--authority", "membership"][..],
+        &["keygen", "--identity", "keys"],
+        &[
+            "roster",
+            "--authority",
+            "membership",
+            "--out",
+            "signed.json",
+        ],
+    ] {
+        let out = exec(args);
+        assert!(out.status.success(), "{out:?}");
+    }
+    for path in [
+        "absent/sub/signed.json",
+        "signed.json",
+        "signed.json/other",
+        "public/signed.json",
+    ] {
+        let out = exec(&["roster", "--authority", "membership", "--out", path]);
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(2), "{reply}");
+        assert_eq!(reply["error"]["field"], "--out");
+    }
+    assert!(!home.join("absent").exists());
+}

@@ -26,6 +26,8 @@ fn remote_spawn_fields(request: &RequestEnvelope, args: &api::SpawnArgs) -> Resu
             ));
         }
     }
+    request.remote_enum(Op::Spawn, "sandbox", "a sandbox mode string")?;
+    request.remote_enum(Op::Spawn, "lifetime", "the string independent")?;
     if !args.lifetime.is_missing() && args.lifetime.copied() != Some(Lifetime::Independent) {
         return Err(Op::Spawn.error(
             Code::InvalidValue,
@@ -248,6 +250,7 @@ impl Origin {
             Request::Respond(a) if id.kind == Kind::Approval => {
                 request
                     .remote_fields(Op::Control, &["approval_id", "action", "content", "reason"])?;
+                request.remote_enum(Op::Control, "action", "an approval action string")?;
                 crate::runtime::core::approvals::check_response(a)?;
                 Change::Respond { args: a.clone() }
             }
@@ -665,4 +668,20 @@ fn apply_and_seal_require_the_original_request_identity() {
     .request;
     assert!(answer(2).view(&op, 2, &request).is_err());
     answer(1).view(&op, 2, &request).unwrap();
+}
+
+#[test]
+fn object_shaped_remote_spawn_enums_are_not_strings() {
+    for (field, unit) in [("sandbox", "full-access"), ("lifetime", "independent")] {
+        let envelope = RequestEnvelope::new(
+            json!({"op":"spawn","role":"worker","node":"peer","project":"example","body":"text",(field):{(unit):null}}),
+        );
+        let Request::Spawn(args) = &envelope.request else {
+            panic!("spawn")
+        };
+        assert!(matches!(
+            remote_spawn_fields(&envelope, args),
+            Err(Error::Input { .. })
+        ));
+    }
 }

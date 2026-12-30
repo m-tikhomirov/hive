@@ -219,6 +219,9 @@ fn framed(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 impl Signed {
     pub fn verify(&self, key: &str) -> Result<Roster> {
+        Self::authenticated_roster(&self.authenticate(key)?)
+    }
+    pub(super) fn authenticate(&self, key: &str) -> Result<Vec<u8>> {
         if self.format != 1 {
             return Err(damaged());
         }
@@ -226,7 +229,10 @@ impl Signed {
         signature::UnparsedPublicKey::new(&signature::ED25519, binary(key)?)
             .verify(&framed(&payload)?, &binary(&self.signature)?)
             .map_err(|_| damaged())?;
-        let roster: Roster = parse_record(&payload)?;
+        Ok(payload)
+    }
+    pub(super) fn authenticated_roster(payload: &[u8]) -> Result<Roster> {
+        let roster: Roster = parse_record(payload)?;
         roster.validate()?;
         Ok(roster)
     }
@@ -456,21 +462,6 @@ impl Command {
                 knowledge_root,
                 credential_file,
             } => return comb_paths(knowledge_root, credential_file),
-            Self::Roster { out, .. } => {
-                let bad = || {
-                    input(
-                        "federation roster",
-                        "--out",
-                        Code::InvalidPath,
-                        "a new file in an existing private directory",
-                    )
-                };
-                match out.symlink_metadata() {
-                    Ok(_) => return Err(bad()),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                    Err(e) => return Err(super::path_error(e, bad)),
-                }
-            }
             Self::Admit {
                 address,
                 certificate,
@@ -528,11 +519,56 @@ impl Command {
     }
 }
 
+fn destination(path: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let bad = || {
+        input(
+            "federation roster",
+            "--out",
+            Code::InvalidPath,
+            "a new file in an existing private directory",
+        )
+    };
+    let path = std::path::absolute(path).map_err(|e| super::path_error(e, bad))?;
+    let parent = path.parent().ok_or_else(bad)?;
+    let meta = parent
+        .symlink_metadata()
+        .map_err(|e| super::path_error(e, bad))?;
+    if !meta.is_dir()
+        || !hive_setup_support::directories::owned(
+            meta.uid(),
+            meta.mode(),
+            crate::os::effective_uid(),
+        )
+    {
+        return Err(bad());
+    }
+    match path.symlink_metadata() {
+        Ok(_) => Err(bad()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(path),
+        Err(e) => Err(super::path_error(e, bad)),
+    }
+}
+
+fn new_directory(dir: &Path, command: &'static str, field: &'static str) -> Result<PathBuf> {
+    std::path::absolute(dir).map_err(|e| {
+        super::path_error(e, || {
+            input(
+                command,
+                field,
+                Code::InvalidPath,
+                "a new or empty private directory",
+            )
+        })
+    })
+}
+
 pub(super) fn command(root: &Path, cmd: &Command) -> Result<Value> {
     cmd.validate()?;
     match cmd {
         Command::Init { authority: dir } => {
-            let _guard = super::prepare_private(dir, "federation init", "--authority")?;
+            let dir = new_directory(dir, "federation init", "--authority")?;
+            let _guard = super::prepare_private(&dir, "federation init", "--authority")?;
             let path = dir.join("authority.json");
             if path.try_exists().map_err(super::Error::state_io_from)? {
                 return Err(invalid());
@@ -561,9 +597,10 @@ pub(super) fn command(root: &Path, cmd: &Command) -> Result<Value> {
             authority: dir,
             out,
         } => {
+            let out = destination(out)?;
             let (_guard, path) = authority(cmd, dir)?;
             let ledger: Ledger = load(&path)?;
-            save(out, &ledger.sign()?, false)?;
+            save(&out, &ledger.sign()?, false)?;
             Ok(json!({"federation":ledger.roster.federation,"revision":ledger.roster.revision}))
         }
         Command::Admit { authority: dir, .. }
@@ -575,7 +612,9 @@ pub(super) fn command(root: &Path, cmd: &Command) -> Result<Value> {
             ledger.change(cmd)?;
             ledger.commit(&path, true)
         }
-        Command::Keygen { identity } => enrollment::keygen(identity),
+        Command::Keygen { identity } => {
+            enrollment::keygen(&new_directory(identity, "federation keygen", "--identity")?)
+        }
         _ => enrollment::manage(root, cmd),
     }
 }
@@ -622,5 +661,24 @@ fn federation_roster_contract() {
     crate::compatibility::contract(
         "v3/federation_roster.json",
         &(roster, record, B64.encode(framed(&payload).unwrap())),
+    );
+}
+
+#[test]
+fn unauthenticated_payload_cannot_claim_a_newer_format() {
+    let pair = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
+    let pair = Ed25519KeyPair::from_pkcs8(pair.as_ref()).unwrap();
+    let key = B64.encode(pair.public_key().as_ref());
+    let bytes = br#"{"format":2}"#;
+    let mut signed = Signed {
+        format: 1,
+        payload: B64.encode(bytes),
+        signature: B64.encode([0; 64]),
+    };
+    assert!(signed.authenticate(&key).is_err());
+    signed.signature = B64.encode(pair.sign(&framed(bytes).unwrap()).as_ref());
+    let authenticated = signed.authenticate(&key).unwrap();
+    assert!(
+        matches!(Signed::authenticated_roster(&authenticated),Err(e) if e.code()=="newer_format")
     );
 }

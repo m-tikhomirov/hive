@@ -303,3 +303,16 @@ fn enrollment_requires_unambiguous_id_fields_and_one_control_request_key() {
         );
     }
 }
+
+#[test]
+fn batch_members_translate_only_identity_fields_for_their_operation() {
+    let (_tmp, db) = db();
+    let scope = Scope::read(&db).unwrap();
+    for operation in ["send", "terminate", "spawn"] {
+        for key in ["approval_id", "parent", "message_id", "root", "agent", "id"] {
+            let mut raw = json!({"op":"batch","operations":[{"op":operation,(key):"PRIVATE"}]});
+            scope.input(&mut raw, false).unwrap();
+            assert_eq!(raw["operations"][0][key], "PRIVATE");
+        }
+    }
+}

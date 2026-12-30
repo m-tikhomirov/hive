@@ -105,6 +105,21 @@ impl RequestEnvelope {
         self.control_protocol = protocol;
         self
     }
+    pub(in crate::runtime) fn remote_enum(
+        &self,
+        context: super::InputContext,
+        key: &str,
+        expected: &str,
+    ) -> Result<()> {
+        if self.raw.get(key).is_some_and(|v| !v.is_string()) {
+            return Err(context.error(
+                hive_input::Code::InvalidValue,
+                &format!("/{key}"),
+                expected,
+            ));
+        }
+        Ok(())
+    }
     /// Called on a fresh remote request only, after replay resolution.
     pub(in crate::runtime) fn remote_fields(
         &self,

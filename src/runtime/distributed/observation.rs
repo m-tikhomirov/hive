@@ -251,6 +251,31 @@ fn expired() -> Error {
     Error::result_expired("Compaction expired this message's retained output.")
 }
 impl Scope<'_> {
+    fn require_issuer(&self, id: &Id, field: &str, history: bool) -> Result<()> {
+        if self.member(id.issuer)? {
+            return Ok(());
+        }
+        let issued = self
+            .db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM dh_streams WHERE peer=?1)",
+                [id.issuer],
+                |row| row.get::<_, bool>(0),
+            )
+            .runtime()?;
+        if history && issued {
+            return Ok(());
+        }
+        Err(Op::Control.error(
+            hive_input::Code::InvalidValue,
+            field,
+            if history {
+                "an agent ID from a current or former member of this federation"
+            } else {
+                "an artifact ID from an active member of this federation"
+            },
+        ))
+    }
     fn action(&self, caller: &Caller, request: &Request) -> Result<Action> {
         let value = match request {
             Request::Send(a) => a.target.as_str(),
@@ -280,6 +305,7 @@ impl Scope<'_> {
         match request {
             Request::Send(_) if id.kind == Kind::Agent => Ok(Action::Send(id)),
             Request::Messages(a) if id.kind == Kind::Agent => {
+                self.require_issuer(&id, field, true)?;
                 let before = crate::runtime::api::pagination::before(&a.before)
                     .map_err(|e| e.for_request(request))?
                     .unwrap_or(i64::MAX as u64);
@@ -303,6 +329,7 @@ impl Scope<'_> {
                 .map(Action::History)
             }
             Request::Output(a) if id.kind == Kind::Artifact && caller.is_human() => {
+                self.require_issuer(&id, field, false)?;
                 Ok(Action::Range(
                     id,
                     number(&a.offset, 0, "/offset").map_err(|e| e.for_request(request))?,

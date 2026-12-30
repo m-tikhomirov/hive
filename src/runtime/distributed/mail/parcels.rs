@@ -38,6 +38,8 @@ impl Send {
             let Request::Send(args) = &self.request.request else {
                 return Err(invalid());
             };
+            self.request
+                .remote_enum(Op::Send, "mode", "the string next-turn")?;
             if !matches!(args.delivery_mode()?, None | Some(DeliveryMode::NextTurn)) {
                 return Err(Op::Send.error(
                     hive_input::Code::ConflictingArguments,
