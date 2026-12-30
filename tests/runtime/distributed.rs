@@ -1115,22 +1115,45 @@ fn bare_authority_identity_and_roster_paths_use_the_calling_directory() {
         )
         .unwrap();
     }
-    for args in [
-        &["init", "--authority", "membership"][..],
-        &["keygen", "--identity", "keys"],
-        &[
-            "roster",
-            "--authority",
-            "membership",
-            "--out",
-            "signed.json",
-        ],
-    ] {
+    let run = |args: &[&str]| -> Value {
         let out = exec(args);
         assert!(out.status.success(), "{out:?}");
-    }
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    run(&["init", "--authority", "membership"]);
+    let key = run(&["keygen", "--identity", "keys"]);
+    run(&[
+        "admit",
+        "--authority",
+        "membership",
+        "--alias",
+        "peer",
+        "--address",
+        "127.0.0.1:8123",
+        "--certificate",
+        key["certificate"].as_str().unwrap(),
+    ]);
+    run(&[
+        "update",
+        "--authority",
+        "membership",
+        "--slot",
+        "1",
+        "--alias",
+        "renamed",
+    ]);
+    run(&["retire", "--authority", "membership", "--slot", "1"]);
+    run(&[
+        "roster",
+        "--authority",
+        "membership",
+        "--out",
+        "signed.json",
+    ]);
     for path in [
         "absent/sub/signed.json",
+        "absent/",
+        "absent/.",
         "signed.json",
         "signed.json/other",
         "public/signed.json",

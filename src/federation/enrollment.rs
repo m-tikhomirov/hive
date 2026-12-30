@@ -603,25 +603,31 @@ use comb_protocol::service::auth::Connection as Bridge;
 
 #[cfg(feature = "comb")]
 fn selected_bridge(file: &Path) -> Result<Bridge> {
+    Bridge::read(file).map_err(bridge_error)
+}
+#[cfg(feature = "comb")]
+fn bridge_error(e: comb_protocol::Error) -> Error {
     use std::error::Error as _;
-    Bridge::read(file).map_err(|e| {
-        if e.code == comb_protocol::error::ErrorCode::NewerFormat {
-            return crate::compatibility::newer().with_source(e);
+    if e.code == comb_protocol::ErrorCode::NewerFormat {
+        return crate::compatibility::newer().with_source(e);
+    }
+    let mut source = e.source();
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            if !crate::os::input_path_error(io) && io.kind() != std::io::ErrorKind::InvalidData {
+                return Error::state_io("Cannot safely access Hive state.").with_source(e);
+            }
+            break;
         }
-        if let Some(io) = e.source().and_then(|c| c.downcast_ref::<std::io::Error>())
-            && !crate::os::input_path_error(io)
-            && io.kind() != std::io::ErrorKind::InvalidData
-        {
-            return Error::state_io("Cannot safely access Hive state.").with_source(e);
-        }
-        input(
-            "federation export-comb",
-            "--credential-file",
-            Code::InvalidFile,
-            "a private Comb bridge connection file for this knowledge root",
-        )
-        .with_source(e)
-    })
+        source = cause.source();
+    }
+    input(
+        "federation export-comb",
+        "--credential-file",
+        Code::InvalidFile,
+        "a private Comb bridge connection file for this knowledge root",
+    )
+    .with_source(e)
 }
 pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
     if matches!(cmd, Command::Doctor) {
@@ -633,7 +639,12 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
         authority_key,
     } = cmd
     {
-        return join(root, identity, roster, authority_key);
+        return join(
+            root,
+            &super::directory_argument(identity, bad_identity)?,
+            roster,
+            authority_key,
+        );
     }
     #[cfg(feature = "comb")]
     let bridge = match cmd {
@@ -785,6 +796,7 @@ fn key_argument(code: Code) -> Error {
 }
 fn rotation_path(binding: &Binding, dir: &Path) -> Result<PathBuf> {
     let bad = || key_argument(Code::InvalidPath);
+    let dir = super::directory_argument(dir, bad)?;
     let path = dir.canonicalize().map_err(|e| super::path_error(e, bad))?;
     if path == binding.directory
         || !path.starts_with(&binding.directory)
@@ -796,7 +808,7 @@ fn rotation_path(binding: &Binding, dir: &Path) -> Result<PathBuf> {
         return Err(bad());
     }
     for (name, folder) in [
-        (dir.to_owned(), true),
+        (dir.clone(), true),
         (dir.join("key.json"), false),
         (dir.join("lock"), false),
     ] {
@@ -1141,4 +1153,18 @@ fn federation_identity_contract() {
         },
     };
     crate::compatibility::contract("v3/federation_identity.json", &(binding, record));
+}
+
+#[cfg(all(test, feature = "comb"))]
+#[test]
+fn bridge_selection_preserves_wrapped_open_failures() {
+    for (errno, code) in [
+        (libc::EMFILE, "state_io"),
+        (libc::ENFILE, "state_io"),
+        (libc::EIO, "state_io"),
+        (libc::ENOENT, "invalid_file"),
+    ] {
+        let error = comb_protocol::Error::opening_file(std::io::Error::from_raw_os_error(errno));
+        assert_eq!(bridge_error(error).code(), code);
+    }
 }

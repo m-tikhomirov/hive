@@ -79,6 +79,12 @@ fn parse_record<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 // This marker is durable before even a temporary copy of any secret exists.
 // Attachment walks check it on the open directory, also before enrollment.
 pub(crate) const PRIVATE_MARKER: &str = ".hive-federation-private";
+// A trailing slash or /. can make symlink_metadata follow a directory link.
+// Remove those components without resolving the selected entry or folding "..".
+fn directory_argument(dir: &Path, bad: impl FnOnce() -> Error) -> Result<PathBuf> {
+    let absolute = std::path::absolute(dir).map_err(|e| path_error(e, bad))?;
+    Ok(absolute.components().collect())
+}
 fn path_error(e: std::io::Error, bad: impl FnOnce() -> Error) -> Error {
     if crate::os::input_path_error(&e) {
         bad().with_source(e)

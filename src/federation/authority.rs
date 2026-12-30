@@ -383,9 +383,10 @@ fn authority(cmd: &Command, dir: &Path) -> Result<(Lock, PathBuf)> {
             "the private authority directory created by federation init",
         )
     };
+    let dir = super::directory_argument(dir, bad)?;
     let path = dir.join("authority.json");
     for (name, folder) in [
-        (dir.to_owned(), true),
+        (dir.clone(), true),
         (path.clone(), false),
         (dir.join("lock"), false),
     ] {
@@ -529,6 +530,15 @@ fn destination(path: &Path) -> Result<PathBuf> {
             "a new file in an existing private directory",
         )
     };
+    if matches!(
+        path.as_os_str()
+            .as_encoded_bytes()
+            .rsplit(|b| *b == b'/')
+            .next(),
+        None | Some(b"" | b"." | b"..")
+    ) {
+        return Err(bad());
+    }
     let path = std::path::absolute(path).map_err(|e| super::path_error(e, bad))?;
     let parent = path.parent().ok_or_else(bad)?;
     let meta = parent
@@ -551,15 +561,13 @@ fn destination(path: &Path) -> Result<PathBuf> {
 }
 
 fn new_directory(dir: &Path, command: &'static str, field: &'static str) -> Result<PathBuf> {
-    std::path::absolute(dir).map_err(|e| {
-        super::path_error(e, || {
-            input(
-                command,
-                field,
-                Code::InvalidPath,
-                "a new or empty private directory",
-            )
-        })
+    super::directory_argument(dir, || {
+        input(
+            command,
+            field,
+            Code::InvalidPath,
+            "a new or empty private directory",
+        )
     })
 }
 

@@ -44,7 +44,7 @@ impl Send {
                 return Err(Op::Send.error(
                     hive_input::Code::ConflictingArguments,
                     "/mode",
-                    "next_turn for a remote message",
+                    "next-turn for a remote message",
                 ));
             }
             if !args.delay_seconds.is_missing() {

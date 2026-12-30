@@ -822,6 +822,8 @@ fn refused_rotation(n: &Network, roster: &std::path::Path) {
         (Some(empty.clone()), "invalid_path"),
         (Some(identity.join("missing")), "invalid_path"),
         (Some(identity.join("rotate/key.json")), "invalid_path"),
+        (Some(link.join("")), "invalid_path"),
+        (Some(link.join(".")), "invalid_path"),
         (Some(link), "invalid_path"),
         (Some(other), "invalid_value"),
     ] {
