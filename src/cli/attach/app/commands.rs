@@ -273,8 +273,8 @@ impl App {
         }
         self.actions += 1;
         let id = uuid::Uuid::new_v4().to_string();
-        let remote_id = super::super::client::remote_write(&request).then(|| id.clone());
-        self.in_flight.push((self.actions, remote_id));
+        let remote = super::PendingRemote::new(&id, &self.target, &request);
+        self.in_flight.push((self.actions, remote));
         self.status = format!("{label}…");
         self.commands.push(Command::Write {
             action: self.actions,

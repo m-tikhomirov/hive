@@ -192,3 +192,25 @@ fn unconfirmed_id_survives_a_new_result_in_narrow_views() {
         assert!(shown.contains("interrupt"));
     }
 }
+
+#[test]
+fn pending_remote_diagnostics_keep_action_and_target_together_without_free_text() {
+    let view = "dh1.0723bf3207f7441582cdbb7dcf848cd4.2.a.7";
+    let other = "dh1.0723bf3207f7441582cdbb7dcf848cd4.3.a.8";
+    let mut app = app("running", false);
+    app.target = view.to_owned();
+    app.act("secret", json!({"op":"interrupt","target":view}));
+    app.act("secret", json!({"op":"stop","target":other}));
+    app.act("secret",json!({"op":"respond","action":"accept","approval_id":"dh1.0723bf3207f7441582cdbb7dcf848cd4.2.p.2","content":"secret"}));
+    for ((_, pending), (method, target)) in app.in_flight.iter().zip([
+        ("interrupt", view),
+        ("stop", other),
+        ("respond_accept", view),
+    ]) {
+        let item = pending.as_ref().unwrap();
+        assert_eq!(item.method, method);
+        assert_eq!(item.agent.as_ref().unwrap().to_string(), target);
+        assert!(uuid::Uuid::parse_str(&item.id).is_ok());
+    }
+    app.report_pending();
+}

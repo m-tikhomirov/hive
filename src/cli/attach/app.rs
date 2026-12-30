@@ -144,6 +144,60 @@ impl Default for Mode {
     }
 }
 
+// Retain only the generated key, closed operation name and verified agent
+// identity. A view label can contain user text and must never enter diagnostics.
+struct PendingRemote {
+    id: String,
+    method: &'static str,
+    agent: Option<crate::federation::id::Id>,
+}
+impl PendingRemote {
+    fn new(id: &str, view: &str, request: &Value) -> Option<Self> {
+        use crate::federation::id::{Id, Kind};
+        if !super::client::remote_write(request) {
+            return None;
+        }
+        let method = match request["op"].as_str() {
+            Some("respond") => match request["action"].as_str() {
+                Some("accept") => "respond_accept",
+                Some("decline") => "respond_decline",
+                Some("cancel") => "respond_cancel",
+                _ => "respond",
+            },
+            Some("interrupt") => "interrupt",
+            Some("stop") => "stop",
+            Some("resume") => "resume",
+            Some("terminate") => "terminate",
+            Some("send") => "send",
+            Some("set_auth") => "set_auth",
+            Some("set_name") => "set_name",
+            Some("set_options") => "set_options",
+            Some("complete") => "complete",
+            _ => "view_write",
+        };
+        let agent = request["target"]
+            .as_str()
+            .unwrap_or(view)
+            .parse::<Id>()
+            .ok()
+            .filter(|id| id.kind == Kind::Agent);
+        Some(Self {
+            id: id.to_owned(),
+            method,
+            agent,
+        })
+    }
+    fn report(&self, phase: &'static str) {
+        if let Some(agent) = &self.agent {
+            tracing::warn!(name:"federation.view_write_unconfirmed",request_id=self.id,
+                method=self.method,agent_id=agent.to_string(),phase=phase,decision="reuse_request_id");
+        } else {
+            tracing::warn!(name:"federation.view_write_unconfirmed",request_id=self.id,
+                method=self.method,phase=phase,decision="reuse_request_id");
+        }
+    }
+}
+
 pub(super) struct App {
     target: String,
     pub model: Option<Model>,
@@ -159,7 +213,7 @@ pub(super) struct App {
     /// An open `/model` or `/effort` picker, shown in the card's place.
     picker: Option<Picker>,
     actions: u64,
-    in_flight: Vec<(u64, Option<String>)>,
+    in_flight: Vec<(u64, Option<PendingRemote>)>,
     last_esc: Option<Instant>,
     quit_armed: bool,
     /// Tab cycling through the view commands that match `prefix`: the typed
@@ -371,23 +425,24 @@ impl App {
         }
     }
 
-    // These are only the view's own generated UUIDs. The CLI replays
-    // held diagnostics after it restores the terminal.
-    fn unconfirmed(id: &str, phase: &'static str) {
-        tracing::warn!(name:"federation.view_write_unconfirmed",request_id=id,
-            phase=phase,decision="reuse_request_id");
-    }
-
     pub(super) fn report_pending(&self) {
-        for (_, id) in &self.in_flight {
-            if let Some(id) = id {
-                Self::unconfirmed(id, "view_closed");
+        for (_, item) in &self.in_flight {
+            if let Some(item) = item {
+                item.report("view_closed");
             }
         }
     }
 
     fn done(&mut self, action: u64, label: &str, result: Result<views::CommandReply, Failure>) {
-        self.in_flight.retain(|(pending, _)| *pending != action);
+        if let Some(index) = self
+            .in_flight
+            .iter()
+            .position(|(pending, _)| *pending == action)
+            && let (_, Some(item)) = self.in_flight.swap_remove(index)
+            && result.as_ref().is_err_and(|error| error.retry_id.is_some())
+        {
+            item.report("retry_exhausted");
+        }
         self.status = match result {
             Ok(reply) => match reply.agent_id {
                 Some(id) if label == "spawn" || label == "branch" => {
@@ -396,9 +451,6 @@ impl App {
                 _ => format!("{label}: ok"),
             },
             Err(error) if error.retry_id.is_some() => {
-                if let Some(id) = &error.retry_id {
-                    Self::unconfirmed(id, "retry_exhausted");
-                }
                 if let Some(model) = &mut self.model {
                     model.note(format!("{label} {error}"));
                     "Unconfirmed. See transcript for retry ID.".to_owned()

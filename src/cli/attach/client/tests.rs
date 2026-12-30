@@ -458,3 +458,26 @@ fn remote_controls_and_approvals_retry_only_unconfirmed_writes_with_original_key
     .unwrap_err();
     assert!(local.retry_id.is_none());
 }
+
+#[test]
+fn local_failure_on_retry_cannot_erase_uncertainty() {
+    let request = json!({"op":"interrupt","target":"dh1.0723bf3207f7441582cdbb7dcf848cd4.2.a.7"});
+    for (code, expected) in [
+        (ErrorCode::Database, Some("key")),
+        (ErrorCode::RemoteRefused, None),
+    ] {
+        let mut results = [ErrorCode::DaemonUnavailable, code].into_iter();
+        let error = retry(
+            "key",
+            &request,
+            |_| Outcome::Failed {
+                code: results.next().unwrap(),
+                message: "failure".into(),
+                reply: Value::Null,
+            },
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(error.retry_id.as_deref(), expected);
+    }
+}

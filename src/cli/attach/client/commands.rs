@@ -108,14 +108,27 @@ pub(super) fn retry(
     mut call: impl FnMut(&str) -> Outcome,
     mut wait: impl FnMut(u32),
 ) -> Result<Value, Failure> {
+    use super::ErrorCode;
     let remote = remote_write(request);
     for attempt in 0..RETRY_LIMIT {
         match call(id) {
             Outcome::Ok(reply) => return Ok(reply),
             Outcome::Failed {
-                code: super::ErrorCode::DaemonUnavailable,
+                code: ErrorCode::DaemonUnavailable,
                 ..
             } if remote => wait(attempt),
+            // A retry only occurs after an ambiguous attempt. Local failure
+            // before looking up that attempt is not an owner refusal.
+            Outcome::Failed {
+                code:
+                    ErrorCode::Database
+                    | ErrorCode::StateIo
+                    | ErrorCode::Internal
+                    | ErrorCode::DaemonStopping
+                    | ErrorCode::DaemonBusy
+                    | ErrorCode::DaemonProtocol,
+                ..
+            } if remote && attempt > 0 => return Err(Failure::exhausted(Some(id))),
             Outcome::Failed { code, message, .. } => {
                 return Err(Failure::refused(code, message));
             }
