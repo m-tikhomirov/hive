@@ -321,6 +321,14 @@ fn join_identity(root: &Path, dir: &Path) -> Result<(PathBuf, PathBuf)> {
         return Err(bad_identity());
     }
     state::check_path(dir, true).map_err(|e| super::selected_path(e, bad_identity))?;
+    if let Some(lock) = files::optional_metadata(&dir.join("lock"))
+        .map_err(|e| super::path_error(e, bad_identity))?
+    {
+        state::check_metadata(&lock, false).map_err(|e| super::selected_path(e, bad_identity))?;
+        if lock.mode() & 0o600 != 0o600 {
+            return Err(bad_identity());
+        }
+    }
     Ok((directory, dir.join("key.json")))
 }
 fn join(root: &Path, dir: &Path, roster: &Path, authority: &str) -> Result<Value> {

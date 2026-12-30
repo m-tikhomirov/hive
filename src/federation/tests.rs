@@ -889,6 +889,9 @@ fn unusable_selected_identity_has_a_field_and_never_creates_state() {
         "mode",
         "symlink",
         "hardlink",
+        "lock-mode",
+        "lock-symlink",
+        "lock-read-only",
         "truncated",
         "secret",
         "newer",
@@ -903,6 +906,17 @@ fn unusable_selected_identity_has_a_field_and_never_creates_state() {
             }
             "symlink" => symlink(&original, &path).unwrap(),
             "hardlink" => std::fs::hard_link(&original, &path).unwrap(),
+            "lock-mode" | "lock-read-only" | "lock-symlink" => {
+                files::write(&path, &bytes, false).unwrap();
+                let lock = identity.join("lock");
+                if case == "lock-symlink" {
+                    symlink("missing", lock).unwrap();
+                } else {
+                    files::write(&lock, b"", false).unwrap();
+                    let mode = if case == "lock-mode" { 0o644 } else { 0o400 };
+                    std::fs::set_permissions(lock, std::fs::Permissions::from_mode(mode)).unwrap();
+                }
+            }
             "truncated" => files::write(&path, b"{", false).unwrap(),
             "secret" => save(&path, &mismatch, false).unwrap(),
             "newer" => save(&path, &json!({"format":2}), false).unwrap(),
