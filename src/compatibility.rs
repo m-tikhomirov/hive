@@ -225,35 +225,47 @@ pub const CONTROLLER_EXPORT: Entry = Entry {
         },
     ],
 };
-const fn distributed_format(name: &'static str, fingerprint: &'static str) -> Entry {
+const fn distributed_format(name: &'static str, released: &'static [Released]) -> Entry {
     Entry {
         name,
         current: 1,
         minimum: 1,
         maximum: 1,
-        released: &[Released {
-            product_version: "0.3.0",
-            number: 1,
-            fingerprint,
-        }],
+        released,
     }
 }
 pub const FORMATS: &[Entry] = &[
     distributed_format(
         "federation_authority",
-        "acc98aba357b288daaee9db618dc023ee517e13b8e23b1b93bdf8ebaa9f14317",
+        &[Released {
+            product_version: "0.3.0",
+            number: 1,
+            fingerprint: "acc98aba357b288daaee9db618dc023ee517e13b8e23b1b93bdf8ebaa9f14317",
+        }],
     ),
     distributed_format(
         "federation_roster",
-        "9962524288b601216bf7c7bb6d1eee84be8fa222abb929520a1ab767dfda8d98",
+        &[Released {
+            product_version: "0.3.0",
+            number: 1,
+            fingerprint: "9962524288b601216bf7c7bb6d1eee84be8fa222abb929520a1ab767dfda8d98",
+        }],
     ),
     distributed_format(
         "federation_identity",
-        "36794805198f0c65ac57af2b9dd383c62ca86efb0c72cc32a974d7c25cf73d13",
+        &[Released {
+            product_version: "0.3.0",
+            number: 1,
+            fingerprint: "36794805198f0c65ac57af2b9dd383c62ca86efb0c72cc32a974d7c25cf73d13",
+        }],
     ),
     distributed_format(
         "peer_protocol",
-        "75dddcfdb511596d723769cb750ef82624793013465f2bbd26c1263dcc837205",
+        &[Released {
+            product_version: "0.3.0",
+            number: 1,
+            fingerprint: "75dddcfdb511596d723769cb750ef82624793013465f2bbd26c1263dcc837205",
+        }],
     ),
     STATE,
     COLLECTOR,
