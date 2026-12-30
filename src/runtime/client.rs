@@ -60,10 +60,20 @@ fn request(protocol: u32, id: &str, args: impl Serialize) -> Value {
 
 pub(crate) struct Client<'a> {
     root: &'a Path,
+    response_frame: super::control_frame::Frame,
 }
 impl<'a> Client<'a> {
     pub fn new(root: &'a Path) -> Self {
-        Self { root }
+        Self {
+            root,
+            response_frame: super::control_frame::Frame::Response,
+        }
+    }
+    pub(crate) fn for_remote_follow(root: &'a Path) -> Self {
+        Self {
+            root,
+            response_frame: super::control_frame::Frame::FollowResponse,
+        }
     }
     /// Synchronous commands keep per-I/O socket timeouts and leave success
     /// validation to their operation-specific response reader.
@@ -142,7 +152,7 @@ impl<'a> Client<'a> {
             .set_write_timeout(Some(CLIENT_WRITE_TIMEOUT))
             .map_err(Error::state_io_from)?;
         writeln!(stream, "{body}").map_err(Error::state_io_from)?;
-        let data = super::control_frame::Frame::Response.read(stream)?;
+        let data = self.response_frame.read(stream)?;
         let value = envelope::json(&data)?;
         Ok((data, value))
     }

@@ -200,7 +200,7 @@ fn rows(reply: &Value) -> Vec<Row> {
     let tree: super::views::Tree<'_> = super::views::read(reply);
     tree.agents
         .into_iter()
-        .filter(|row| !row.ended)
+        .filter(|row| !row.ended && !row.remote)
         .filter_map(|row| {
             Some(Row {
                 id: row.id?.to_owned(),

@@ -46,3 +46,11 @@ fn a_nested_multiplexer_is_chosen_by_who_owns_the_terminal() {
         Some(Kind::Zellij)
     );
 }
+
+#[test]
+fn remote_directory_rows_never_start_automatic_panes() {
+    let tree = serde_json::json!({"agents":[{"id":"here"},{"id":"there","remote":true}]});
+    let local = rows(&tree);
+    assert_eq!(local.len(), 1);
+    assert_eq!(local[0].id, "here");
+}

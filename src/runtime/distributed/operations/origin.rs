@@ -207,6 +207,25 @@ impl Origin {
             {
                 Operation::Status { target: id }
             }
+            Request::Attach(a) if id.kind == Kind::Agent => {
+                let after = a
+                    .after
+                    .optional(Op::Attach, "/after", "event cursor")?
+                    .copied();
+                let before = a
+                    .before
+                    .optional(Op::Attach, "/before", "event cursor")?
+                    .copied();
+                if before == Some(0) || before.is_some() && after.is_some() {
+                    return Err(invalid());
+                }
+                Operation::Attach {
+                    target: id,
+                    after,
+                    before,
+                    limit: rows(number(&a.limit, 100, "/limit")?)?,
+                }
+            }
             Request::Read(a) if id.kind == Kind::Agent => Operation::History {
                 target: id,
                 after: crate::convert::capped_i64(number(&a.after, 0, "/after")?),
@@ -257,6 +276,7 @@ fn address(request: &Request) -> Option<&str> {
     match request {
         Request::Status(a) => a.target.as_str(),
         Request::Read(a) => a.target.as_str(),
+        Request::Attach(a) => a.target.as_str(),
         Request::Approvals(a) => a.agent.as_str(),
         Request::Approval(a) => a.approval_id.as_str(),
         Request::Respond(a) => a.approval_id.as_str(),

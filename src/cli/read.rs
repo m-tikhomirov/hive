@@ -88,13 +88,54 @@ enum Failure {
 }
 
 fn follow(root: &Path, args: &Read, output: &mut impl Write) -> Result<Option<Failure>> {
+    let qualified = args
+        .target
+        .parse::<crate::federation::id::Id>()
+        .is_ok_and(|id| id.kind == crate::federation::id::Kind::Agent);
+    use std::io::ErrorKind;
+    let client = if qualified {
+        runtime::client::Client::for_remote_follow(root)
+    } else {
+        runtime::client::Client::new(root)
+    };
     let mut after = args.after.unwrap_or(0);
     loop {
         let request = args.request_after(after);
-        let response = runtime::client(root, &uuid::Uuid::new_v4().to_string(), &request)?;
+        let response = match client.request(&uuid::Uuid::new_v4().to_string(), &request) {
+            Err(e)
+                if qualified
+                    && (matches!(e.code(), "daemon_unavailable" | "daemon_stopping")
+                        || matches!(
+                            e.io_kind(),
+                            Some(
+                                ErrorKind::BrokenPipe
+                                    | ErrorKind::UnexpectedEof
+                                    | ErrorKind::ConnectionAborted
+                                    | ErrorKind::ConnectionReset
+                                    | ErrorKind::NotConnected
+                            )
+                        )) =>
+            {
+                std::thread::sleep(FOLLOW_POLL_INTERVAL);
+                continue;
+            }
+            result => result?,
+        };
         let reply = api::DaemonReply::new(&response)?;
         if let Some(input) = super::remote::input_reply(&reply, &request)? {
             return Ok(Some(Failure::Input(input)));
+        }
+        if qualified
+            && matches!(
+                reply.error_code(),
+                Some(
+                    crate::error::ErrorCode::DaemonUnavailable
+                        | crate::error::ErrorCode::DaemonStopping
+                )
+            )
+        {
+            std::thread::sleep(FOLLOW_POLL_INTERVAL);
+            continue;
         }
         if let Some(code) = reply.error_code() {
             return Ok(Some(Failure::Operational {

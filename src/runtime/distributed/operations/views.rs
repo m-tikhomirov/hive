@@ -39,31 +39,61 @@ impl Scope<'_> {
                     u64::try_from(after).map_err(|e| invalid().with_source(e))?,
                     u64::try_from(limit).map_err(|e| invalid().with_source(e))?,
                 )?);
-                let mut rows = Vec::new();
-                for event in page["events"].as_array().ok_or_else(invalid)? {
-                    let kind = event["type"].as_str().ok_or_else(invalid)?;
-                    let mut data = json!({});
-                    if kind == "assistant_message" {
-                        if let Some(text)=event["data"]["text"].as_str() && self.db.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM dh_history_outputs WHERE agent=?1 AND event=?2 AND artifact IS NULL)",
-                            params![agent.id,event["seq"].as_i64()],|r|r.get::<_,bool>(0)).runtime()? {
-                            data=json!({"text":text});
-                        }
-                        else if output && let Some((artifact,bytes))=self.db.query_row("SELECT h.artifact,a.bytes FROM dh_history_outputs h JOIN artifacts a ON a.id=h.artifact
-                            WHERE h.agent=?1 AND h.event=?2",params![agent.id,event["seq"].as_i64()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).optional().runtime()? {
-                            data=json!({"artifact":{"id":self.qualified(&artifact,"f")?,"bytes":bytes}});
-                        }
-                    }
-                    if kind == "turn_finished"
-                        && let Some(status) = event["data"]["status"].as_str().filter(|s| {
-                            matches!(*s, "completed" | "failed" | "interrupted" | "uncertain")
-                        })
-                    {
-                        data = json!({"status":status});
-                    }
-                    rows.push(json!({"agent_id":target,"seq":event["seq"],"timestamp":event["timestamp"],"execution_id":null,"type":kind,"data":data}));
+                self.history_page(&target, &agent, &page, output, false)?
+            }
+            Operation::Attach {
+                target,
+                after,
+                before,
+                limit,
+            } => {
+                if !(1..=200).contains(&limit)
+                    || before == Some(0)
+                    || before.is_some() && after.is_some()
+                {
+                    return Err(denied());
                 }
-                json!({"events":rows,"cursor":page["cursor"],"pruned_through":page["pruned_through"],"history_expired":page["history_expired"]})
+                let agent = self.target(q, peer, &target)?;
+                self.allowed(policy, peer, &agent, Permission::History)?;
+                self.allowed(policy, peer, &agent, Permission::Status)?;
+                let page = match (before, after) {
+                    (Some(before), _) => {
+                        crate::api::value(q.events_before(&agent.id, before, limit)?)
+                    }
+                    (None, Some(after)) => crate::api::value(q.events(&agent.id, after, limit)?),
+                    (None, None) => crate::api::value(q.events(
+                        &agent.id,
+                        q.tail_after(&agent.id, limit)?,
+                        limit,
+                    )?),
+                };
+                let output = self
+                    .allowed(policy, peer, &agent, Permission::Output)
+                    .is_ok();
+                let events = self.history_page(&target, &agent, &page, output, before.is_some())?;
+                let approval = if self
+                    .allowed(policy, peer, &agent, Permission::Approvals)
+                    .is_ok()
+                {
+                    self.db.query_row(
+                        "SELECT p.serial FROM approvals a JOIN dh_ids p ON p.local=a.id AND p.kind='p' AND p.issuer=?1
+                         WHERE a.agent=?2 AND a.state='pending'",params![self.slot,agent.id],|r|r.get::<_,i64>(0)
+                    ).optional().runtime()?.map(|serial|self.id(self.slot,Kind::Approval,serial))
+                } else {
+                    None
+                };
+                let alias: String = self
+                    .db
+                    .query_row(
+                        "SELECT alias FROM dh_peers WHERE slot=?1",
+                        [self.slot],
+                        |r| r.get(0),
+                    )
+                    .runtime()?;
+                json!({"live":{"remote":true,"agent_id":target},"events":events,
+                    "agent":{"id":target,"name":agent.name,"node":alias,"online":true,"remote":true,
+                        "role":agent.role,"sandbox":agent.sandbox,"state":agent.state,"task_outcome":agent.task_outcome,
+                        "ended_at":agent.ended_at,"approval_id":approval}})
             }
             Operation::Output { id, offset, limit } => {
                 self.verify(&id, self.slot, Kind::Artifact)?;
@@ -148,5 +178,97 @@ impl Scope<'_> {
             return Err(denied());
         }
         Ok(Reply::View { value })
+    }
+}
+
+impl Scope<'_> {
+    // Only pending IDs travel in discovery, and only to the operator
+    // authorized to view them. The detail and answer paths recheck rights.
+    pub(in crate::runtime) fn attention(
+        &self,
+        core: &Core,
+        peer: i64,
+        rows: &mut crate::federation::directory::Projection,
+    ) -> Result<()> {
+        if !self.operator(peer)? || rows.is_empty() {
+            return Ok(());
+        }
+        let mut stmt = self
+            .db
+            .prepare_cached(
+                "SELECT a.agent,b.serial,p.serial FROM approvals a
+             JOIN dh_exports x ON x.agent=a.agent AND x.audience=?1
+             JOIN dh_ids b ON b.local=a.agent AND b.kind='a'
+             JOIN dh_ids p ON p.local=a.id AND p.kind='p'
+             WHERE a.state='pending' AND b.issuer=?2 AND p.issuer=?2",
+            )
+            .runtime()?;
+        let pending = stmt
+            .query_map(params![peer, self.slot], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })
+            .runtime()?;
+        for item in pending {
+            let (agent, serial, approval) = item.runtime()?;
+            if let Some(row) = rows.get_mut(&serial) {
+                let agent = core.store().agent(&agent)?;
+                match self.allowed(
+                    &core.config().distributed,
+                    peer,
+                    &agent,
+                    Permission::Approvals,
+                ) {
+                    Ok(()) => row.approval = Some(self.id(self.slot, Kind::Approval, approval)),
+                    Err(e) if e.code() == "invalid_request" => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Scope<'_> {
+    fn history_page(
+        &self,
+        target: &Id,
+        agent: &Agent,
+        page: &Value,
+        output: bool,
+        backward: bool,
+    ) -> Result<Value> {
+        let mut rows = Vec::new();
+        for event in page["events"].as_array().ok_or_else(invalid)? {
+            let kind = event["type"].as_str().ok_or_else(invalid)?;
+            let mut data = json!({});
+            if kind == "assistant_message" {
+                if let Some(text)=event["data"]["text"].as_str() && self.db.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM dh_history_outputs WHERE agent=?1 AND event=?2 AND artifact IS NULL)",
+                            params![agent.id,event["seq"].as_i64()],|r|r.get::<_,bool>(0)).runtime()? {
+                            data=json!({"text":text});
+                        }
+                        else if output && let Some((artifact,bytes))=self.db.query_row("SELECT h.artifact,a.bytes FROM dh_history_outputs h JOIN artifacts a ON a.id=h.artifact
+                            WHERE h.agent=?1 AND h.event=?2",params![agent.id,event["seq"].as_i64()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).optional().runtime()? {
+                            data=json!({"artifact":{"id":self.qualified(&artifact,"f")?,"bytes":bytes}});
+                        }
+            }
+            if kind == "turn_finished"
+                && let Some(status) = event["data"]["status"]
+                    .as_str()
+                    .filter(|s| matches!(*s, "completed" | "failed" | "interrupted" | "uncertain"))
+            {
+                data = json!({"status":status});
+            }
+            rows.push(json!({"agent_id":target,"seq":event["seq"],"timestamp":event["timestamp"],"execution_id":null,"type":kind,"data":data}));
+        }
+
+        let mut view = json!({"events":rows,"pruned_through":page["pruned_through"],"history_expired":page["history_expired"]});
+        let key = if backward { "older" } else { "cursor" };
+        view[key] = page[key].clone();
+        Ok(view)
     }
 }

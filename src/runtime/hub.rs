@@ -133,6 +133,7 @@ pub struct Hub {
     pub(super) enrolled: bool,
     pub(super) routes: Arc<super::distributed::Routes>,
     pub(super) operator_only: bool,
+    pub(super) transfer_slots: Arc<tokio::sync::Semaphore>,
     pub(super) attachment_gate: Arc<tokio::sync::Mutex<()>>,
     pub(super) purge_cleanup_gate: Arc<tokio::sync::Mutex<()>>,
     #[cfg(feature = "comb")]
@@ -177,8 +178,14 @@ impl Hub {
         uncertain: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<StartedHub> {
         // Fail before starting services if the initial committed state cannot be read.
-        let published = super::reader::Published::new(&core)?;
         let enrolled = core.store().installation.is_some();
+        if enrolled {
+            core.store().atomic(|store| {
+                super::distributed::Scope::read(store.distributed())?
+                    .revoke_transfers(&core.config().distributed)
+            })?;
+        }
+        let published = super::reader::Published::new(&core)?;
         let operator_only = core
             .store()
             .installation
@@ -229,6 +236,7 @@ impl Hub {
                 operator_only,
                 enrolled,
                 routes: Arc::default(),
+                transfer_slots: Arc::new(tokio::sync::Semaphore::new(8)),
                 attachment_gate: Arc::default(),
                 purge_cleanup_gate: Arc::default(),
                 #[cfg(feature = "comb")]

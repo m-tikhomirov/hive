@@ -25,7 +25,7 @@ fn node(slot: i64) -> (tempfile::TempDir, Core) {
         db.execute("INSERT INTO dh_exports VALUES(?1,?2)", params![peer, LOCAL])
             .unwrap();
         db.execute(
-            "INSERT INTO dh_directory VALUES(?1,1,NULL,NULL,'idle')",
+            "INSERT INTO dh_directory(owner,serial,name,role,state) VALUES(?1,1,NULL,NULL,'idle')",
             [peer],
         )
         .unwrap();
@@ -187,4 +187,105 @@ fn outcome_is_proof_of_admission_at_retirement() {
     crate::federation::directory::retire_stream(s.db, 2).unwrap();
     assert_eq!(s.db.query_row("SELECT count(*) FROM dh_outbox WHERE state='accepted' AND outcome='failed' AND body IS NULL",[],|r|r.get::<_,i64>(0)).unwrap(),1);
     assert_eq!(s.db.query_row("SELECT count(*) FROM dh_outbox WHERE sender<>'human' AND state IN ('undeliverable','uncertain')",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+}
+
+#[test]
+fn corrupt_or_missing_snapshots_are_skipped_with_original_identity() {
+    let (_temp, core) = node(1);
+    let s = scope(&core);
+    let policy: crate::federation::operations::Policy =
+        serde_json::from_value(json!({"file_exports":[{"peer":2,"root":"/share"}]})).unwrap();
+    let file = Transfer::capture("report".into(), b"accepted");
+    let parcel = Some(("/share".into(), vec![file]));
+    s.enqueue_message("human", s.id(2, Kind::Agent, 1), "content".into(), parcel)
+        .unwrap();
+    s.db.execute_batch("SAVEPOINT damage; UPDATE dh_outbox SET digest=lower(hex(zeroblob(32)));")
+        .unwrap();
+    assert!(s.next_envelope(2, &policy).is_err());
+    assert_eq!(
+        s.db.query_row("SELECT attempted+skip FROM dh_outbox", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    s.db.execute_batch("ROLLBACK TO damage; RELEASE damage")
+        .unwrap();
+    let env = s.next_envelope(2, &policy).unwrap().unwrap();
+    let mut item = env.letter.unwrap().files.remove(0);
+    assert_eq!(item.unpack().unwrap(), b"accepted");
+    item.data = "YmFk".into();
+    assert!(item.unpack().is_err());
+    s.db.execute("UPDATE dh_parcels SET payload='[]'", [])
+        .unwrap();
+    enqueue(&core, 3, "human").unwrap();
+    assert!(s.head(3).unwrap().is_some());
+    let skipped = s.next_envelope(2, &policy).unwrap().unwrap();
+    assert_eq!(skipped.key, env.key);
+    assert!(skipped.letter.is_none());
+    s.settle(
+        &core,
+        2,
+        Receipt {
+            key: skipped.key,
+            decision: Decision::Rejected,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        s.db.query_row("SELECT count(*) FROM dh_parcels", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn restored_export_cannot_revive_an_offline_transfer_behind_another_head() {
+    let (_temp, core) = node(1);
+    let s = scope(&core);
+    let policy: crate::federation::operations::Policy =
+        serde_json::from_value(json!({"file_exports":[{"peer":2,"root":"/share"}]})).unwrap();
+    enqueue(&core, 2, "human").unwrap();
+    let parcel = Some((
+        "/share".into(),
+        vec![Transfer::capture("file".into(), b"secret")],
+    ));
+    s.enqueue_message("human", s.id(2, Kind::Agent, 1), "content".into(), parcel)
+        .unwrap();
+    s.revoke_transfers(&crate::federation::operations::Policy::default())
+        .unwrap();
+    s.revoke_transfers(&policy).unwrap();
+    let first = s.next_envelope(2, &policy).unwrap().unwrap();
+    assert!(first.letter.is_some());
+    s.settle(
+        &core,
+        2,
+        Receipt {
+            key: first.key,
+            decision: Decision::Accepted,
+        },
+    )
+    .unwrap();
+    assert!(
+        s.next_envelope(2, &policy)
+            .unwrap()
+            .unwrap()
+            .letter
+            .is_none()
+    );
+}
+
+#[test]
+fn export_excludes_retained_credentials_after_config_changes() {
+    use std::path::PathBuf;
+    let (_tmp, core) = node(1);
+    let s = scope(&core);
+    s.db.execute("INSERT INTO comb_collectors(name, credential_file, sources, enabled) VALUES('old','/collector','[]',0)", []).unwrap();
+    s.db.execute("UPDATE agents SET data=json_set(data,'$.profile.api_key_file','/api','$.profile.adc',json_object('credentials_file','/adc'),'$.comb',json_object('credential_file','/comb'))", []).unwrap();
+    let mut paths = s.retained_credentials().unwrap();
+    paths.sort();
+    assert_eq!(
+        paths,
+        ["/adc", "/api", "/collector", "/comb"].map(PathBuf::from)
+    );
 }

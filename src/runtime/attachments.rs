@@ -6,6 +6,7 @@ pub(super) mod images;
 mod layout;
 mod media;
 mod removal;
+pub(super) mod transfer;
 use crate::error::{Error, Result};
 pub(super) use capture::Capture;
 pub(super) use files::sweep_staging;

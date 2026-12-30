@@ -120,7 +120,7 @@ impl Header {
         let agent = reply.agent;
         Self {
             id: agent.id.unwrap_or_default().to_owned(),
-            name: agent.name.map(str::to_owned),
+            name: agent.display_name(),
             role: agent.role.map(str::to_owned),
             state: agent.state.unwrap_or_default().to_owned(),
             outcome: agent.task_outcome.unwrap_or_default().to_owned(),

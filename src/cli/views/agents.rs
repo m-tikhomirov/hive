@@ -10,6 +10,12 @@ pub(in crate::cli) struct Agent<'a> {
     #[serde(borrow, deserialize_with = "field")]
     pub name: Option<&'a str>,
     #[serde(borrow, deserialize_with = "field")]
+    pub node: Option<&'a str>,
+    #[serde(deserialize_with = "field")]
+    pub online: Option<bool>,
+    #[serde(deserialize_with = "field")]
+    pub remote: bool,
+    #[serde(borrow, deserialize_with = "field")]
     pub role: Option<&'a str>,
     #[serde(borrow, deserialize_with = "field")]
     pub parent_id: Option<&'a str>,
@@ -81,4 +87,19 @@ pub(in crate::cli) struct Attachment<'a> {
 pub(in crate::cli) struct Tree<'a> {
     #[serde(borrow, deserialize_with = "rows")]
     pub agents: Vec<Agent<'a>>,
+}
+
+impl Agent<'_> {
+    pub(in crate::cli) fn display_name(&self) -> Option<String> {
+        let Some(node) = self.node else {
+            return self.name.map(str::to_owned);
+        };
+        let label = self.name.or(self.role).unwrap_or("agent");
+        let offline = if self.online == Some(false) {
+            " offline"
+        } else {
+            ""
+        };
+        Some(format!("[{node}{offline}] {label}"))
+    }
 }

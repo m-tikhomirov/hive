@@ -164,6 +164,7 @@ CREATE TABLE dh_directory(
     name TEXT,
     role TEXT,
     state TEXT NOT NULL,
+    approval INTEGER CHECK(approval>0),
     PRIMARY KEY(owner,serial)
 ) STRICT;
 
@@ -185,6 +186,8 @@ CREATE TABLE dh_outbox(
     recipient INTEGER NOT NULL,
     body TEXT,
     digest TEXT NOT NULL,
+    identity_check BLOB NOT NULL CHECK(length(identity_check)=32),
+    has_files INTEGER NOT NULL DEFAULT 0 CHECK(has_files IN (0,1)),
     attempted INTEGER NOT NULL DEFAULT 0,
     skip INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL DEFAULT 'queued_remote',
@@ -298,3 +301,21 @@ CREATE TABLE dh_knowledge_writes(
     decision TEXT
 ) STRICT;
 CREATE INDEX dh_knowledge_peer ON dh_knowledge_writes(peer) WHERE request IS NOT NULL;
+
+-- Outbound bytes are part of the same transaction as the enqueue receipt.
+-- Incoming files use the ordinary attachment store. Charge them until purge.
+CREATE TABLE dh_parcels(
+    message TEXT PRIMARY KEY,
+    peer INTEGER NOT NULL,
+    charge INTEGER NOT NULL CHECK(charge>0),
+    root TEXT, payload TEXT,
+    CHECK((root IS NULL)=(payload IS NULL))
+) STRICT;
+CREATE INDEX dh_parcel_usage ON dh_parcels(peer,charge);
+CREATE TRIGGER dh_parcel_settle AFTER UPDATE OF state ON dh_outbox
+WHEN new.state<>'queued_remote' BEGIN
+    DELETE FROM dh_parcels WHERE message=new.message AND root IS NOT NULL;
+END;
+CREATE TRIGGER dh_parcel_release AFTER DELETE ON messages BEGIN
+    DELETE FROM dh_parcels WHERE message=old.id AND root IS NULL;
+END;

@@ -25,7 +25,11 @@ pub(super) struct Output {
     metadata: api::ControlReply,
 }
 impl Output {
-    pub(super) async fn project(self, reader: &crate::runtime::reader::Reader) -> Result<Self> {
+    pub(super) async fn project(
+        self,
+        reader: &crate::runtime::reader::Reader,
+        combined: bool,
+    ) -> Result<Self> {
         if let Payload::Live(mut page) = self.payload {
             if page.items.iter().any(|item| item.turn_id.is_some()) {
                 page = reader
@@ -48,7 +52,14 @@ impl Output {
                 self.metadata,
             ));
         }
-        let value = reader.project(encode(Ok(self), None)).await?;
+        let mut value = reader.project(encode(Ok(self), None)).await?;
+        if combined {
+            value = reader
+                .directory(move |q| {
+                    crate::runtime::distributed::Scope::read(q.distributed())?.combined_tree(value)
+                })
+                .await?;
+        }
         Ok(Self::core(
             api::Response::Recorded(value),
             api::ControlReply::default(),

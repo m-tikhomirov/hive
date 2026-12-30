@@ -31,6 +31,11 @@ pub(super) enum Observation<'a> {
     Usage {
         auth: &'a str,
     },
+    Output {
+        id: &'a str,
+        offset: u64,
+        limit: u64,
+    },
     Read {
         target: &'a str,
         after: u64,

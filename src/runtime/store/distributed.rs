@@ -14,8 +14,13 @@ impl Queries {
 }
 impl Shared {
     pub(crate) async fn export_projection(&self, peer: i64) -> Result<(i64, Projection)> {
-        self.with(move |core| directory::projection(&core.store().connection, peer))
-            .await
+        self.with(move |core| {
+            let db = core.store().distributed();
+            let (policy, mut visible) = directory::projection(db, peer)?;
+            crate::runtime::distributed::Scope::read(db)?.attention(core, peer, &mut visible)?;
+            Ok((policy, visible))
+        })
+        .await
     }
     pub(crate) async fn begin_snapshot(&self, peer: i64, policy: i64) -> Result<()> {
         self.with(move |core| {

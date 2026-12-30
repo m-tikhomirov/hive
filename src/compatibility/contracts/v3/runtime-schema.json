@@ -265,7 +265,7 @@
   },
   {
     "name": "dh_directory",
-    "sql": "CREATE TABLE dh_directory(\n    owner INTEGER NOT NULL,\n    serial INTEGER NOT NULL CHECK(serial>0),\n    name TEXT,\n    role TEXT,\n    state TEXT NOT NULL,\n    PRIMARY KEY(owner,serial)\n) STRICT"
+    "sql": "CREATE TABLE dh_directory(\n    owner INTEGER NOT NULL,\n    serial INTEGER NOT NULL CHECK(serial>0),\n    name TEXT,\n    role TEXT,\n    state TEXT NOT NULL,\n    approval INTEGER CHECK(approval>0),\n    PRIMARY KEY(owner,serial)\n) STRICT"
   },
   {
     "name": "dh_expire",
@@ -349,11 +349,27 @@
   },
   {
     "name": "dh_outbox",
-    "sql": "CREATE TABLE dh_outbox(\n    message TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    seq INTEGER NOT NULL,\n    sender TEXT NOT NULL,\n    recipient INTEGER NOT NULL,\n    body TEXT,\n    digest TEXT NOT NULL,\n    attempted INTEGER NOT NULL DEFAULT 0,\n    skip INTEGER NOT NULL DEFAULT 0,\n    state TEXT NOT NULL DEFAULT 'queued_remote',\n    outcome TEXT,\n    notified INTEGER NOT NULL DEFAULT 0,\n    UNIQUE(peer,seq)\n) STRICT"
+    "sql": "CREATE TABLE dh_outbox(\n    message TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    seq INTEGER NOT NULL,\n    sender TEXT NOT NULL,\n    recipient INTEGER NOT NULL,\n    body TEXT,\n    digest TEXT NOT NULL,\n    identity_check BLOB NOT NULL CHECK(length(identity_check)=32),\n    has_files INTEGER NOT NULL DEFAULT 0 CHECK(has_files IN (0,1)),\n    attempted INTEGER NOT NULL DEFAULT 0,\n    skip INTEGER NOT NULL DEFAULT 0,\n    state TEXT NOT NULL DEFAULT 'queued_remote',\n    outcome TEXT,\n    notified INTEGER NOT NULL DEFAULT 0,\n    UNIQUE(peer,seq)\n) STRICT"
   },
   {
     "name": "dh_outcomes",
     "sql": "CREATE TABLE dh_outcomes(\n    peer INTEGER NOT NULL,\n    serial INTEGER NOT NULL,\n    state TEXT NOT NULL,\n    PRIMARY KEY(peer,serial)\n) STRICT"
+  },
+  {
+    "name": "dh_parcel_release",
+    "sql": "CREATE TRIGGER dh_parcel_release AFTER DELETE ON messages BEGIN\n    DELETE FROM dh_parcels WHERE message=old.id AND root IS NULL;\nEND"
+  },
+  {
+    "name": "dh_parcel_settle",
+    "sql": "CREATE TRIGGER dh_parcel_settle AFTER UPDATE OF state ON dh_outbox\nWHEN new.state<>'queued_remote' BEGIN\n    DELETE FROM dh_parcels WHERE message=new.message AND root IS NOT NULL;\nEND"
+  },
+  {
+    "name": "dh_parcel_usage",
+    "sql": "CREATE INDEX dh_parcel_usage ON dh_parcels(peer,charge)"
+  },
+  {
+    "name": "dh_parcels",
+    "sql": "CREATE TABLE dh_parcels(\n    message TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    charge INTEGER NOT NULL CHECK(charge>0),\n    root TEXT, payload TEXT,\n    CHECK((root IS NULL)=(payload IS NULL))\n) STRICT"
   },
   {
     "name": "dh_peers",

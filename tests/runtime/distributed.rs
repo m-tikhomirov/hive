@@ -1,6 +1,7 @@
 //! A real private two-daemon mesh. Both provider executables are the runtime mocks.
 use super::*;
 use std::net::TcpListener;
+mod mesh;
 
 pub(super) fn ctl(f: &Harness, args: &[&str]) -> Value {
     let mut command = support::command(cli_binary());
@@ -28,21 +29,22 @@ fn network() -> (Harness, Harness, Harness) {
     let c = Harness::new();
     let a = Harness::new();
     let b = Harness::new();
+    enroll(&[(&a, "alpha"), (&b, "beta"), (&c, "master")]);
+    (a, b, c)
+}
+fn enroll(nodes: &[(&Harness, &str)]) {
+    let a = nodes[0].0;
     let home = a.tmp.path().canonicalize().unwrap();
     let ledger = home.join("authority");
     let ledger = ledger.to_str().unwrap();
     let roster = home.join("roster.json");
     let roster = roster.to_str().unwrap();
-    let key = ctl(&a, &["federation", "init", "--authority", ledger]);
-    let addresses = [
-        TcpListener::bind("127.0.0.1:0").unwrap(),
-        TcpListener::bind("127.0.0.1:0").unwrap(),
-        TcpListener::bind("127.0.0.1:0").unwrap(),
-    ];
-    for (i, (f, alias)) in [(&a, "alpha"), (&b, "beta"), (&c, "master")]
-        .into_iter()
-        .enumerate()
-    {
+    let key = ctl(a, &["federation", "init", "--authority", ledger]);
+    let addresses: Vec<_> = nodes
+        .iter()
+        .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
+        .collect();
+    for (i, &(f, alias)) in nodes.iter().enumerate() {
         let dir = f.tmp.path().canonicalize().unwrap().join("identity");
         let cert = ctl(
             f,
@@ -61,13 +63,13 @@ fn network() -> (Harness, Harness, Harness) {
             "--address",
             &addr,
         ];
-        if i == 2 {
+        if i + 1 == nodes.len() {
             args.push("--operator");
         }
-        ctl(&a, &args);
+        ctl(a, &args);
     }
     ctl(
-        &a,
+        a,
         &[
             "federation",
             "roster",
@@ -77,7 +79,7 @@ fn network() -> (Harness, Harness, Harness) {
             roster,
         ],
     );
-    for f in [&a, &b, &c] {
+    for &(f, _) in nodes {
         let dir = f.tmp.path().canonicalize().unwrap().join("identity");
         ctl(
             f,
@@ -93,7 +95,6 @@ fn network() -> (Harness, Harness, Harness) {
             ],
         );
     }
-    (a, b, c)
 }
 
 fn export(f: &mut Harness, to: &str) -> String {
@@ -673,7 +674,39 @@ fn operator_project_worker_lifecycle_is_owner_bound_and_idempotent() {
         master.ok(json!({"op":"approval","approval_id":q}))["approval"]["message"],
         "Go?"
     );
+    support::wait::wait_until(
+        support::wait::TEST_TIMEOUT,
+        support::wait::POLL_INTERVAL,
+        "remote attention in the operator tree",
+        || {
+            let tree = master.ok(json!({"op":"tree","all":true}));
+            tree["agents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| {
+                    r["id"] == agent
+                        && r["node"] == "renamed"
+                        && r["online"] == true
+                        && r["approval_id"] == q
+                })
+                .then_some(())
+        },
+    );
+    let snapshot = master.ok(json!({"op":"attach","target":agent,"limit":5}));
+    assert_eq!(snapshot["live"]["agent_id"], agent);
+    assert_eq!(snapshot["agent"]["approval_id"], q);
+    assert!(snapshot["agent"].get("cwd").is_none());
+    let cursor = &snapshot["events"]["cursor"];
+    assert!(cursor.is_number());
     let answer = master.ok(json!({"op":"respond","approval_id":q,"action":"accept"}));
+    let refresh = master.ok(json!({"op":"attach","target":agent,"after":cursor}));
+    assert!(refresh["agent"]["approval_id"].is_null());
+    assert!(
+        refresh["events"]["events"].as_array().unwrap().iter().all(
+            |e| e["agent_id"] == agent && e["seq"].as_u64().unwrap() > cursor.as_u64().unwrap()
+        )
+    );
     assert_eq!(answer["recipient"], agent);
     master.expect_err(
         json!({"op":"respond","approval_id":q,"action":"decline"}),
@@ -743,4 +776,155 @@ fn only_an_explicit_coordinator_can_launch_a_remote_worker_and_receive_a_reply()
     assert!(status["agent"]["parent_id"].is_null());
     assert_eq!(status["agent"]["lifetime"], "independent");
     assert_eq!(status["agent"]["sandbox"], "read-only");
+}
+
+#[test]
+fn snapshots_cross_nodes_only_with_both_grants_and_replay_without_the_source() {
+    let (mut a, mut b) = pair();
+    let target = export(&mut b, "alpha");
+    let home = a.tmp.path().canonicalize().unwrap();
+    let root = home.join("export");
+    fs::create_dir(&root).unwrap();
+    let file = root.join("evidence.txt");
+    fs::write(&file, b"evidence at acceptance").unwrap();
+    #[cfg(feature = "comb")]
+    let credential = {
+        let path = root.join("private/reviewer.json");
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"fixture").unwrap();
+        path
+    };
+    a.edit_config(|c| {
+        c["distributed"] = json!({"file_exports":[{"root":root,"peer":2}]});
+        #[cfg(feature = "comb")]
+        {
+            c["roles"]["reviewer"]["comb"] = json!({"credential_file":credential});
+        }
+    });
+    a.start();
+    b.start();
+    see(&a, "beta", &target);
+    let request = |p: &std::path::Path| json!({"op":"send","target":target,"body":"reply:confirmed","attachments":[p]});
+    #[cfg(feature = "comb")]
+    assert!(a.call(request(&credential))["error"].is_object());
+    let refused = a.ok(request(&file));
+    support::wait::wait_until(
+        support::wait::TEST_TIMEOUT,
+        support::wait::POLL_INTERVAL,
+        "denied import",
+        || {
+            let status = a.ok(json!({"op":"message_result","message_id":refused["message_id"]}));
+            (status["outcome"] == "cancelled" && status["delivery_error"] == "rejected")
+                .then_some(())
+        },
+    );
+    b.shutdown();
+    b.edit_config(|c| c["distributed"] = json!({"file_imports":[{"agent":target,"peer":1}]}));
+    let link = root.join("link");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let alias = root.join("alias");
+    fs::hard_link(&file, &alias).unwrap();
+    assert!(a.call(request(&alias))["error"].is_object());
+    fs::remove_file(alias).unwrap();
+    assert!(a.call(request(&link))["error"].is_object());
+    let oversized = root.join("large");
+    fs::write(&oversized, vec![0; 256 * 1024 + 1]).unwrap();
+    assert!(a.call(request(&oversized))["error"].is_object());
+    let secret = home.join("private.txt");
+    fs::write(&secret, b"private").unwrap();
+    assert!(a.call(request(&secret))["error"].is_object());
+    let receipt = a.call_id("file-once", request(&file));
+    assert_eq!(receipt["delivery_state"], "queued_remote", "{receipt}");
+    fs::write(&file, b"new contents").unwrap();
+    let blocked = a.call_id("file-blocked", request(&file));
+    let blocked = blocked["message_id"].as_str().unwrap();
+    fs::remove_file(&file).unwrap();
+    assert_eq!(a.call_id("file-once", request(&file)), receipt);
+    a.shutdown();
+    {
+        let db = rusqlite::Connection::open(a.root.join("runtime/runtime.sqlite")).unwrap();
+        assert_eq!(db.execute("DELETE FROM dh_parcels WHERE message=(SELECT message FROM dh_outbox ORDER BY seq DESC LIMIT 1)",[]).unwrap(),1);
+    }
+    b.start();
+    a.start();
+    see(&a, "beta", &target);
+    let first = ctl(
+        &a,
+        &[
+            "wait",
+            "--message",
+            receipt["message_id"].as_str().unwrap(),
+            "--timeout",
+            "10",
+        ],
+    );
+    assert_eq!(first["outcome"], "replied", "{first}");
+    support::wait::wait_until(
+        support::wait::TEST_TIMEOUT,
+        support::wait::POLL_INTERVAL,
+        "automatic skip",
+        || {
+            (a.ok(json!({"op":"message_result","message_id":blocked}))["outcome"] == "cancelled")
+                .then_some(())
+        },
+    );
+    let mailbox = b.ok(json!({"op":"messages","target":target}));
+    let row = mailbox["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == receipt["message_id"])
+        .unwrap();
+    let path = PathBuf::from(
+        row["attachments"][0]["source"]["path"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{row}")),
+    );
+    assert!(path.starts_with(b.root.canonicalize().unwrap()) || path.starts_with(&b.root));
+    assert_eq!(fs::read(path).unwrap(), b"evidence at acceptance");
+    b.shutdown();
+    fs::write(&file, b"cancel before delivery").unwrap();
+    let manual = a.ok(request(&file));
+    a.shutdown();
+    ctl(
+        &a,
+        &[
+            "federation",
+            "skip",
+            "--message",
+            manual["message_id"].as_str().unwrap(),
+        ],
+    );
+    let quota = {
+        let db = rusqlite::Connection::open(b.root.join("runtime/runtime.sqlite")).unwrap();
+        assert_eq!(
+            db.execute(
+                "UPDATE dh_parcels SET charge=16777216 WHERE root IS NULL",
+                []
+            )
+            .unwrap(),
+            1
+        );
+        a.start();
+        a.ok(request(&file))
+    };
+    b.start();
+    see(&a, "beta", &target);
+    let after = ctl(
+        &a,
+        &[
+            "send",
+            &target,
+            "--body",
+            "reply:next",
+            "--wait",
+            "--timeout",
+            "10",
+        ],
+    );
+    assert_eq!(after["outcome"], "replied");
+    for rejected in [&manual, &quota] {
+        let state = a.ok(json!({"op":"message_result","message_id":rejected["message_id"]}));
+        assert_eq!(state["outcome"], "cancelled", "{state}");
+    }
 }

@@ -167,6 +167,41 @@ impl Capture {
             prefix,
         ))
     }
+    pub(in crate::runtime) fn receive(
+        &mut self,
+        item: &crate::federation::mail::Transfer,
+    ) -> Result<Attachment> {
+        let data = item.unpack()?;
+        let key = super::key_from_digest(&item.sha256, &item.name)?;
+        let path = super::snapshot_path(&self.root, &key, &item.name)?;
+        let mut staged = tempfile::Builder::new()
+            .prefix(".capture-")
+            .tempfile_in(&self.root)
+            .map_err(Error::state_io_from)?;
+        staged.write_all(&data).map_err(Error::state_io_from)?;
+        staged.as_file().sync_all().map_err(Error::state_io_from)?;
+        self.staged.push(Staged {
+            key: key.clone(),
+            name: item.name.clone(),
+            file: staged.into_temp_path(),
+        });
+        let (media_type, dimensions) = media::inspect(
+            &data[..data.len().min(BUFFER_BYTES)],
+            data.len() > BUFFER_BYTES,
+        );
+        Ok(Attachment {
+            delivery: super::Delivery::Pending,
+            filename: item.name.clone(),
+            bytes: crate::convert::usize_u64(data.len()),
+            media_type: media_type.into(),
+            dimensions,
+            source: Source::Snapshot {
+                key,
+                sha256: item.sha256.clone(),
+                path,
+            },
+        })
+    }
     pub(in crate::runtime) fn candidates(&self) -> Vec<super::Snapshot> {
         self.staged
             .iter()

@@ -1,6 +1,7 @@
 //! Only the owning daemon writes its mailbox. No network operation runs in
 //! a writer job, and the transport sees only committed packets and receipts.
 use super::*;
+use crate::runtime::attachments::Attachment;
 use crate::{
     federation::{directory::agent_id, mail::*},
     runtime::{
@@ -11,6 +12,7 @@ use crate::{
     },
 };
 use uuid::Uuid;
+mod parcels;
 
 impl Scope<'_> {
     pub(super) fn id(&self, issuer: i64, kind: Kind, serial: i64) -> Id {
@@ -48,7 +50,17 @@ impl Scope<'_> {
         self.db.query_row("SELECT (SELECT count(*) FROM dh_outbox WHERE peer=?1 AND state='queued_remote')<256
             AND (SELECT count(*) FROM dh_outbox WHERE state='queued_remote')<2048",[peer],|r|r.get(0)).runtime()
     }
+    #[cfg(test)]
     fn enqueue(&self, sender: &str, to: Id, text: String) -> Result<Value> {
+        self.enqueue_message(sender, to, text, None)
+    }
+    fn enqueue_message(
+        &self,
+        sender: &str,
+        to: Id,
+        text: String,
+        parcel: Option<(String, Vec<Transfer>)>,
+    ) -> Result<Value> {
         let peer = to.issuer;
         self.verify(&to, peer, Kind::Agent)?;
         if peer == self.slot || !self.granted(sender, &to)? {
@@ -83,16 +95,24 @@ impl Scope<'_> {
                 params![message, self.slot, serial],
             )
             .runtime()?;
+        let (root, files) = parcel.unzip();
         let letter = Letter {
+            files: files.unwrap_or_default(),
             to,
             from: self.sender(sender)?,
             text,
         };
         let key = Key::new(seq, id, &letter)?;
+        key.verify(Some(&letter))?;
+        let has_files = !letter.files.is_empty();
+        let check = key.identity_check(&message, sender, &letter.to, &letter.text, has_files)?;
+        if let Some(root) = root {
+            self.save_transfer(&message, peer, &letter.files, Some(&root))?;
+        }
         self.db
             .execute(
-                "INSERT INTO dh_outbox(message,peer,seq,sender,recipient,body,digest)
-             VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                "INSERT INTO dh_outbox(message,peer,seq,sender,recipient,body,digest,has_files,identity_check)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
                 params![
                     message,
                     peer,
@@ -100,43 +120,78 @@ impl Scope<'_> {
                     sender,
                     letter.to.serial,
                     letter.text,
-                    key.digest
+                    key.digest,
+                    has_files,
+                    check
                 ],
             )
             .runtime()?;
         Ok(json!({"message_id":key.id,"delivery_state":"queued_remote","recipient":letter.to}))
     }
+    #[cfg(test)]
     fn head(&self, peer: i64) -> Result<Option<Envelope>> {
-        let Some((seq,message,serial,sender,recipient,text,digest,skip))=self.db.query_row(
-            "SELECT o.seq,o.message,b.serial,o.sender,o.recipient,o.body,o.digest,o.skip FROM dh_outbox o
+        self.next_envelope(peer, &crate::federation::operations::Policy::default())
+    }
+    fn next_envelope(
+        &self,
+        peer: i64,
+        policy: &crate::federation::operations::Policy,
+    ) -> Result<Option<Envelope>> {
+        let Some((seq,message,serial,sender,recipient,text,digest,skip,has_files,check))=self.db.query_row(
+            "SELECT o.seq,o.message,b.serial,o.sender,o.recipient,o.body,o.digest,o.skip,o.has_files,o.identity_check FROM dh_outbox o
              JOIN dh_ids b ON b.local=o.message AND b.kind='m'
              WHERE o.peer=?1 AND o.state='queued_remote' ORDER BY o.seq LIMIT 1",[peer],|r|
-                Ok((r.get(0)?,r.get::<_,String>(1)?,r.get(2)?,r.get::<_,String>(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get::<_,bool>(7)?))
+                Ok((r.get(0)?,r.get::<_,String>(1)?,r.get(2)?,r.get::<_,String>(3)?,r.get(4)?,r.get::<_,String>(5)?,r.get(6)?,r.get::<_,bool>(7)?,r.get::<_,bool>(8)?,r.get::<_,[u8;32]>(9)?))
         ).optional().runtime()? else {return Ok(None)};
         let key = Key {
             seq,
             id: self.id(self.slot, Kind::Message, serial),
             digest,
         };
-        let letter = Letter {
-            to: self.id(peer, Kind::Agent, recipient),
-            from: self.sender(&sender)?,
-            text,
-        };
-        key.verify(Some(&letter))?;
-        let skip = skip || !self.granted(&sender, &letter.to)?;
+        key.verify(None)?;
+        let to = self.id(peer, Kind::Agent, recipient);
+        if check != key.identity_check(&message, &sender, &to, &text, has_files)? {
+            return Err(invalid());
+        }
+        let mut skip = skip || !self.granted(&sender, &to)?;
+        let mut letter = None;
+        if !skip {
+            let from = self.sender(&sender)?;
+            let files = if has_files {
+                self.outgoing_files(&message, peer, policy, from.as_ref())?
+            } else {
+                Some(Vec::new())
+            };
+            if let Some(files) = files {
+                let original = Letter {
+                    to,
+                    from,
+                    text,
+                    files,
+                };
+                match key.verify(Some(&original)) {
+                    Ok(()) => letter = Some(original),
+                    Err(_) if has_files => skip = true,
+                    Err(e) => return Err(e),
+                }
+            } else {
+                skip = true
+            }
+            if skip {
+                // Persist once. A peer may already have accepted the original
+                // bytes, so only its authenticated receipt decides the outcome.
+                tracing::warn!(name:"federation.transfer_lost",decision="skip");
+            }
+        }
         self.db
             .execute(
                 "UPDATE dh_outbox SET attempted=1,skip=?2 WHERE message=?1",
                 params![message, skip],
             )
             .runtime()?;
-        Ok(Some(Envelope {
-            key,
-            letter: (!skip).then_some(letter),
-        }))
+        Ok(Some(Envelope { key, letter }))
     }
-    fn decide(&self, core: &Core, peer: i64, env: Envelope) -> Result<Receipt> {
+    fn previous(&self, peer: i64, env: &Envelope) -> Result<Option<Decision>> {
         let Envelope { key, letter } = env;
         self.verify(&key.id, peer, Kind::Message)?;
         key.verify(letter.as_ref())?;
@@ -149,13 +204,32 @@ impl Scope<'_> {
                 Some("rejected") => Decision::Rejected,
                 _ => return Err(invalid()),
             };
-            return Ok(Receipt { key, decision });
+            return Ok(Some(decision));
         }
         if received.checked_add(1) != Some(key.seq) || serial >= key.id.serial {
             return Err(denied());
         }
+        Ok(None)
+    }
+    fn decide(&self, core: &Core, peer: i64, env: Envelope) -> Result<Receipt> {
+        self.deliver(core, peer, env, &[])
+    }
+    fn deliver(
+        &self,
+        core: &Core,
+        peer: i64,
+        env: Envelope,
+        files: &[Attachment],
+    ) -> Result<Receipt> {
+        if let Some(decision) = self.previous(peer, &env)? {
+            return Ok(Receipt {
+                key: env.key,
+                decision,
+            });
+        }
+        let Envelope { key, letter } = env;
         let decision = if let Some(letter) = letter {
-            self.admit(core, peer, &key.id, letter)?
+            self.admit(core, peer, &key.id, letter, files)?
         } else {
             Decision::Rejected
         };
@@ -172,8 +246,52 @@ impl Scope<'_> {
             .runtime()?;
         Ok(Receipt { key, decision })
     }
-    fn admit(&self, core: &Core, peer: i64, id: &Id, letter: Letter) -> Result<Decision> {
+    fn recipient(
+        &self,
+        core: &Core,
+        peer: i64,
+        to: &Id,
+    ) -> Result<Option<crate::runtime::domain::Agent>> {
+        self.verify(to, self.slot, Kind::Agent)?;
+        let Some(target) = self
+            .db
+            .query_row(
+                "SELECT r.local FROM dh_retained r JOIN dh_exports e ON e.agent=r.local
+            WHERE r.issuer=?1 AND r.serial=?2 AND e.audience=?3",
+                params![self.slot, to.serial, peer],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .runtime()?
+        else {
+            return Ok(None);
+        };
+        let agent = core.store().agent(&target)?;
+        if eligible(&agent).is_err() || agent.tool_catalog.number() < 3 {
+            return Ok(None);
+        }
+        let room=self.db.query_row("SELECT (SELECT count(*) FROM dh_inbound WHERE peer=?1 AND recipient=?2 AND pending=1)<16",
+             params![peer,target],|r|r.get::<_,bool>(0)).runtime()?;
+        if !room {
+            return Ok(None);
+        }
+
+        Ok(Some(agent))
+    }
+    fn admit(
+        &self,
+        core: &Core,
+        peer: i64,
+        id: &Id,
+        letter: Letter,
+        files: &[Attachment],
+    ) -> Result<Decision> {
         self.verify(&letter.to, self.slot, Kind::Agent)?;
+        if !letter.files.is_empty()
+            && (!self.import_allowed(core, peer, &letter.to) || files.len() != letter.files.len())
+        {
+            return Ok(Decision::Rejected);
+        }
         let external = letter.from.is_none();
         let sender = if let Some(from) = letter.from {
             self.verify(&from, peer, Kind::Agent)?;
@@ -181,26 +299,11 @@ impl Scope<'_> {
         } else {
             format!("external:{}.{}", self.network, peer)
         };
-        let Some(target) = self
-            .db
-            .query_row(
-                "SELECT r.local FROM dh_retained r JOIN dh_exports e ON e.agent=r.local
-            WHERE r.issuer=?1 AND r.serial=?2 AND e.audience=?3",
-                params![self.slot, letter.to.serial, peer],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()
-            .runtime()?
-        else {
+        let Some(mut agent) = self.recipient(core, peer, &letter.to)? else {
             return Ok(Decision::Rejected);
         };
-        let mut agent = core.store().agent(&target)?;
-        if eligible(&agent).is_err() || agent.tool_catalog.number() < 3 {
-            return Ok(Decision::Rejected);
-        }
-        let room=self.db.query_row("SELECT (SELECT count(*) FROM dh_inbound WHERE peer=?1 AND recipient=?2 AND pending=1)<16",
-             params![peer,target],|r|r.get::<_,bool>(0)).runtime()?;
-        if !room {
+        let target = agent.id.clone();
+        if !files.is_empty() && !self.capacity(peer, transfer_size(&letter.files)?, false)? {
             return Ok(Decision::Rejected);
         }
         let capacity=self.db.query_row("SELECT
@@ -210,6 +313,9 @@ impl Scope<'_> {
             return Ok(Decision::Busy);
         }
         let message = Uuid::new_v4().to_string();
+        if !files.is_empty() {
+            self.save_transfer(&message, peer, &letter.files, None)?;
+        }
         self.db.execute("INSERT INTO dh_inbound(message,peer,serial,recipient,external) VALUES(?1,?2,?3,?4,?5)",
             params![message,peer,id.serial,target,external]).runtime()?;
         self.db
@@ -221,14 +327,18 @@ impl Scope<'_> {
         wake(core, &mut agent)?;
         core.store()
             .enqueue(&message, &sender, &target, &letter.text)?;
+        core.store().attach(&message, files)?;
         if external {
             core.store().track_call(&message)?;
         }
-        core.store().event(
-            &agent,
-            EventKind::MessageAccepted,
-            json!({"id":message,"sender":sender,"body":letter.text,"sender_turn_id":null}),
-        )?;
+        core.store().event(&agent, EventKind::MessageAccepted, {
+            let mut event =
+                json!({"id":message,"sender":sender,"body":letter.text,"sender_turn_id":null});
+            if !files.is_empty() {
+                event["attachments"] = json!(files)
+            }
+            event
+        })?;
         Ok(Decision::Accepted)
     }
     fn settle(&self, core: &Core, peer: i64, ack: Receipt) -> Result<()> {
@@ -329,51 +439,38 @@ impl Shared {
         request: RequestEnvelope,
         to: Id,
     ) -> Result<Route> {
-        self.with(move |core| {
-            caller.check(core)?;
-            if caller.is_system() {
-                return Err(denied());
-            }
-            if let Some(agent) = caller.agent_id()
-                && core.store().agent_catalog(agent)?.number() < 3
-            {
-                return Err(denied());
-            }
-            request.request.caller_policy(&caller)?;
-            use sha2::Digest as _;
-            let fingerprint = format!(
-                "dh-send/1:{:x}",
-                sha2::Sha256::digest(request.fingerprint())
-            );
-            if let Some(old) = core
-                .store()
-                .prior_protocol(caller.name(), &id, &fingerprint, 3)?
-            {
-                return Ok(Route::Reply(old));
-            }
-            let Request::Send(args) = &request.request else {
-                return Err(invalid());
-            };
-            if !matches!(args.delivery_mode()?, None | Some(DeliveryMode::NextTurn))
-                || !args.delay_seconds.is_missing()
-                || (!args.attachments.is_missing()
-                    && !args.attachments.get().is_some_and(Vec::is_empty))
-            {
-                return Err(invalid());
-            }
-            let text = args.body.required(Op::Send, "/body")?.to_owned();
-            core.atomic(|core| {
-                if let Some(agent) = caller.agent_id() {
-                    eligible(&core.store().agent(agent)?)?;
-                }
-                let scope = Scope::read(core.store().distributed())?;
-                let result = scope.enqueue(caller.name(), to, text)?;
-                core.store()
-                    .remember_protocol(caller.name(), &id, &fingerprint, &result, 3)?;
-                Ok(Route::Reply(result))
-            })
-        })
-        .await
+        use sha2::Digest as _;
+        let fingerprint = format!(
+            "dh-send/1:{:x}",
+            sha2::Sha256::digest(request.fingerprint())
+        );
+        let Request::Send(args) = &request.request else {
+            return Err(invalid());
+        };
+        if !matches!(args.delivery_mode()?, None | Some(DeliveryMode::NextTurn))
+            || !args.delay_seconds.is_missing()
+        {
+            return Err(invalid());
+        }
+        let text = args.body.required(Op::Send, "/body")?.to_owned();
+        let paths = args
+            .attachments
+            .optional(
+                Op::Send,
+                "/attachments",
+                "an array of absolute path strings",
+            )?
+            .cloned()
+            .unwrap_or_default();
+        let send = parcels::Send {
+            caller,
+            id,
+            fingerprint,
+            request,
+            to,
+            text,
+        };
+        self.send_parcel(send, paths).await
     }
     pub(crate) async fn next_mail(
         &self,
@@ -391,7 +488,10 @@ impl Shared {
         }).await?;
         let envelope = if queued {
             self.with(move |core| {
-                core.atomic(|core| Scope::read(core.store().distributed())?.head(peer))
+                core.atomic(|core| {
+                    Scope::read(core.store().distributed())?
+                        .next_envelope(peer, &core.config().distributed)
+                })
             })
             .await?
         } else {
@@ -400,6 +500,13 @@ impl Shared {
         Ok((envelope, outcome))
     }
     pub(crate) async fn accept_mail(&self, peer: i64, env: Envelope) -> Result<Receipt> {
+        if env
+            .letter
+            .as_ref()
+            .is_some_and(|letter| !letter.files.is_empty())
+        {
+            return self.receive_parcel(peer, env).await;
+        }
         self.with(move |core| {
             core.atomic(|core| Scope::read(core.store().distributed())?.decide(core, peer, env))
         })

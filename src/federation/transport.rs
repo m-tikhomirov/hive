@@ -590,6 +590,7 @@ fn peer_protocol_contract() {
             [(
                 7,
                 directory::Summary {
+                    approval: None,
                     name: Some("reviewer".into()),
                     role: None,
                     state: "idle".into(),
@@ -615,6 +616,7 @@ fn peer_protocol_contract() {
             ..id.clone()
         },
         text: "hello".into(),
+        files: Vec::new(),
     };
     let key = mail::Key::new(1, id.clone(), &letter).unwrap();
     let packet = Traffic {

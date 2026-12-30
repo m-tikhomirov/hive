@@ -11,6 +11,57 @@ pub(crate) struct Letter {
     pub to: Id,
     pub from: Option<Id>,
     pub text: String,
+    #[serde(deserialize_with = "hive_input::decode::objects")]
+    pub files: Vec<Transfer>,
+}
+pub(crate) const TRANSFER_LIMIT: usize = 256 * 1024;
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Transfer {
+    pub name: String,
+    pub bytes: usize,
+    pub sha256: String,
+    pub data: String,
+}
+impl Transfer {
+    pub fn capture(name: String, bytes: &[u8]) -> Self {
+        use base64::Engine as _;
+        Self {
+            name,
+            bytes: bytes.len(),
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+            data: super::B64.encode(bytes),
+        }
+    }
+    pub fn unpack(&self) -> Result<Vec<u8>> {
+        let data = super::binary(&self.data)?;
+        if data.len() != self.bytes || self.sha256 != format!("{:x}", Sha256::digest(&data)) {
+            return Err(invalid());
+        }
+        Ok(data)
+    }
+}
+pub(crate) fn transfer_size(files: &[Transfer]) -> Result<i64> {
+    if files.len() > crate::limits::MAX_FILES {
+        return Err(invalid());
+    }
+    let mut bytes = 0usize;
+    for file in files {
+        bytes = bytes.checked_add(file.bytes).ok_or_else(invalid)?;
+        if bytes > TRANSFER_LIMIT
+            || file.data.len() != file.bytes.div_ceil(3) * 4
+            || file.sha256.len() != 64
+            || file.name.is_empty()
+            || file.name.len() > 255
+            || matches!(file.name.as_str(), "." | "..")
+            || file.name.contains('/')
+            || file.name.chars().any(char::is_control)
+        {
+            return Err(invalid());
+        }
+    }
+    // Charge a minimum for every entry, including zero-length files.
+    i64::try_from(bytes + files.len() * 1024).map_err(|e| invalid().with_source(e))
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +75,18 @@ impl Key {
         let digest = format!("{:x}", Sha256::digest(encode(&(seq, &id, letter))?));
         Ok(Self { seq, id, digest })
     }
+    // Local corruption check, independent of the snapshot. Even a skip must
+    // carry the original identity to recover a lost acceptance receipt.
+    pub fn identity_check(
+        &self,
+        message: &str,
+        sender: &str,
+        to: &Id,
+        text: &str,
+        has_files: bool,
+    ) -> Result<[u8; 32]> {
+        Ok(Sha256::digest(encode(&(self, message, sender, to, text, has_files))?).into())
+    }
     pub fn verify(&self, letter: Option<&Letter>) -> Result<()> {
         if self.seq < 1
             || self.digest.len() != 64
@@ -34,6 +97,9 @@ impl Key {
             || letter.is_some_and(|l| l.text.is_empty() || l.text.len() > 65536)
         {
             return Err(invalid());
+        }
+        if let Some(l) = letter {
+            transfer_size(&l.files)?;
         }
         if let Some(l) = letter
             && &Self::new(self.seq, self.id.clone(), l)? != self

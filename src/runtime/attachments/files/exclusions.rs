@@ -29,6 +29,20 @@ impl Exclusions {
         Ok(Self { paths, identities })
     }
 
+    pub(in crate::runtime::attachments) fn protect(&mut self, dir: &Path) -> Result<()> {
+        let canonical = match dir.canonicalize() {
+            Ok(path) => path,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(Error::state_io_from(e)),
+        };
+        let meta = canonical.metadata().map_err(Error::state_io_from)?;
+        if !meta.is_dir() {
+            return Err(crate::federation::denied());
+        }
+        self.identities.push((meta.dev(), meta.ino()));
+        self.paths.push(canonical);
+        Ok(())
+    }
     pub(super) fn contains_path(&self, path: &Path) -> bool {
         self.paths.iter().any(|root| path.starts_with(root))
     }

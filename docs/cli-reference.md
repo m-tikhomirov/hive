@@ -815,7 +815,7 @@ hivectl output "$ARTIFACT_ID" --offset 0 --limit 65536
   during compaction. The external tools `hive_call`, `hive_wait_message` and
   `hive_output` use the same checks.
 
-Only immediate next-turn text can cross nodes. Remote steering, redirect,
+Remote messages use immediate next-turn delivery. Remote steering, redirect,
 scheduled delivery, joins and cross-node atomic batches are unsupported.
 Each directed connection processes one message at a time. The origin queues
 up to 256 messages per peer and 2,048 in total. The destination rejects
@@ -830,6 +830,54 @@ origin daemon, run `hivectl federation skip --message "$MESSAGE_ID"`, and
 restart it. A skip cannot undo admission. On permanent retirement,
 never-attempted messages become undeliverable and unconfirmed attempts
 become uncertain. Keep damaged records offline for reconciliation.
+
+### Attachments between nodes
+
+File sharing starts disabled. In the sender’s Hive configuration, set a
+directory and destination slot. Omit `agent` for an external sender. To
+allow a hosted agent, give it a separate entry with its full local agent ID.
+The agent may send only files inside its own working directory.
+
+```yaml
+distributed:
+  file_exports:
+    - peer: 2
+      root: /home/max/project/share
+```
+
+On the receiving machine, grant the sending slot access to one exported
+recipient. Substitute the actual ID and restart both daemons.
+
+```yaml
+distributed:
+  file_imports:
+    - peer: 1
+      agent: dh1.0723bf3207f7441582cdbb7dcf848cd4.2.a.41
+```
+
+```sh
+hivectl send "$REMOTE_ID" --body "Review this report" \
+  --attach /home/max/project/share/report.txt --request-id report-17
+```
+
+Use a dedicated directory containing only material you intend to share.
+Hive accepts up to ten regular files from a single export directory, at
+most 256 KiB combined per message. Use absolute canonical paths without
+hidden components, symlinks or hard links. Private Hive state, enrollment,
+signing directories and configured credential directories are excluded.
+Hive cannot identify secrets in arbitrary project documents.
+
+A queued message owns a snapshot. Retrying the same request ID uses the
+original receipt even if the source changes or disappears. The receiver
+checks length and SHA-256 and stores its own snapshot before accepting the
+message. A path on the sender is never a substitute. Each direction has
+16 MiB per peer and 128 MiB total, charging file size plus 1 KiB per entry.
+Settlement releases outgoing bytes. Incoming snapshots count until their
+messages are purged. A full retention quota rejects new attachment messages
+so that text can still pass. A lost snapshot, or a removed export grant
+at daemon startup, triggers an automatic skip with the original message
+identity. Temporary publication failures defer delivery. Use the explicit
+skip command above for a head that cannot make progress.
 
 ### Remote projects and controls
 

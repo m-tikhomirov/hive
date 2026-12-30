@@ -124,6 +124,8 @@ pub(crate) fn export(db: &Connection, agent: &str, peer: i64, withdraw: bool) ->
 #[serde(deny_unknown_fields)]
 pub(crate) struct Summary {
     #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub approval: Option<Id>,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
     pub name: Option<String>,
     #[serde(deserialize_with = "serde::Deserialize::deserialize")]
     pub role: Option<String>,
@@ -210,6 +212,7 @@ pub(crate) fn projection(db: &Connection, peer: i64) -> Result<(i64, Projection)
             Ok((
                 r.get(0)?,
                 Summary {
+                    approval: None,
                     name: r.get(1)?,
                     role: r.get(2)?,
                     state: r.get(3)?,
@@ -346,6 +349,11 @@ impl Receiver {
             }
             if let Some(value) = &change.value {
                 value.check()?;
+                if value.approval.as_ref().is_some_and(|a| {
+                    a.issuer != peer || a.federation != network || a.kind != Kind::Approval
+                }) {
+                    return Err(denied());
+                }
             }
             self.pending.push(change);
         }
@@ -374,9 +382,9 @@ impl Cut {
         for change in self.changes {
             let serial = change.id.serial;
             if let Some(v) = change.value {
-                db.prepare_cached("INSERT INTO dh_directory(owner,serial,name,role,state) VALUES(?1,?2,?3,?4,?5)
-                   ON CONFLICT(owner,serial) DO UPDATE SET name=excluded.name,role=excluded.role,state=excluded.state").runtime()?
-                   .execute(params![peer,serial,v.name,v.role,v.state]).runtime()?;
+                db.prepare_cached("INSERT INTO dh_directory(owner,serial,name,role,state,approval) VALUES(?1,?2,?3,?4,?5,?6)
+                   ON CONFLICT(owner,serial) DO UPDATE SET name=excluded.name,role=excluded.role,state=excluded.state,approval=excluded.approval").runtime()?
+                   .execute(params![peer,serial,v.name,v.role,v.state,v.approval.map(|id|id.serial)]).runtime()?;
             } else {
                 db.execute(
                     "DELETE FROM dh_directory WHERE owner=?1 AND serial=?2",

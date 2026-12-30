@@ -616,6 +616,7 @@ fn lost_second_snapshot_page_does_not_restore_old_visibility() {
     let (db, _) = net.open(0).unwrap();
     let network = "12341234123412341234123412341234";
     let summary = Summary {
+        approval: None,
         name: None,
         role: None,
         state: "idle".into(),

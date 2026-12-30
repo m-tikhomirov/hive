@@ -63,11 +63,19 @@ fn payload(
     let mut text = String::new();
     let mut offset = 0;
     while offset < bytes && !cancelled.load(Ordering::Acquire) {
-        let request = observe::value(Observation::Read {
-            target: &format!("artifact:{id}"),
-            after: offset,
-            limit: PAGE_BYTES,
-        });
+        let request = if id.starts_with("dh1.") {
+            observe::value(Observation::Output {
+                id,
+                offset,
+                limit: PAGE_BYTES,
+            })
+        } else {
+            observe::value(Observation::Read {
+                target: &format!("artifact:{id}"),
+                after: offset,
+                limit: PAGE_BYTES,
+            })
+        };
         let Outcome::Ok(page) = reader(&request) else {
             return None;
         };
@@ -100,6 +108,26 @@ fn payload(
 mod tests {
     use super::*;
     const ID: &str = "11111111-2222-4333-8444-555555555555";
+
+    #[test]
+    fn remote_attach_loads_output_through_the_granted_owner_route() {
+        let id = format!("dh1.{}.2.f.1", "a".repeat(32));
+        let data = json!({"text":"x".repeat(17000)});
+        let text = data.to_string();
+        let bytes = text.len();
+        let mut view = json!({"events":{"events":[{"type":"assistant_message","data":{"artifact":{"id":id,"bytes":bytes}}}]}});
+        expand(
+            &mut view,
+            &mut |q| {
+                assert_eq!(q, &json!({"op":"output","id":id,"offset":0,"limit":65536}));
+                Outcome::Ok(
+                    json!({"artifact_id":id,"bytes":bytes,"text":text,"eof":true,"offset":0,"next_offset":bytes}),
+                )
+            },
+            &AtomicBool::new(false),
+        );
+        assert_eq!(view["events"]["events"][0]["data"], data);
+    }
 
     fn event(kind: &str, bytes: usize) -> Value {
         json!({"type":kind, "data":{"artifact":{"id":ID,"bytes":bytes}}})

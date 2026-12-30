@@ -277,6 +277,16 @@ impl Follower {
                     (self.pause)(backoff(attempt));
                     attempt += 1;
                 }
+                Outcome::Failed {
+                    code: ErrorCode::DaemonUnavailable,
+                    ..
+                } if self.target.starts_with("dh1.") => {
+                    if !self.send(Update::Disconnected) {
+                        return;
+                    }
+                    (self.pause)(backoff(attempt));
+                    attempt += 1;
+                }
                 // An unknown agent or any other refusal ends the view with the
                 // daemon's error; only an unreachable daemon is waited for.
                 Outcome::Failed { reply, .. } => {
@@ -294,7 +304,13 @@ impl Follower {
         }
         // The newest page can end early at its byte budget: page forward to the
         // end before following, or an idle agent would show stale history.
-        if self.refresh(false) {
+        // Remote views have no provider preview stream. Keep the durable
+        // cursor scoped to this exact target through each reconnect.
+        if self.live["remote"] == true && self.live["agent_id"] == self.target {
+            while self.refresh(false) {
+                (self.pause)(IDLE_REFRESH_DELAY);
+            }
+        } else if self.refresh(false) {
             self.follow();
         }
     }

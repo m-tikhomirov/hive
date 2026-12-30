@@ -196,6 +196,12 @@ machines. Each agent keeps its own conversation on its home machine.
 with `hivectl send "$REMOTE_ID" --body "Report progress" --wait`. The sender
 can resume a timed-out wait by message ID.
 
+Run `hivectl tui` to see available agents by node and pending approvals
+shared with your operator. Remote views resume from the last displayed
+event after a disconnect. File sharing is off by default. Both machines
+must [allow the transfer](docs/cli-reference.md#attachments-between-nodes)
+before the recipient can receive a snapshot.
+
 ## Agent settings
 
 Discover supported options, then change an agent's future turns:

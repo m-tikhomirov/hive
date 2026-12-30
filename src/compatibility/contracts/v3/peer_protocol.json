@@ -21,6 +21,7 @@
       {
         "id": "dh1.00000000000000000000000000000000.1.a.7",
         "value": {
+          "approval": null,
           "name": "reviewer",
           "role": null,
           "state": "idle"
@@ -37,12 +38,13 @@
       "key": {
         "seq": 1,
         "id": "dh1.00000000000000000000000000000000.1.m.12",
-        "digest": "aaec0eab2a0627031b478c2c2909b4894a9d208a333111c6f766096f39fb4b9a"
+        "digest": "ebc728eec57dd3c8fc99b1140618af0ec76e9248a08aea5bcf2bbefda8c9fc2f"
       },
       "letter": {
         "to": "dh1.00000000000000000000000000000000.2.a.12",
         "from": null,
-        "text": "hello"
+        "text": "hello",
+        "files": []
       }
     },
     "outcome": null,
@@ -60,7 +62,7 @@
       "key": {
         "seq": 1,
         "id": "dh1.00000000000000000000000000000000.1.m.12",
-        "digest": "aaec0eab2a0627031b478c2c2909b4894a9d208a333111c6f766096f39fb4b9a"
+        "digest": "ebc728eec57dd3c8fc99b1140618af0ec76e9248a08aea5bcf2bbefda8c9fc2f"
       },
       "decision": "accepted"
     },

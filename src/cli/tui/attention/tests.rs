@@ -14,6 +14,7 @@ fn asking(id: &str, approval: Option<&str>) -> Agent {
         waiting: None,
         approval: approval.map(str::to_owned),
         ended: false,
+        remote: false,
     }
 }
 

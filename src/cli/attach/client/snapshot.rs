@@ -52,6 +52,16 @@ impl Follower {
                     }
                     (self.pause)(IDLE_REFRESH_DELAY);
                 }
+                Outcome::Transport
+                | Outcome::Failed {
+                    code: ErrorCode::DaemonUnavailable,
+                    ..
+                } if self.target.starts_with("dh1.") => {
+                    if !self.send(Update::Disconnected) {
+                        return false;
+                    }
+                    (self.pause)(IDLE_REFRESH_DELAY);
+                }
                 failure => {
                     if !self.send(problem(failure)) {
                         return false;
@@ -84,6 +94,16 @@ impl Follower {
                     match self.read(&observe::value(Observation::Approval { approval_id: id })) {
                         Outcome::Ok(reply) => Some(views::read::<Detail>(&reply).approval),
                         // Keep the previous card; the next reply fetches it again.
+                        Outcome::Transport
+                        | Outcome::Failed {
+                            code: ErrorCode::DaemonUnavailable,
+                            ..
+                        } if self.target.starts_with("dh1.") => {
+                            if !self.send(Update::Disconnected) {
+                                return false;
+                            }
+                            None
+                        }
                         failure => {
                             if !self.send(problem(failure)) {
                                 return false;

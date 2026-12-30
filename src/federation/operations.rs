@@ -11,11 +11,26 @@ use std::{collections::BTreeMap, path::PathBuf};
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Policy {
+    pub file_exports: Vec<FileExport>,
+    pub file_imports: Vec<FileImport>,
     pub comb_targets: Vec<super::knowledge::Access>,
     pub comb_exports: Vec<super::knowledge::Grant>,
     pub projects: BTreeMap<String, Project>,
     pub grants: Vec<Grant>,
     pub coordinators: Vec<Grant>,
+}
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FileExport {
+    pub peer: i64,
+    pub agent: Option<Id>,
+    pub root: PathBuf,
+}
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FileImport {
+    pub peer: i64,
+    pub agent: Id,
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,7 +78,26 @@ impl Policy {
                     .as_ref()
                     .is_none_or(|id| id.kind == Kind::Agent && g.allow == [Permission::Spawn])
         };
-        self.comb_targets.len() <= 128
+        self.file_exports.len() <= 512
+            && self.file_imports.len() <= 512
+            && self.file_exports.iter().all(|r| {
+                r.peer > 0
+                    && r.agent.as_ref().is_none_or(|id| id.kind == Kind::Agent)
+                    && r.root.is_absolute()
+                    && r.root.parent().is_some()
+                    && r.root.as_os_str().len() <= 4096
+                    && r.root.components().all(|c| {
+                        matches!(
+                            c,
+                            std::path::Component::RootDir | std::path::Component::Normal(_)
+                        )
+                    })
+            })
+            && self
+                .file_imports
+                .iter()
+                .all(|r| r.peer > 0 && r.agent.kind == Kind::Agent)
+            && self.comb_targets.len() <= 128
             && self.comb_exports.len() <= 512
             && self.comb_targets.iter().enumerate().all(|(i, g)| {
                 g.valid()
@@ -141,6 +175,12 @@ pub(crate) enum Operation {
     },
     Status {
         target: Id,
+    },
+    Attach {
+        target: Id,
+        after: Option<u64>,
+        before: Option<u64>,
+        limit: u64,
     },
     History {
         target: Id,

@@ -1,0 +1,326 @@
+//! Opt-in acceptance using independent daemons, roots, mock providers and certificates.
+//! Run on a single Linux host. A loopback test does not measure WAN latency.
+use super::*;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    thread,
+};
+
+const WORKERS: usize = 10;
+const MASTER: usize = WORKERS + 1;
+const DEADLINE: Duration = Duration::from_secs(90);
+fn alias(i: usize) -> String {
+    format!("worker-{i}")
+}
+fn db(f: &Harness) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open_with_flags(
+        f.root.join("runtime/runtime.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    db.busy_timeout(Duration::from_secs(3)).unwrap();
+    db
+}
+fn configure(nodes: &mut [Harness]) -> Vec<String> {
+    let names: Vec<_> = (0..WORKERS)
+        .map(alias)
+        .chain(std::iter::once("master".into()))
+        .collect();
+    let roster: Vec<_> = nodes
+        .iter()
+        .zip(&names)
+        .map(|(node, name)| (node, name.as_str()))
+        .collect();
+    enroll(&roster);
+    let mut ids = Vec::new();
+    for (i, f) in nodes.iter_mut().take(WORKERS).enumerate() {
+        f.start();
+        let id=f.ok(json!({"op":"spawn","role":"implementor","cwd":f.tmp.path().canonicalize().unwrap(),"body":"reply:ready"}))["agent_id"].as_str().unwrap().to_owned();
+        f.settled(&id);
+        f.shutdown();
+        for (j, name) in names.iter().enumerate() {
+            if i != j {
+                ctl(f, &["federation", "export", "--agent", &id, "--to", name]);
+            }
+        }
+        ids.push(id);
+    }
+    for (i, node) in nodes.iter().enumerate() {
+        let root = node.tmp.path().canonicalize().unwrap().join("share");
+        fs::create_dir(&root).unwrap();
+        fs::write(
+            root.join("sample.txt"),
+            format!("proof from slot {}", i + 1),
+        )
+        .unwrap();
+        let exports: Vec<_> = (0..WORKERS)
+            .filter(|j| *j != i)
+            .map(|j| json!({"peer":j+1,"root":root,"agent":ids.get(i)}))
+            .collect();
+        let imports: Vec<_> = (1..=MASTER)
+            .filter(|j| *j != i + 1 && i < WORKERS)
+            .map(|j| json!({"peer":j,"agent":ids[i]}))
+            .collect();
+        node.edit_config(|c| {
+            c["distributed"] = json!({"file_imports":imports,"file_exports":exports})
+        });
+    }
+    ids
+}
+fn connected(nodes: &[Harness]) {
+    for (i, f) in nodes.iter().enumerate() {
+        support::wait::wait_until(DEADLINE, Duration::from_millis(200), "full mesh", || {
+            let page = f.ok(json!({"op":"agents","limit":50}));
+            let count = page["agents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| v["remote"] == true && v["online"] == true)
+                .count();
+            (count == WORKERS - usize::from(i < WORKERS)).then_some(())
+        });
+    }
+}
+fn local(f: &Harness, id: &str) -> Duration {
+    let start = Instant::now();
+    for _ in 0..10 {
+        let reply = ctl(
+            f,
+            &[
+                "send",
+                id,
+                "--body",
+                "reply:ok",
+                "--wait",
+                "--timeout",
+                "30",
+            ],
+        );
+        assert_eq!(reply["outcome"], "replied");
+    }
+    start.elapsed()
+}
+
+struct Receipt {
+    message: String,
+    target: usize,
+    body: String,
+    latency: Duration,
+}
+fn send(f: &Harness, ids: &[String], origin: usize, target: usize, attach: bool) -> Receipt {
+    let body = format!("reply:exchange-{origin}-{target}-{attach}");
+    let mut args = json!({"target":ids[target],"body":body,"request_id":format!("mesh-{origin}-{target}-{attach}")});
+    if attach {
+        args["attachments"] = json!([f
+            .tmp
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("share/sample.txt")])
+    }
+    let start = Instant::now();
+    let msg = if origin == WORKERS {
+        let key = args.as_object_mut().unwrap().remove("request_id").unwrap();
+        args["op"] = json!("send");
+        let sent = f.call_id(key.as_str().unwrap(), args.clone());
+        assert_eq!(sent, f.call_id(key.as_str().unwrap(), args));
+        sent
+    } else {
+        remote_tool(f, &ids[origin], "hive_send", args)
+    };
+    let message = msg["message_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{msg}"))
+        .to_owned();
+    Receipt {
+        message,
+        target,
+        body,
+        latency: start.elapsed(),
+    }
+}
+
+fn check(nodes: &[Harness], ids: &[String], receipts: &[Receipt], attach: bool) {
+    let mut unique = BTreeSet::new();
+    for r in receipts {
+        assert!(unique.insert(&r.message));
+        let f = &nodes[r.target];
+        let expected = received_by_id(f, &ids[r.target], &r.message);
+        assert_eq!(expected["body"], r.body);
+        if attach {
+            let path = expected["attachments"][0]["source"]["path"]
+                .as_str()
+                .unwrap();
+            let slot = r.message.split('.').nth(2).unwrap();
+            assert_eq!(
+                fs::read_to_string(path).unwrap(),
+                format!("proof from slot {slot}")
+            );
+        }
+    }
+    assert_eq!(unique.len(), 100);
+    let rounds = if attach { 2 } else { 1 };
+    for f in &nodes[..WORKERS] {
+        let db = db(f);
+        support::wait::wait_until(
+            DEADLINE,
+            Duration::from_millis(100),
+            "settled routes and turns",
+            || {
+                let (rows,complete,turns,settled):(i32,i32,i32,i32)=db.query_row("SELECT count(*),sum(m.state='completed'),count(DISTINCT d.recipient_turn),(SELECT count(*) FROM dh_outbox WHERE state='accepted') FROM dh_inbound i JOIN messages m ON m.id=i.message JOIN deliveries d ON d.message_id=m.id",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+                assert!(rows <= 10 * rounds);
+                (rows == 10 * rounds && complete == rows && turns == rows && settled == 9 * rounds)
+                    .then_some(())
+            },
+        );
+    }
+}
+fn received_by_id(f: &Harness, agent: &str, id: &str) -> Value {
+    support::wait::wait_until(DEADLINE, Duration::from_millis(150), "delivery", || {
+        let rows = f.ok(json!({"op":"messages","target":agent,"limit":100}));
+        rows["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .cloned()
+    })
+}
+fn rss(nodes: &[Harness]) -> u64 {
+    let pids = nodes
+        .iter()
+        .map(|f| f.daemon.as_ref().unwrap().id().to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let output = support::command("ps")
+        .args(["-o", "rss=", "-p", &pids])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let values: Vec<u64> = std::str::from_utf8(&output.stdout)
+        .unwrap()
+        .split_whitespace()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert_eq!(values.len(), nodes.len());
+    values.iter().sum()
+}
+
+#[test]
+#[ignore = "eleven-daemon release acceptance"]
+fn ten_workers_and_operator_exchange_all_routes() {
+    let baseline = {
+        let mut f = Harness::new();
+        f.start();
+        let id = f.spawn("reply:ready");
+        f.settled(&id);
+        local(&f, &id)
+    };
+    let mut nodes: Vec<_> = (0..MASTER).map(|_| Harness::new()).collect();
+    let ids = configure(&mut nodes);
+    assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), WORKERS);
+    for f in &mut nodes {
+        f.start()
+    }
+    connected(&nodes);
+    let enrolled = local(&nodes[0], &ids[0]);
+    eprintln!("local_10_standalone={baseline:?} local_10_enrolled={enrolled:?}");
+    for attach in [false, true] {
+        let start = Instant::now();
+        nodes[WORKERS].shutdown();
+        nodes[0].shutdown();
+        let mut receipts = thread::scope(|s| {
+            let mut handles = Vec::new();
+            for (origin, f) in nodes.iter().enumerate().take(WORKERS).skip(1) {
+                let ids = &ids;
+                handles.push(s.spawn(move || {
+                    (0..WORKERS)
+                        .filter(|j| *j != origin)
+                        .map(|target| send(f, ids, origin, target, attach))
+                        .collect::<Vec<_>>()
+                }));
+            }
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let backlog: i64 = nodes[1..WORKERS]
+            .iter()
+            .map(|f| {
+                db(f)
+                    .query_row(
+                        "SELECT count(*) FROM dh_outbox WHERE state='queued_remote' AND peer=1",
+                        [],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .unwrap()
+            })
+            .sum();
+        assert_eq!(backlog, 9);
+        nodes[1].shutdown();
+        nodes[1].start();
+        let heal = Instant::now();
+        nodes[0].start();
+        nodes[WORKERS].start();
+        connected(&nodes);
+        for r in receipts.iter().filter(|r| r.target == 0) {
+            received_by_id(&nodes[0], &ids[0], &r.message);
+        }
+        let catch_up = heal.elapsed();
+        for target in 1..WORKERS {
+            receipts.push(send(&nodes[0], &ids, 0, target, attach));
+        }
+        let master = &nodes[WORKERS];
+        let replies = thread::scope(|s| {
+            let requests: Vec<_> = (0..WORKERS)
+                .map(|target| {
+                    let ids = &ids;
+                    s.spawn(move || {
+                        let start = Instant::now();
+                        let r = send(master, ids, WORKERS, target, attach);
+                        let reply = ctl(
+                            master,
+                            &["wait", "--message", &r.message, "--timeout", "60"],
+                        );
+                        assert_eq!(reply["outcome"], "replied", "{reply}");
+                        assert_eq!(reply["result"]["message_id"], r.message);
+                        (r, start.elapsed())
+                    })
+                })
+                .collect();
+            requests
+                .into_iter()
+                .map(|t| t.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let mut latency = Vec::new();
+        for (r, time) in replies {
+            receipts.push(r);
+            latency.push(time)
+        }
+        latency.sort_unstable();
+        check(&nodes, &ids, &receipts, attach);
+        let mut admissions: Vec<_> = receipts.iter().map(|r| r.latency).collect();
+        admissions.sort_unstable();
+        let mut usage = BTreeMap::new();
+        for (i, f) in nodes.iter().enumerate() {
+            let total: i64 = db(f)
+                .query_row("SELECT coalesce(sum(charge),0) FROM dh_parcels", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            usage.insert(i, total);
+        }
+        eprintln!(
+            "attachment={attach} routes=110 elapsed={:?} admission_p50={:?} admission_max={:?} reply_p50={:?} reply_max={:?} isolated_backlog={backlog} catch_up={catch_up:?} retained_charge={} daemon_rss_kib={}",
+            start.elapsed(),
+            admissions[49],
+            admissions[99],
+            latency[4],
+            latency[9],
+            usage.values().sum::<i64>(),
+            rss(&nodes)
+        );
+    }
+}

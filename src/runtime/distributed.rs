@@ -272,3 +272,45 @@ impl<'a> Scope<'a> {
         Ok(page)
     }
 }
+
+impl Scope<'_> {
+    pub(in crate::runtime) fn combined_tree(&self, mut page: Value) -> Result<Value> {
+        let label: String = self
+            .db
+            .query_row(
+                "SELECT alias FROM dh_peers WHERE slot=?1",
+                [self.slot],
+                |r| r.get(0),
+            )
+            .runtime()?;
+        let items = page["agents"].as_array_mut().ok_or_else(invalid)?;
+        for row in &mut *items {
+            row["node"] = json!(label);
+            row["online"] = json!(true);
+        }
+        let now = crate::convert::capped_i64(crate::state::now());
+        let mut stmt=self.db.prepare_cached(
+            "SELECT d.owner,d.serial,p.alias,d.name,d.role,d.state,p.connected AND p.seen>=?1-?2,
+                    CASE WHEN local.operator=1 THEN d.approval END
+             FROM dh_directory d JOIN dh_peers p ON d.owner=p.slot JOIN dh_peers local ON local.slot=?3
+             WHERE p.seen BETWEEN ?1-?4 AND ?1 ORDER BY d.owner,d.serial LIMIT ?5").runtime()?;
+        let room = super::read_api::TREE_ROWS.saturating_sub(items.len());
+        let rows=stmt.query_map(params![now,FRESH,self.slot,TTL,i64::try_from(room+1).map_err(|e|invalid().with_source(e))?],|r|{
+            let peer=r.get(0)?;
+            let online=r.get::<_,bool>(6)?;
+            let approval=r.get::<_,Option<i64>>(7)?.filter(|_|online).map(|n|self.id(peer,Kind::Approval,n));
+            Ok(json!({"id":self.id(peer,Kind::Agent,r.get(1)?),"node":r.get::<_,String>(2)?,"online":online,
+                "remote":true,"name":r.get::<_,Option<String>>(3)?,"role":r.get::<_,Option<String>>(4)?,
+                "state":r.get::<_,String>(5)?,"approval_id":approval}))
+        }).runtime()?;
+        for (i, row) in rows.enumerate() {
+            let row = row.runtime()?;
+            if i == room {
+                page["truncated"] = json!(true);
+                break;
+            }
+            items.push(row);
+        }
+        Ok(page)
+    }
+}

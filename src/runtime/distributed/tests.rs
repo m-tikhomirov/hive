@@ -13,7 +13,7 @@ fn db() -> (tempfile::TempDir, Connection) {
     db.execute("INSERT INTO dh_peers(slot,alias,operator,revision,seen,connected) VALUES(1,'first',0,1,?1,1),(2,'here',0,1,NULL,0),(3,'last',0,1,?1,0)",[i64::try_from(crate::state::now()).unwrap()]).unwrap();
     db.execute("INSERT INTO agents(id,data,process_options,auth_checked_revision,task_outcome,expired,auth,state)
             VALUES(?1,json_object('tool_catalog',3,'name','duplicate','role','reviewer'),'{}',0,'open',0,'demo','idle')",[LOCAL]).unwrap();
-    db.execute("INSERT INTO dh_directory VALUES(1,1,'duplicate','reviewer','idle'),(3,1,'duplicate','reviewer','stopped')",[]).unwrap();
+    db.execute("INSERT INTO dh_directory(owner,serial,name,role,state) VALUES(1,1,'duplicate','reviewer','idle'),(3,1,'duplicate','reviewer','stopped')",[]).unwrap();
     (tmp, db)
 }
 

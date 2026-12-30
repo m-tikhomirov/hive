@@ -14,6 +14,7 @@ fn agent(id: &str, parent: Option<&str>, state: &str) -> Agent {
         waiting: None,
         approval: None,
         ended: false,
+        remote: false,
     }
 }
 

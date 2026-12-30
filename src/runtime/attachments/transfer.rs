@@ -1,0 +1,119 @@
+//! The file name and immutable bytes cross a link. Neither endpoint
+//! accepts an attachment path or trusted file metadata from its peer.
+use super::{Result, files};
+use crate::federation::{
+    denied,
+    mail::{TRANSFER_LIMIT, Transfer, transfer_size},
+};
+use std::{
+    io::Read,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+
+pub(in crate::runtime) struct Export {
+    pub root: PathBuf,
+    pub workspace: Option<PathBuf>,
+    pub private: PathBuf,
+    pub credentials: Vec<PathBuf>,
+    pub configs: Vec<PathBuf>,
+    pub paths: Vec<PathBuf>,
+}
+
+fn exact(path: &Path) -> Result<()> {
+    let canonical = path.canonicalize().map_err(|e| denied().with_source(e))?;
+    if canonical.as_os_str() != path.as_os_str()
+        || path
+            .components()
+            .any(|part| part.as_os_str().as_encoded_bytes().starts_with(b"."))
+    {
+        return Err(denied());
+    }
+    Ok(())
+}
+
+impl Export {
+    pub(in crate::runtime) fn capture(self) -> Result<(String, Vec<Transfer>)> {
+        exact(&self.root)?;
+        if !self.root.is_dir() || self.paths.is_empty() || self.paths.len() > super::MAX_FILES {
+            return Err(denied());
+        }
+        let mut excluded = files::Exclusions::new(&self.private, &self.private)?;
+        for file in self.credentials {
+            excluded.protect(file.parent().ok_or_else(denied)?)?;
+            // Also protect the target directory of a configured credential symlink.
+            match file.canonicalize() {
+                Ok(path) => excluded.protect(path.parent().ok_or_else(denied)?)?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(denied().with_source(e)),
+            }
+        }
+        let mut private_files = Vec::new();
+        for p in &self.configs {
+            match p.metadata() {
+                Ok(m) => private_files.push((m.dev(), m.ino())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(denied().with_source(e)),
+            }
+        }
+        if let Some(path) = &self.workspace {
+            exact(path)?
+        }
+        let mut left = TRANSFER_LIMIT;
+        let mut files = Vec::new();
+        for path in self.paths {
+            if !path.starts_with(&self.root)
+                || self
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|cwd| !path.starts_with(cwd))
+            {
+                return Err(denied());
+            }
+            exact(&path)?;
+            let mut source = files::SourceFile::open(&path, &excluded)?;
+            let meta = source
+                .file
+                .metadata()
+                .map_err(|e| denied().with_source(e))?;
+            if source.path.as_os_str() != path.as_os_str()
+                || self.configs.contains(&path)
+                || private_files.contains(&(meta.dev(), meta.ino()))
+                || meta.nlink() != 1
+                || meta.len() > crate::convert::usize_u64(left)
+            {
+                return Err(denied());
+            }
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(denied)?;
+            let mut bytes =
+                vec![0; usize::try_from(meta.len()).map_err(|e| denied().with_source(e))?];
+            source
+                .file
+                .read_exact(&mut bytes)
+                .map_err(|e| denied().with_source(e))?;
+            source.unchanged()?;
+            if source
+                .file
+                .metadata()
+                .map_err(|e| denied().with_source(e))?
+                .nlink()
+                != 1
+            {
+                return Err(denied());
+            }
+            left -= bytes.len();
+            files.push(Transfer::capture(name.to_owned(), &bytes));
+        }
+        transfer_size(&files)?;
+        Ok((
+            self.root
+                .into_os_string()
+                .into_string()
+                .map_err(|_| denied())?,
+            files,
+        ))
+    }
+}

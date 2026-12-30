@@ -9,20 +9,30 @@ const INITIAL_CAPACITY: usize = 8192;
 pub(super) enum Frame {
     Request,
     Response,
+    FollowResponse,
 }
 impl Frame {
     fn limit(self) -> u64 {
         match self {
             Self::Request => REQUEST_BYTES,
-            Self::Response => crate::limits::JOIN_TRANSPORT_BYTES as u64,
+            Self::Response | Self::FollowResponse => crate::limits::JOIN_TRANSPORT_BYTES as u64,
         }
     }
     fn text(self, bytes: Vec<u8>) -> Result<String> {
         if bytes.len() as u64 > self.limit() {
             return Err(match self {
                 Self::Request => Error::invalid_request("Control request exceeds 1 MiB."),
-                Self::Response => Error::daemon_protocol_error("Daemon response exceeds 64 MiB."),
+                Self::Response | Self::FollowResponse => {
+                    Error::daemon_protocol_error("Daemon response exceeds 64 MiB.")
+                }
             });
+        }
+        // The daemon always terminates a reply with LF. A qualified follower
+        // can retry an interrupted frame, even if EOF splits a UTF-8 character.
+        if matches!(self, Self::FollowResponse) && !bytes.ends_with(b"\n") {
+            return Err(Error::state_io_from(
+                std::io::ErrorKind::UnexpectedEof.into(),
+            ));
         }
         String::from_utf8(bytes).map_err(|cause| {
             Error::state_io_from(std::io::Error::new(std::io::ErrorKind::InvalidData, cause))

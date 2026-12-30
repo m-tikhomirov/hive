@@ -31,6 +31,7 @@ pub(super) struct Agent {
     pub waiting: Option<String>,
     pub approval: Option<String>,
     pub ended: bool,
+    pub remote: bool,
 }
 
 impl Agent {}
@@ -105,7 +106,7 @@ pub(super) fn rows(reply: &Value) -> Vec<Agent> {
                 id: row.id?.to_owned(),
                 parent: row.parent_id.map(str::to_owned),
                 role: row.role.map(str::to_owned),
-                name: row.name.map(str::to_owned),
+                name: row.display_name(),
                 state: row.state.unwrap_or_default().to_owned().into(),
                 sandbox: row.sandbox.unwrap_or_default().to_owned(),
                 one_shot: row.one_shot,
@@ -113,6 +114,7 @@ pub(super) fn rows(reply: &Value) -> Vec<Agent> {
                 waiting: row.waiting_reason.map(str::to_owned),
                 approval: row.approval_id.map(str::to_owned),
                 ended: row.ended,
+                remote: row.remote,
             })
         })
         .collect()
@@ -193,7 +195,7 @@ impl Sidebar {
             // Agents retained earlier come first, newly ended ones last, so the
             // cap drops the oldest.
             let (mut gone, just_ended): (Vec<Agent>, Vec<Agent>) = missing
-                .filter(|agent| agent.ended || !truncated)
+                .filter(|agent| !agent.remote && (agent.ended || !truncated))
                 .cloned()
                 .partition(|agent| agent.ended);
             gone.extend(ended_now(just_ended, &outcome));
