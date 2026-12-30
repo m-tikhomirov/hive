@@ -6,6 +6,7 @@ use crate::error::{Error, Result};
 pub(crate) enum Caller {
     Human,
     System,
+    Peer(std::sync::Arc<super::distributed::Principal>),
     Agent {
         id: String,
         execution: String,
@@ -17,6 +18,7 @@ impl Caller {
         match self {
             Self::Human => "human",
             Self::System => "system",
+            Self::Peer(p) => &p.name,
             Self::Agent { id, .. } => id,
         }
     }
@@ -42,7 +44,7 @@ impl Caller {
     }
     pub(in crate::runtime) fn check(&self, core: &Core) -> Result<()> {
         match self {
-            Self::Human | Self::System => {
+            Self::Human | Self::System | Self::Peer(_) => {
                 if core.shutdown().load(std::sync::atomic::Ordering::Relaxed) {
                     return Err(Error::daemon_stopping("Daemon is shutting down."));
                 }

@@ -17,13 +17,11 @@ const STARTUP_EXIT_DRAIN_GRACE: Duration = Duration::from_secs(1);
 const TRANSLATION_FRAME_BUDGET: usize = 256;
 
 impl Rpc {
-    #[cfg(feature = "comb")]
-    pub(crate) fn forget_comb_turn(&mut self, turn: &str) {
+    pub(crate) fn forget_pending_tool_turn(&mut self, turn: &str) {
         if let Some(codec) = &mut self.claude {
-            codec.forget_comb_turn(turn);
+            codec.forget_pending_tool_turn(turn);
         }
     }
-    #[cfg(feature = "comb")]
     pub(crate) fn forget_tool(&mut self, id: &Value) -> Result<()> {
         if let Some(codec) = &mut self.claude {
             codec.forget_tool(id)?;

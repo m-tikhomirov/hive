@@ -410,6 +410,19 @@ fn withdrawn_target_consumes_skip_before_other_queued_work() {
     a.start();
     b.start();
     see(&a, "beta", &first);
+    let admitted = ctl(
+        &a,
+        &[
+            "send",
+            &first,
+            "--body",
+            "reply:admitted",
+            "--wait",
+            "--timeout",
+            "10",
+        ],
+    );
+    assert_eq!(admitted["outcome"], "replied");
     b.shutdown();
     let blocked = a.ok(json!({"op":"send","target":first,"body":"must not be delivered"}));
     let next = a.ok(json!({"op":"send","target":second,"body":"reply:after"}));
@@ -437,6 +450,9 @@ fn withdrawn_target_consumes_skip_before_other_queued_work() {
         ],
     );
     assert_eq!(result["result"]["output"]["text"], "reply:after");
+    let proof = a.ok(json!({"op":"message_result","message_id":admitted["message_id"]}));
+    assert_eq!(proof["delivery_state"], "accepted", "{proof}");
+    assert_eq!(proof["outcome"], "observation_unavailable", "{proof}");
     assert_eq!(
         a.ok(json!({"op":"message_result","message_id":blocked["message_id"]}))["delivery_state"],
         "rejected"
@@ -446,6 +462,282 @@ fn withdrawn_target_consumes_skip_before_other_queued_work() {
             .as_array()
             .unwrap()
             .len(),
-        1
+        2
     );
+}
+
+fn projects(b: &Harness) {
+    b.edit_config(|cfg|cfg["distributed"]=json!({
+        "projects":{"api":{"cwd":b.tmp.path().canonicalize().unwrap(),"roles":["reviewer"],"sandbox":"read-only"}},
+        "grants":[{"peer":3,"project":"api","sandbox":"read-only","allow":["spawn","status","history","output","approvals","respond","interrupt","stop","resume","terminate"]}]
+    }));
+}
+#[test]
+fn operator_project_worker_lifecycle_is_owner_bound_and_idempotent() {
+    let (mut a, mut b, mut master) = network();
+    projects(&b);
+    a.start();
+    b.start();
+    master.start();
+    let other = export_after_start(&mut b, "master");
+    see(&master, "beta", &other);
+    master.expect_err(json!({"op":"read","target":other}), "invalid_request");
+    let request =
+        json!({"op":"spawn","role":"reviewer","node":"beta","project":"api","body":"reply:from-b"});
+    a.expect_err(request.clone(), "invalid_request");
+    master.expect_err(json!({"op":"spawn","role":"reviewer","node":"beta","project":"api","sandbox":"full-access","body":"bad"}),"invalid_request");
+    let failed = support::command(cli_binary())
+        .arg("--state-dir")
+        .arg(&master.root)
+        .args([
+            "spawn",
+            "reviewer",
+            "--node",
+            "beta",
+            "--project",
+            "wrong",
+            "--body",
+            "no",
+        ])
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    let error = String::from_utf8(failed.stderr).unwrap();
+    let key = error
+        .split_once("--request-id ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap();
+    assert!(uuid::Uuid::parse_str(key).is_ok(), "{error}");
+    let spawned = ctl(
+        &master,
+        &[
+            "spawn",
+            "reviewer",
+            "--node",
+            "beta",
+            "--project",
+            "api",
+            "--body",
+            "reply:from-b",
+            "--request-id",
+            "project-worker",
+        ],
+    );
+    let agent = spawned["agent_id"].as_str().unwrap();
+    assert!(spawned["operation_id"].as_str().unwrap().contains(".3.o."));
+    assert!(agent.contains(".2.a."));
+    assert_eq!(master.call_id("project-worker", request.clone()), spawned);
+    b.settled(agent);
+    // Simulate the origin dying after the owner committed but before
+    // recording the reply. A moved alias cannot retarget this operation.
+    master.shutdown();
+    {
+        let db = rusqlite::Connection::open(master.root.join("runtime/runtime.sqlite")).unwrap();
+        db.execute(
+            "UPDATE dh_operations SET response=NULL WHERE id=?1",
+            [spawned["operation_id"].as_str().unwrap()],
+        )
+        .unwrap();
+    }
+    a.shutdown();
+    b.shutdown();
+    let home = a.tmp.path().canonicalize().unwrap();
+    let ledger = home.join("authority");
+    let roster = home.join("renamed.json");
+    ctl(
+        &a,
+        &[
+            "federation",
+            "update",
+            "--authority",
+            ledger.to_str().unwrap(),
+            "--slot",
+            "2",
+            "--alias",
+            "renamed",
+        ],
+    );
+    ctl(
+        &a,
+        &[
+            "federation",
+            "update",
+            "--authority",
+            ledger.to_str().unwrap(),
+            "--slot",
+            "1",
+            "--alias",
+            "beta",
+        ],
+    );
+    ctl(
+        &a,
+        &[
+            "federation",
+            "roster",
+            "--authority",
+            ledger.to_str().unwrap(),
+            "--out",
+            roster.to_str().unwrap(),
+        ],
+    );
+    for f in [&a, &b, &master] {
+        ctl(
+            f,
+            &[
+                "federation",
+                "refresh",
+                "--roster",
+                roster.to_str().unwrap(),
+            ],
+        );
+    }
+    a.start();
+    b.start();
+    master.start();
+    see(&master, "renamed", &other);
+    assert_eq!(master.call_id("project-worker", request.clone()), spawned);
+    assert!(
+        master.call_id(
+            "project-worker",
+            json!({"op":"spawn","role":"reviewer","node":"alpha","project":"api","body":"other"})
+        )["error"]
+            .is_object()
+    );
+    // Restart leaves an idle conversation unloaded. Replaying its
+    // receipt must neither start a new worker nor wake the original.
+    assert_eq!(
+        b.ok(json!({"op":"status","target":agent}))["agent"]["state"],
+        "stopped"
+    );
+    assert_eq!(
+        b.ok(json!({"op":"agents"}))["agents"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let status = ctl(&master, &["status", agent]);
+    assert_eq!(status["agent"]["sandbox"], "read-only", "{status}");
+    assert!(status["agent"].get("cwd").is_none());
+    let page = ctl(&master, &["read", agent]);
+    assert!(
+        page["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["data"]["text"] == "reply:from-b"),
+        "{page}"
+    );
+    assert!(!page.to_string().contains(b.tmp.path().to_str().unwrap()));
+    ctl(
+        &master,
+        &["send", agent, "--body", "join-output:utf8", "--wait"],
+    );
+    b.settled(agent);
+    master.expect_err(json!({"op":"interrupt","target":agent}), "no_active_turn");
+    let output = master.ok(json!({"op":"read","target":agent}));
+    let artifact = output["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|e| e["data"]["artifact"]["id"].as_str())
+        .unwrap();
+    master.expect_err(
+        json!({"op":"output","id":artifact,"offset":10}),
+        "invalid_artifact_offset",
+    );
+    master.expect_err(
+        json!({"op":"output","id":artifact,"offset":999999999}),
+        "artifact_unavailable",
+    );
+    let data = ctl(&master, &["output", artifact, "--limit", "128"]);
+    assert!(data["text"].as_str().unwrap().starts_with("{\"text\":\"🙂"));
+    b.ok(json!({"op":"send","target":agent,"body":r#"ask:{"message":"Go?","request_id":"q"}"#}));
+    let q = support::wait::wait_until(
+        support::wait::TEST_TIMEOUT,
+        support::wait::POLL_INTERVAL,
+        "project approval",
+        || {
+            let page = master.ok(json!({"op":"approvals","agent":agent}));
+            page["approvals"][0]["id"].as_str().map(str::to_owned)
+        },
+    );
+    assert_eq!(
+        master.ok(json!({"op":"approval","approval_id":q}))["approval"]["message"],
+        "Go?"
+    );
+    let answer = master.ok(json!({"op":"respond","approval_id":q,"action":"accept"}));
+    assert_eq!(answer["recipient"], agent);
+    master.expect_err(
+        json!({"op":"respond","approval_id":q,"action":"decline"}),
+        "approval_closed",
+    );
+    b.settled(agent);
+    let msgs = b.ok(json!({"op":"messages","target":agent}));
+    let row = &msgs["messages"][0];
+    assert_eq!(row["kind"], "approval_answer", "{row}");
+    assert!(row["sender"].as_str().unwrap().starts_with("operator:"));
+    for op in ["stop", "resume", "terminate"] {
+        master.ok(json!({"op":op,"target":agent}));
+        if op == "stop" {
+            b.wait(agent, |a| a.state == "stopped");
+        }
+        if op == "resume" {
+            b.settled(agent);
+        }
+    }
+    b.wait_purgeable(agent);
+    b.ok(json!({"op":"purge","target":agent}));
+    master.expect_err(json!({"op":"approval","approval_id":q}), "invalid_request");
+    master.expect_err(
+        json!({"op":"respond","approval_id":q,"action":"accept"}),
+        "invalid_request",
+    );
+    b.shutdown();
+    master.shutdown();
+    master.start();
+    assert_eq!(master.call_id("project-worker", request), spawned);
+}
+
+fn export_after_start(f: &mut Harness, to: &str) -> String {
+    let id = f.spawn("reply:other");
+    f.settled(&id);
+    f.shutdown();
+    ctl(f, &["federation", "export", "--agent", &id, "--to", to]);
+    f.start();
+    id
+}
+
+#[test]
+fn only_an_explicit_coordinator_can_launch_a_remote_worker_and_receive_a_reply() {
+    let (mut a, mut b, _) = network();
+    let lead = export(&mut a, "beta");
+    let grant =
+        json!({"peer":2,"project":"api","agent":lead,"allow":["spawn"],"sandbox":"read-only"});
+    a.edit_config(|cfg| cfg["distributed"] = json!({"coordinators":[grant]}));
+    projects(&b);
+    b.edit_config(|cfg| {
+        cfg["distributed"]["grants"].as_array_mut().unwrap().push(
+            json!({"peer":1,"agent":lead,"project":"api","sandbox":"read-only","allow":["spawn"]}),
+        )
+    });
+    a.start();
+    b.start();
+    see(&b, "alpha", &lead);
+    let spawn = remote_tool(
+        &a,
+        &lead,
+        "hive_spawn",
+        json!({"node":"beta","project":"api","role":"reviewer","body":"ping","request_id":"child"}),
+    );
+    let child = spawn["agent_id"].as_str().unwrap();
+    received(&a, &lead, child, "pong");
+    let status = b.ok(json!({"op":"status","target":child}));
+    assert!(status["agent"]["parent_id"].is_null());
+    assert_eq!(status["agent"]["lifetime"], "independent");
+    assert_eq!(status["agent"]["sandbox"], "read-only");
 }

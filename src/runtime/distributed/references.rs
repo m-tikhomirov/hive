@@ -62,7 +62,7 @@ impl Scope<'_> {
             self.network, self.slot, kind, key
         ))
     }
-    fn local(&self, key: &str, kind: &str) -> Result<String> {
+    pub(super) fn local(&self, key: &str, kind: &str) -> Result<String> {
         if let Some(local) =
             key.strip_prefix(&format!("local.{}.{}.{}.", self.network, self.slot, kind))
         {

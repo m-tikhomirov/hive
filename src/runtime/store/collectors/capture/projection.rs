@@ -54,6 +54,8 @@ pub(super) struct FailureCode {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Answer<'a> {
+    #[serde(borrow, deserialize_with = "field")]
+    pub operator: Option<&'a str>,
     #[serde(deserialize_with = "present")]
     pub action: Option<Value>,
     #[serde(borrow, deserialize_with = "field")]

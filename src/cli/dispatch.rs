@@ -140,10 +140,40 @@ impl Invocation {
             Command::Resume(args) => Request::Resume(args.request()),
             Command::Interrupt(args) => Request::Interrupt(args.request()),
         };
+        self.announce_remote_key(&request)?;
         remote_response(&self.root, &self.request_id, request)
     }
 
+    // Report generated keys before any delivery attempt, even if the local
+    // daemon itself disappears without returning an error envelope.
+    fn announce_remote_key(&self, request: &Request) -> Result<()> {
+        if self.cli.command.request_id().is_some() {
+            return Ok(());
+        }
+        let distributed = match request {
+            Request::Spawn(args) => !args.node.is_missing(),
+            Request::Respond(args) => args
+                .approval_id
+                .as_str()
+                .is_some_and(|id| id.starts_with("dh1.")),
+            Request::Stop(a)
+            | Request::Resume(a)
+            | Request::Interrupt(a)
+            | Request::Terminate(a) => a.target.as_str().is_some_and(|s| s.starts_with("dh1.")),
+            _ => false,
+        };
+        if distributed {
+            super::parsing::progress(&format!(
+                "Hive: retry with the same arguments and --request-id {}
+",
+                self.request_id
+            ))?;
+        }
+        Ok(())
+    }
+
     fn run_content(&self, request: Request) -> Result<CommandOutcome> {
+        self.announce_remote_key(&request)?;
         match (&self.cli.command, request) {
             (Command::Send(args), Request::Send(input)) => {
                 args.run(&self.root, &self.request_id, input)

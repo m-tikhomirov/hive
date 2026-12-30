@@ -99,7 +99,7 @@ fn approval<'a>(
         source,
         records::Automatic::Approval {
             source,
-            actor: "human",
+            actor: view.operator.unwrap_or("human"),
             subject_agent: &agent.id,
             subject_role: agent.role.as_deref(),
             execution: view.origin.execution,

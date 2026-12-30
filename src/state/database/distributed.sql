@@ -246,3 +246,33 @@ END;
 CREATE TRIGGER dh_expire AFTER DELETE ON call_results BEGIN
     DELETE FROM dh_ranges WHERE message=old.message_id;
 END;
+
+-- Short-lived prepared changes are invalidated on every daemon restart.
+-- Neither a delayed Apply nor a retry may overwrite a committed refusal.
+CREATE TABLE dh_permits(
+    nonce TEXT PRIMARY KEY,
+    peer INTEGER NOT NULL,
+    digest TEXT NOT NULL,
+    proof TEXT NOT NULL,
+    expires INTEGER NOT NULL
+) STRICT;
+CREATE INDEX dh_expiring ON dh_permits(expires);
+CREATE TABLE dh_operations(
+    id TEXT PRIMARY KEY,
+    peer INTEGER NOT NULL,
+    token TEXT NOT NULL,
+    response TEXT
+) STRICT;
+CREATE TABLE dh_decisions(
+    id TEXT PRIMARY KEY,
+    token TEXT NOT NULL,
+    response TEXT NOT NULL
+) STRICT;
+CREATE TABLE dh_history_outputs(
+    event INTEGER PRIMARY KEY,
+    artifact TEXT UNIQUE,
+    agent TEXT NOT NULL
+) STRICT;
+CREATE TRIGGER dh_expire_history AFTER DELETE ON events BEGIN
+    DELETE FROM dh_history_outputs WHERE event=old.seq;
+END;

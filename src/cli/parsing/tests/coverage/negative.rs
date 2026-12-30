@@ -164,7 +164,11 @@ pub(super) const ROWS: &[Row] = &[
         Deferred(PATH),
     ),
     ("spawn", "body", Deferred(TEXT)),
-    ("spawn", "role preset from auth model effort", Reject("")),
+    (
+        "spawn",
+        "node project role preset from auth model effort",
+        Reject(""),
+    ),
     ("spawn", "provider lifetime sandbox", Reject("bad")),
     ("spawn", "timeout", Reject("bad")),
     ("wait", "after timeout until", Reject("bad")),

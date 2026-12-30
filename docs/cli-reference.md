@@ -831,9 +831,105 @@ restart it. A skip cannot undo admission. On permanent retirement,
 never-attempted messages become undeliverable and unconfirmed attempts
 become uncertain. Keep damaged records offline for reconciliation.
 
+### Remote projects and controls
+
+A node owner opts into remote operations in the local Hive configuration.
+Keep membership keys and the user socket in separate operating system
+accounts on the operator and each worker. Use an operator-only slot to
+control other machines. A worker cannot claim that identity.
+
+For example, on the worker `linux-03` in slot 3, grant the operator in slot 1
+the following rights. The `reviewer` role must already exist on this worker.
+Set `cwd` to the absolute canonical directory on the worker.
+
+```yaml
+distributed:
+  projects:
+    api:
+      cwd: /srv/projects/api
+      roles: [reviewer]
+      sandbox: read-only
+  grants:
+    - peer: 1
+      project: api
+      sandbox: read-only
+      allow: [spawn, status, history, output, approvals, respond, interrupt, stop, resume, terminate]
+```
+
+Set each project to its canonical directory. Hive refuses a symlink or a
+directory replaced between authorization and creation. For remote spawns,
+controls and approval responses, the CLI prints a generated retry ID to
+standard error before sending if you omit `--request-id`. Save it until you
+have a confirmed result.
+
+Restart the daemon after configuration changes. A grant for an existing
+agent requires an export to the operator, an exact match on the project's
+directory and role, and a sandbox within both ceilings. Give each operator
+only the permissions it needs. `status` allows a live summary. Without it,
+the operator sees the usual cached directory entry. `history` allows event
+kinds and retained assistant text, which can include sensitive project
+information. Tool arguments, attachments and raw provider events are
+omitted. `output` additionally allows paging text-only artifacts from that
+history. Older events without a safe text projection omit the body.
+`approvals` reveals the agent's questions, including their instructions
+and requested inputs. `respond` allows a binding decision.
+
+```sh
+hivectl spawn reviewer --node linux-03 --project api --body "Review the current changes" --request-id review-17
+hivectl status "$AGENT_ID"
+hivectl read "$AGENT_ID" --after 0 --limit 25
+hivectl approvals --agent "$AGENT_ID"
+hivectl approvals show "$APPROVAL_ID"
+hivectl respond "$APPROVAL_ID" --accept --request-id decision-17
+hivectl interrupt "$AGENT_ID" --request-id interrupt-17
+hivectl stop "$AGENT_ID" --request-id stop-17
+hivectl resume "$AGENT_ID" --request-id resume-17
+hivectl terminate "$AGENT_ID" --request-id terminate-17
+```
+
+The worker selects local credentials, capacity, provider settings and
+instructions. Remote spawn creates an independent agent and exports it to
+the caller's node. You can also supply a name and a permitted sandbox mode.
+Keep branches, parent-bound lifetimes, local paths, provider overrides and
+batches on one machine.
+
+A confirmed remote refusal marked “This request ID is closed” is final,
+including a capacity or cleanup refusal. Reusing the key returns the same
+refusal. Check the current state before starting a fresh attempt with a new
+ID. A lost or unconfirmed reply still needs the original key.
+
+Controls and spawn require a live connection. If the reply is lost, repeat
+the command on the origin with the same request ID and identical arguments.
+Hive asks the original owner for the recorded decision, even if its alias
+has changed. If the owner hasn't acted, that lookup closes the operation
+as refused. Use a new key only for a new decision after checking current
+state. A retry cannot apply the command to a later turn.
+
+To delegate remote spawn, export the coordinator to the worker, then add a
+grant on each side. For a coordinator on slot 2, add this entry to
+`distributed.coordinators` on slot 2.
+
+```yaml
+- peer: 3
+  agent: dh1.0723bf3207f7441582cdbb7dcf848cd4.2.a.42
+  project: api
+  sandbox: read-only
+  allow: [spawn]
+```
+
+On slot 3, add the same entry to `distributed.grants` with `peer: 2`. Use
+the coordinator's real qualified ID in both entries. The coordinator can
+now call `hive_spawn` with `node`, `project`, `role`, `body` and `request_id`.
+Its own sandbox also limits the child. The new worker receives the
+coordinator's reply address. It gains no right to spawn on another node.
+A configured role alone cannot confer a coordinator's authority.
+
 ### Changing membership
 
-Stop the affected daemon before changing its installation. To change an
+Stop the affected daemon before changing its installation. To rename a node
+use `hivectl federation update --authority /private/membership --slot 2
+--alias linux-02`. The slot, grants and pending requests stay bound to that
+installation. To change an
 address use `hivectl federation update --authority /private/membership --slot 2
 --address 10.20.0.4:7447`. To rotate a key, run `keygen` with a fresh subdirectory
 inside the current identity directory on the affected machine and supply `--certificate "$NEW_CERTIFICATE"` to
@@ -2712,7 +2808,9 @@ cleanup. A shared Codex process can remain alive for other conversations; an emp
 process may linger briefly before exiting, according to `linger_seconds`. Claude uses one process per
 conversation. An accepted termination request is not proof of process exit.
 
-If a failed execution, or an unclean stopped execution, still owns its worker,
+For remote agents, a confirmed refusal marked “This request ID is closed”
+requires a new ID after cleanup finishes. For a local agent, if a failed
+execution or an unclean stopped execution still owns its worker,
 `resume` returns `agent_releasing`. Wait briefly, then retry with the same request
 ID and arguments; the refusal did not consume that ID. Clean stopped and idle
 conversations retain their usual resume behavior. This retry does not remove

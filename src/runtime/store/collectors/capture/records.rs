@@ -15,7 +15,7 @@ pub(in crate::runtime::store) enum Automatic<'a> {
     },
     Approval {
         source: CollectionSource,
-        actor: &'static str,
+        actor: &'a str,
         subject_agent: &'a str,
         subject_role: Option<&'a str>,
         execution: Option<&'a str>,

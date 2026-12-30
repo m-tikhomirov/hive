@@ -36,6 +36,8 @@ pub(crate) struct ApprovalRequested<'a> {
 #[derive(Serialize)]
 pub(crate) struct ApprovalClosed<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub operator: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<ApprovalOrigin<'a>>,
     pub approval_id: &'a str,
     pub state: ApprovalState,

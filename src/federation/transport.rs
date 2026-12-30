@@ -587,6 +587,18 @@ fn peer_protocol_contract() {
             Frame::Directory(page),
             Frame::Traffic(Box::new(packet)),
             Frame::Traffic(Box::new(reply)),
+            super::operations::Operation::Seal {
+                token: super::operations::Token {
+                    id: Id {
+                        federation: "0".repeat(32),
+                        issuer: 1,
+                        kind: Kind::Operation,
+                        serial: 17,
+                    },
+                    nonce: uuid::Uuid::nil().to_string(),
+                    digest: "a".repeat(64),
+                },
+            },
         ),
     );
 }

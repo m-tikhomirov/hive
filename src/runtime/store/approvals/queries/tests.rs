@@ -20,7 +20,7 @@ fn typed_approval_selection_preserves_scope_state_spaces_and_parameter_slots() {
     for agent in [None, Some("agent")] {
         for (selection, all) in [(Selection::Pending, false), (Selection::All, true)] {
             assert_eq!(
-                approvals(agent, selection).as_bytes(),
+                approvals(agent, selection, false).as_bytes(),
                 before(agent.is_some(), all).as_bytes()
             );
         }

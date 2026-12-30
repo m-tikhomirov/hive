@@ -282,8 +282,7 @@ pub(crate) async fn execute_session(
         active: None,
         native_permission: None,
         pending_steering: Vec::new(),
-        #[cfg(feature = "comb")]
-        pending_comb: Vec::new(),
+        pending_tools: Vec::new(),
         admission: None,
         interrupt_sent: false,
         stop_deadline: None,
@@ -455,9 +454,11 @@ async fn record_session_ready(
 impl SessionLoop<'_> {
     async fn finish(&mut self) -> Result<bool> {
         let result = self.run().await;
-        #[cfg(feature = "comb")]
-        let result =
-            crate::observability::settle(result, self.abandon_comb().await, "session_abandon_comb");
+        let result = crate::observability::settle(
+            result,
+            self.abandon_tools().await,
+            "session_abandon_tools",
+        );
         let settlement = self.settle_ready_steering().await;
         if !self.pending_steering.is_empty() {
             // An error/interrupt-confirmation timeout may abandon an in-flight

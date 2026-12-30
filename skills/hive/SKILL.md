@@ -155,6 +155,8 @@ context; use bounded reads for diagnosis and asynchronous messages for coordinat
 Give each new mutation a new stable `request_id`; retry an identical request with
 the same ID and arguments. A lost acknowledgement does not justify creating a new
 request ID and risking duplicate work. Save returned message IDs separately.
+A remote spawn refusal marked “This request ID is closed” is final. After
+the reported condition clears, use a new ID for a new attempt.
 
 ## Share files and images
 

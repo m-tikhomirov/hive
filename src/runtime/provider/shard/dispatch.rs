@@ -40,12 +40,10 @@ impl ShardLoop<'_> {
                 observe_reply(tx.send(result.clone()), ReplyOwner::Provider);
                 result?;
             }
-            #[cfg(feature = "comb")]
-            Cmd::ForgetCombTurn(turn, tx) => {
-                self.rpc.forget_comb_turn(&turn);
+            Cmd::ForgetPendingToolTurn(turn, tx) => {
+                self.rpc.forget_pending_tool_turn(&turn);
                 observe_reply(tx.send(()), ReplyOwner::Provider);
             }
-            #[cfg(feature = "comb")]
             Cmd::ForgetTool(id, tx) => {
                 observe_reply(tx.send(self.rpc.forget_tool(&id)), ReplyOwner::Provider);
             }

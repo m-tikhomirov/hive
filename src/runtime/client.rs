@@ -15,7 +15,8 @@ mod protocol;
 
 pub(in crate::runtime) fn admit_request(version: u32, request: &api::Request) -> Result<()> {
     if version < 3
-        && matches!(request,api::Request::Agents(a) if !a.node.is_missing() || !a.directory_after.is_missing())
+        && (matches!(request,api::Request::Agents(a) if !a.node.is_missing() || !a.directory_after.is_missing())
+            || matches!(request,api::Request::Spawn(a) if !a.node.is_missing() || !a.project.is_missing()))
     {
         return Err(crate::federation::requires_v3());
     }

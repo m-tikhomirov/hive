@@ -1,20 +1,29 @@
 {
+  "remote_refused": [
+    "The owner could not complete this operation. This request ID is closed. Use a new ID for a new attempt."
+  ],
   "agent_busy": [
+    "Wait for the current transition to finish. This request ID is closed. Use a new ID for a new attempt.",
+    "Agent is interrupting or already has eight pending remote or Comb calls.",
     "Wait for the current transition before resuming."
   ],
   "agent_releasing": [
+    "Wait for the prior execution to release ownership. This request ID is closed. Use a new ID for a new attempt.",
     "The prior execution is still finishing cleanup; retry resume after it releases ownership."
   ],
   "agent_completed": [
+    "This agent has ended. This request ID is closed. Use a new ID for a new attempt.",
     "Completed, cancelled or lifetime-expired agents cannot accept work."
   ],
   "agent_limit": [
+    "Agent capacity is exhausted. This request ID is closed. Use a new ID for a new attempt.",
     "Configured nonterminal or draining agent capacity is exhausted."
   ],
   "agent_purged": [
     "This agent was permanently purged."
   ],
   "approval_closed": [
+    "This approval is no longer pending. This request ID is closed. Use a new ID for a new attempt.",
     "This approval is no longer pending.",
     "This native permission has no active provider request."
   ],
@@ -33,6 +42,7 @@
     "A compatible Codex subscription login is required."
   ],
   "binding_conflict": [
+    "The operation expired or its preconditions changed. This request ID is closed. Use a new ID for a new attempt.",
     "A branch must retain its source sandbox mode.",
     "A child cannot have a wider sandbox mode than its spawning agent. Choose the same or a narrower sandbox.",
     "Agent's saved auth profile changed.",
@@ -95,6 +105,8 @@
     "The daemon is stopping; reconnect after it restarts."
   ],
   "daemon_unavailable": [
+    "The remote owner is unavailable.",
+    "Remote operation is unconfirmed. Retry on this node with the same request ID and arguments.",
     "Start the Hive daemon for this state directory first."
   ],
   "database_error": [
@@ -191,6 +203,8 @@
     "XDG paths must be absolute."
   ],
   "invalid_request": [
+    "The owner rejected these arguments. This request ID is closed. Use a new ID for a new attempt.",
+    "The remote operation is no longer permitted. This request ID is closed. Use a new ID for a new attempt.",
     "Distributed Hive operation is not permitted by this node.",
     "Agent waits are local. For a remote call, wait by message ID.",
     "Invalid Distributed Hive identity, membership or operation.",
@@ -215,6 +229,7 @@
     "A join you requested is still collecting, or its result is unread. End your turn; the result arrives as new input. Completing now would cancel the join and end its with_parent workers. After a join deadline passes and its partial result is read, completion is allowed."
   ],
   "invalid_response": [
+    "Approval response does not match its action, form schema or size limits. This request ID is closed. Use a new ID for a new attempt.",
     "Approval response does not match its action, form schema or size limits.",
     "Approval response exceeds 60 KiB.",
     "Approval data must be valid JSON."
@@ -250,6 +265,7 @@
     "This data uses a newer format. The required product release is unknown to this build; keep the data unchanged and use its producing build or a newer supported build."
   ],
   "no_active_turn": [
+    "No active turn to interrupt. This request ID is closed. Use a new ID for a new attempt.",
     "Approval requests require an active provider turn.",
     "No active turn to interrupt.",
     "Steering requires an active, unpaused turn.",

@@ -265,6 +265,10 @@
           "description": "Optional display name, 1..64 UTF-8 bytes; not unique and never a target.",
           "type": "string"
         },
+        "node": {
+          "description": "Remote node alias. Requires a project and role, with no local path or provider overrides.",
+          "type": "string"
+        },
         "one_shot": {
           "description": "Complete when queued input, questions, joins and children are settled; default false, never inherited.",
           "type": "boolean"
@@ -276,6 +280,10 @@
         },
         "preset": {
           "description": "Configured role selected as a preset; mutually exclusive with role.",
+          "type": "string"
+        },
+        "project": {
+          "description": "Remote workspace alias, looked up only on its owner.",
           "type": "string"
         },
         "provider": {

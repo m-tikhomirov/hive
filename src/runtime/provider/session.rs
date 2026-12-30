@@ -189,18 +189,16 @@ impl Session {
         self.shard.command(Cmd::Send(value, tx), true).await?;
         rx.await.map_err(|cause| unavailable().with_source(cause))?
     }
-    #[cfg(feature = "comb")]
-    pub(crate) async fn forget_comb_turn(&self, turn: &str) -> Result<()> {
+    pub(crate) async fn forget_pending_tool_turn(&self, turn: &str) -> Result<()> {
         if self.codex() {
             return Ok(());
         }
         let (tx, rx) = oneshot::channel();
         self.shard
-            .command(Cmd::ForgetCombTurn(turn.into(), tx), true)
+            .command(Cmd::ForgetPendingToolTurn(turn.into(), tx), true)
             .await?;
         rx.await.map_err(|cause| unavailable().with_source(cause))
     }
-    #[cfg(feature = "comb")]
     pub(crate) async fn forget_tool(&self, id: serde_json::Value) -> Result<()> {
         if self.codex() {
             return Ok(());

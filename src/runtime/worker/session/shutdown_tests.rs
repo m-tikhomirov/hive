@@ -37,8 +37,7 @@ async fn poisoned_registry_cannot_strand_admission_or_idle_waits_or_spin_interru
             active: None,
             native_permission: None,
             pending_steering: vec![],
-            #[cfg(feature = "comb")]
-            pending_comb: vec![],
+            pending_tools: vec![],
         };
         assert!(
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -79,6 +78,18 @@ async fn poisoned_registry_cannot_strand_admission_or_idle_waits_or_spin_interru
                 .await
                 .is_err()
         );
+        // An outstanding remote spawn must return control to the loop
+        // before contacting the peer, and retire with its native turn.
+        let spawn = IncomingFrame::parse(
+            serde_json::json!({"id":11,"method":"item/tool/call","params":{
+                "threadId":"thread","turnId":"turn","tool":"hive_spawn","callId":"spawn-1",
+                "arguments":{"node":"beta","project":"api","role":"worker","body":"work"}
+            }}),
+        );
+        driver.handle_frame(spawn).await.unwrap();
+        assert_eq!(driver.pending_tools.len(), 1);
+        driver.abandon_tools().await.unwrap();
+        assert!(driver.pending_tools.is_empty());
     }
     assert!(permit.is_none());
     drop(incoming);

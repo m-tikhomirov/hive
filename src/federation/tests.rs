@@ -252,6 +252,7 @@ fn a_rotated_key_cannot_bootstrap_a_second_allocator() {
             authority: n.authority.clone(),
             slot: 1,
             address: None,
+            alias: None,
             certificate: Some(cert["certificate"].as_str().unwrap().into()),
         },
     )

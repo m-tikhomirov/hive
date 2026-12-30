@@ -42,7 +42,7 @@ pub(crate) enum Command {
         #[arg(long)]
         operator: bool,
     },
-    /// Change an address or rotate the key for an existing slot.
+    /// Rename a node, change its address or rotate its key.
     Update {
         /// Private offline membership ledger directory.
         #[arg(long)]
@@ -53,6 +53,9 @@ pub(crate) enum Command {
         /// Reachable IP address and nonzero port on the private network.
         #[arg(long)]
         address: Option<SocketAddr>,
+        /// Replacement display alias. Stable references retain the numeric slot.
+        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        alias: Option<String>,
         /// Public certificate returned by keygen on this installation.
         #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
         certificate: Option<String>,
@@ -279,11 +282,15 @@ impl Ledger {
                     .find(|m| m.slot == *slot && !m.retired)
                     .ok_or_else(invalid)?;
                 if let Command::Update {
+                    alias,
                     address,
                     certificate,
                     ..
                 } = cmd
                 {
+                    if let Some(name) = alias {
+                        m.alias.clone_from(name);
+                    }
                     if let Some(a) = address {
                         m.address = *a;
                     }

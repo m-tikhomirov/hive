@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 
 mod mail;
 mod observation;
+mod operations;
+pub(super) use operations::Principal;
 mod references;
 pub(super) use observation::Routes;
 #[cfg(test)]
@@ -61,6 +63,9 @@ impl Shared {
                 | Request::ClaudeSandboxProbe
         ) {
             return Ok(Route::Local(request, false));
+        }
+        if let Some(route) = self.route_operation(caller, request_id, &request).await? {
+            return Ok(route);
         }
         if matches!(
             request.request,

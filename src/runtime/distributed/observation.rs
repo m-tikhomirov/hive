@@ -33,7 +33,12 @@ impl Shared {
         self.routes.lock().await.insert(peer, send);
         receive
     }
-    async fn probe(&self, peer: i64, lookup: Lookup) -> Option<Answer> {
+    pub(super) async fn probe(&self, peer: i64, lookup: Lookup) -> Option<Answer> {
+        let deadline = if matches!(lookup, Lookup::Operation { .. }) {
+            14
+        } else {
+            3
+        };
         let (send, response) = oneshot::channel();
         self.routes
             .lock()
@@ -41,12 +46,15 @@ impl Shared {
             .get(&peer)?
             .try_send((lookup, send))
             .ok()?;
-        tokio::time::timeout(std::time::Duration::from_secs(3), response)
+        tokio::time::timeout(std::time::Duration::from_secs(deadline), response)
             .await
             .ok()?
             .ok()
     }
     pub(crate) async fn answer(&self, peer: i64, lookup: Lookup) -> Result<Answer> {
+        if let Lookup::Operation { operation } = lookup {
+            return self.answer_operation(peer, *operation).await;
+        }
         self.peer_reader()?
             .directory(move |q| {
                 let scope = Scope::read(q.distributed())?;
@@ -160,6 +168,19 @@ impl Shared {
                         json!(output)
                     }
                     Some(Answer::Expired) => return Err(expired()),
+                    Some(Answer::Denied) if self.operator_only => {
+                        let op = crate::federation::operations::Operation::Output {
+                            id: id.clone(),
+                            offset,
+                            limit,
+                        };
+                        let crate::federation::operations::Reply::View { value } =
+                            self.rpc(id.issuer, op).await?
+                        else {
+                            return Err(denied());
+                        };
+                        value
+                    }
                     Some(Answer::InvalidOffset) => {
                         return Err(Error::invalid_artifact_offset(
                             "Offset must start at a UTF-8 boundary.",
@@ -297,6 +318,7 @@ impl Scope<'_> {
     }
     fn observe(&self, q: &Queries, peer: i64, lookup: Lookup) -> Result<Answer> {
         let id = match &lookup {
+            Lookup::Operation { .. } => return Err(denied()),
             Lookup::Result { id } => {
                 self.verify(id, peer, Kind::Message)?;
                 id
@@ -312,7 +334,14 @@ impl Scope<'_> {
                 JOIN dh_exports e ON e.agent=i.recipient AND e.audience=i.peer
                 WHERE b.issuer=?1 AND b.serial=?2 AND b.kind=?3 AND i.peer=?4 AND i.external=1",
             params![id.issuer,id.serial,id.kind.code(),peer],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get(2)?))
-        ).optional().runtime()? else{return Ok(Answer::Unavailable)};
+        ).optional().runtime()? else{
+            // Withdrawal removes read access, not the origin's admission
+            // receipt. Only a failed range lookup can fall back to history.
+            return Ok(match lookup {
+                Lookup::Result{..}=>Answer::Unavailable,
+                _=>Answer::Denied,
+            })
+        };
         let result = q.bound_result(&message, peer)?;
         let terminal = !matches!(result.outcome, CallOutcome::Pending | CallOutcome::Held);
         if let Lookup::Output { id, offset, limit } = lookup {

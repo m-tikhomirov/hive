@@ -1,14 +1,13 @@
 //! Provider session setup, admission and turn event handling.
 mod attachments;
 mod auth_return;
-#[cfg(feature = "comb")]
-mod comb;
 #[cfg(test)]
 mod corpus_support;
 mod frames;
 mod models;
 mod native_permission;
 mod native_usage;
+mod pending;
 mod startup;
 mod turn_loop;
 use crate::runtime::provider::protocol::validate_model;
@@ -63,8 +62,7 @@ enum AdmissionEvent {
 enum SessionEvent {
     Frame(Result<IncomingFrame>),
     Steering(steering::Acknowledgement),
-    #[cfg(feature = "comb")]
-    Comb(usize, crate::runtime::comb::Result<Value>),
+    ToolReply(usize, pending::Reply),
     Wake,
     Deadline,
 }
@@ -127,8 +125,7 @@ struct SessionLoop<'a> {
     active: Option<ActiveTurn>,
     native_permission: Option<native_permission::Pending>,
     pending_steering: Vec<steering::Pending>,
-    #[cfg(feature = "comb")]
-    pending_comb: Vec<comb::Pending>,
+    pending_tools: Vec<pending::Pending<'a>>,
 }
 
 #[cfg(test)]

@@ -156,10 +156,8 @@ pub(super) enum Cmd {
         super::protocol::outgoing::OutgoingFrame,
         oneshot::Sender<Result<()>>,
     ),
-    #[cfg(feature = "comb")]
     ForgetTool(Value, oneshot::Sender<Result<()>>),
-    #[cfg(feature = "comb")]
-    ForgetCombTurn(String, oneshot::Sender<()>),
+    ForgetPendingToolTurn(String, oneshot::Sender<()>),
     CommitBranch(String, oneshot::Sender<Result<()>>),
     Inspect(String, oneshot::Sender<Result<Option<String>>>),
     TerminalDrain(

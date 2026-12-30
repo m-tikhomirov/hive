@@ -128,6 +128,7 @@ impl CoreBuilder {
             store,
             config: Config {
                 deprecations: Vec::new(),
+                distributed: Default::default(),
                 loaded: None,
                 comb_collectors: std::collections::BTreeMap::default(),
                 auth_groups: std::collections::BTreeMap::new(),
@@ -148,6 +149,10 @@ impl CoreBuilder {
             launcher,
             shutdown: std::sync::Arc::default(),
         })
+    }
+    pub fn configured(mut self, config: Config) -> Self {
+        self.0.config = config;
+        self
     }
     pub fn build(self) -> Core {
         Core::new(self.0)

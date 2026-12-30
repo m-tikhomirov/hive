@@ -144,16 +144,26 @@ fn abandoned_comb_callbacks_do_not_accumulate_cancelled_tombstones() {
 #[test]
 #[cfg(feature = "comb")]
 fn interrupt_retires_comb_callbacks_not_yet_delivered_to_the_worker() {
+    retire_queued("comb_get", json!({"slug":"concepts/test"}));
+}
+#[test]
+fn interrupt_retires_queued_remote_spawns() {
+    retire_queued(
+        "hive_spawn",
+        json!({"role":"worker","node":"beta","project":"api","body":"review"}),
+    );
+}
+fn retire_queued(name: &str, args: Value) {
     let mut f = Fixture::new();
     let turn = f.turn();
     // Decode two callbacks before the worker handles even the first frame.
     for n in 0..2 {
-        f.codec.receive(json!({"type":"control_request","request_id":format!("comb-{n}"),"request":{
-            "subtype":"mcp_message","server_name":"hive","message":{"jsonrpc":"2.0","id":n,"method":"tools/call","params":{"name":"comb_get","arguments":{"slug":"concepts/test"}}}
+        f.codec.receive(json!({"type":"control_request","request_id":format!("pending-{n}"),"request":{
+            "subtype":"mcp_message","server_name":"hive","message":{"jsonrpc":"2.0","id":n,"method":"tools/call","params":{"name":name,"arguments":args}}
         }})).unwrap();
     }
     let admitted = f.codec.pop().unwrap();
-    f.codec.forget_comb_turn(&turn);
+    f.codec.forget_pending_tool_turn(&turn);
     f.codec.forget_tool(&admitted["id"]).unwrap();
     let interrupt = f
         .codec

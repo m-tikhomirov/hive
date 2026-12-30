@@ -260,12 +260,24 @@
     "sql": "CREATE TRIGGER dh_capture_fork AFTER INSERT ON branches WHEN EXISTS(SELECT 1 FROM dh_node)\nBEGIN\n    INSERT INTO dh_fork_points(agent,serial)\n      SELECT new.agent,t.serial\n      FROM agents a JOIN dh_turn_names t ON t.native=new.source_turn\n        AND t.execution=CASE WHEN a.turn_id IS NOT NULL THEN a.execution_id\n             WHEN json_extract(a.data,'$.last_finished_turn.message') IS NOT NULL\n             THEN json_extract(a.data,'$.last_finished_turn.execution') END\n      WHERE a.id=new.source\n      UNION ALL\n      SELECT new.agent,f.serial FROM agents a JOIN dh_fork_points f ON f.agent=a.id\n      WHERE a.id=new.source AND a.turn_id IS NULL\n        AND json_extract(a.data,'$.last_finished_turn.message') IS NULL\n        AND json_extract(a.data,'$.last_finished_turn.turn')=new.source_turn;\nEND"
   },
   {
+    "name": "dh_decisions",
+    "sql": "CREATE TABLE dh_decisions(\n    id TEXT PRIMARY KEY,\n    token TEXT NOT NULL,\n    response TEXT NOT NULL\n) STRICT"
+  },
+  {
     "name": "dh_directory",
     "sql": "CREATE TABLE dh_directory(\n    owner INTEGER NOT NULL,\n    serial INTEGER NOT NULL CHECK(serial>0),\n    name TEXT,\n    role TEXT,\n    state TEXT NOT NULL,\n    PRIMARY KEY(owner,serial)\n) STRICT"
   },
   {
     "name": "dh_expire",
     "sql": "CREATE TRIGGER dh_expire AFTER DELETE ON call_results BEGIN\n    DELETE FROM dh_ranges WHERE message=old.message_id;\nEND"
+  },
+  {
+    "name": "dh_expire_history",
+    "sql": "CREATE TRIGGER dh_expire_history AFTER DELETE ON events BEGIN\n    DELETE FROM dh_history_outputs WHERE event=old.seq;\nEND"
+  },
+  {
+    "name": "dh_expiring",
+    "sql": "CREATE INDEX dh_expiring ON dh_permits(expires)"
   },
   {
     "name": "dh_exports",
@@ -278,6 +290,10 @@
   {
     "name": "dh_fork_points",
     "sql": "CREATE TABLE dh_fork_points(agent TEXT PRIMARY KEY, serial INTEGER NOT NULL) STRICT"
+  },
+  {
+    "name": "dh_history_outputs",
+    "sql": "CREATE TABLE dh_history_outputs(\n    event INTEGER PRIMARY KEY,\n    artifact TEXT UNIQUE,\n    agent TEXT NOT NULL\n) STRICT"
   },
   {
     "name": "dh_ids",
@@ -298,6 +314,10 @@
   {
     "name": "dh_node",
     "sql": "CREATE TABLE dh_node(\n    id INTEGER PRIMARY KEY CHECK(id=1),\n    federation TEXT NOT NULL,\n    slot INTEGER NOT NULL CHECK(slot>0),\n    anchor TEXT NOT NULL,\n    authority TEXT NOT NULL,\n    operator INTEGER NOT NULL CHECK(operator IN (0,1)),\n    revision INTEGER NOT NULL CHECK(revision>0),\n    scan_after TEXT DEFAULT '',\n    used INTEGER NOT NULL CHECK(used>=0 AND used<=ceiling),\n    ceiling INTEGER NOT NULL CHECK(ceiling>=0)\n) STRICT"
+  },
+  {
+    "name": "dh_operations",
+    "sql": "CREATE TABLE dh_operations(\n    id TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    token TEXT NOT NULL,\n    response TEXT\n) STRICT"
   },
   {
     "name": "dh_operator_only",
@@ -322,6 +342,10 @@
   {
     "name": "dh_pending",
     "sql": "CREATE INDEX dh_pending ON dh_outbox(peer,seq) WHERE state='queued_remote'"
+  },
+  {
+    "name": "dh_permits",
+    "sql": "CREATE TABLE dh_permits(\n    nonce TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    digest TEXT NOT NULL,\n    proof TEXT NOT NULL,\n    expires INTEGER NOT NULL\n) STRICT"
   },
   {
     "name": "dh_queued",

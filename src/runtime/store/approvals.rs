@@ -32,6 +32,15 @@ impl Queries {
     }
 
     pub(crate) fn approvals(&self, args: &api::ApprovalsArgs) -> Result<ApprovalsPage> {
+        self.approval_page(args, false)
+    }
+    pub(in crate::runtime) fn exported_approvals(
+        &self,
+        args: &api::ApprovalsArgs,
+    ) -> Result<ApprovalsPage> {
+        self.approval_page(args, true)
+    }
+    fn approval_page(&self, args: &api::ApprovalsArgs, exported: bool) -> Result<ApprovalsPage> {
         let api::ApprovalOptions {
             agent,
             all,
@@ -41,7 +50,7 @@ impl Queries {
         if let Some(agent) = agent {
             self.agent(agent)?;
         }
-        let sql = queries::approvals(agent, all.into());
+        let sql = queries::approvals(agent, all.into(), exported);
         let now = state::now();
         self.sql().cached().with_rows(
             &sql,
@@ -125,6 +134,7 @@ impl Store {
             agent,
             EventKind::ApprovalClosed,
             events::ApprovalClosed {
+                operator: None,
                 origin: None,
                 approval_id: &id,
                 state,
@@ -165,13 +175,24 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn enqueue_approval_answer(&self, id: &str, agent: &str, body: &str) -> Result<()> {
+    pub(crate) fn enqueue_approval_answer(
+        &self,
+        id: &str,
+        agent: &str,
+        body: &str,
+        sender: &str,
+    ) -> Result<()> {
         self.enqueue_input(
-            crate::runtime::store::Input::new(id, "human", agent, body),
+            crate::runtime::store::Input::new(id, sender, agent, body),
             crate::runtime::store::Priority::Redirect,
         )?;
-        self.execute_cached(queries::ENQUEUE_APPROVAL_ANSWER, [id])?;
-        self.track_call(id)
+        if self.execute_cached(queries::ENQUEUE_APPROVAL_ANSWER, [id, sender])? != 1 {
+            return Err(crate::federation::denied());
+        }
+        if sender == "human" {
+            self.track_call(id)?;
+        }
+        Ok(())
     }
 }
 

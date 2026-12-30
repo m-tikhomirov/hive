@@ -91,8 +91,17 @@ pub(crate) struct Outcome {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case", tag = "query")]
 pub(crate) enum Lookup {
-    Result { id: Id },
-    Output { id: Id, offset: u64, limit: u64 },
+    Operation {
+        operation: Box<super::operations::Operation>,
+    },
+    Result {
+        id: Id,
+    },
+    Output {
+        id: Id,
+        offset: u64,
+        limit: u64,
+    },
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(
@@ -102,6 +111,7 @@ pub(crate) enum Lookup {
     content = "value"
 )]
 pub(crate) enum Answer {
+    Operation(Box<super::operations::Reply>),
     InvalidOffset,
     ArtifactUnavailable,
     Denied,

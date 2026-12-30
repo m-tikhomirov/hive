@@ -48,7 +48,41 @@ impl Store {
         } else {
             None
         };
+        // History uses its own text-only artifact. It never shares a
+        // range authorization or provider event with a message-bound caller.
+        let verified = self.installation.is_some()
+            && model_text
+            && text
+            && self.sql().query_row(
+                "SELECT EXISTS(SELECT 1 FROM dh_exports WHERE agent=?1)",
+                [&agent.id],
+                |r| r.get::<_, bool>(0),
+            )?;
+        let large = if verified
+            && data.to_string().len() > crate::runtime::store::events::INLINE_EVENT_BYTES
+        {
+            metadata.text.map(|text| serde_json::json!({"text":text}))
+        } else {
+            None
+        };
         let mut stored = self.record_event(agent, EventKind::AssistantMessage, data)?;
+        if verified {
+            // This row also vouches for an inline reply. Older events and
+            // provider-generated notices lack the marker and stay local.
+            let id = match large {
+                Some(output) => Some(
+                    self.publish_artifact(
+                        &output,
+                        output.to_string().len(),
+                        Some(&agent.id),
+                        None,
+                    )?
+                    .0,
+                ),
+                None => None,
+            };
+            self.execute_cached("INSERT INTO dh_history_outputs(event,artifact,agent) SELECT max(seq),?2,?1 FROM events WHERE agent=?1",params![agent.id,id])?;
+        }
         // Never serve ranges of the native provider event. Its thread, turn
         // and aggregation metadata are private to this installation.
         if let Some(data) = remote {

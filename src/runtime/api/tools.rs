@@ -140,6 +140,9 @@ impl JsonSchema for BatchItem {
         for member in &members {
             properties.extend(member.properties.clone());
         }
+        // A batch always runs in one local transaction.
+        properties.remove("node");
+        properties.remove("project");
         #[expect(clippy::expect_used, reason = "Known object member schemas.")]
         let target = properties
             .get_mut("target")

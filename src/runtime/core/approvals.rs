@@ -91,6 +91,7 @@ impl Core {
     }
     pub(super) fn respond(
         &mut self,
+        caller: &Caller,
         args: &api::RespondArgs,
         protocol: Option<u32>,
     ) -> Result<RespondResponse> {
@@ -124,7 +125,7 @@ impl Core {
             }
             let agent = self.store.agent(&approval.agent_id)?;
             self.store
-                .answer_native_approval(&agent, &approval, action, reason)?;
+                .answer_native_approval(&agent, &approval, action, reason, actor(caller))?;
             return Ok(RespondResponse {
                 approval_id: approval.id,
                 state: ApprovalState::Answered,
@@ -155,8 +156,9 @@ impl Core {
             self.store.save(&agent)?;
         }
         self.store
-            .enqueue_approval_answer(&message_id, &agent.id, &body)?;
+            .enqueue_approval_answer(&message_id, &agent.id, &body, caller.name())?;
         ApprovalDelivery {
+            caller,
             approval: &approval,
             action,
             body: &body,
@@ -173,7 +175,11 @@ impl Core {
     }
 }
 
+fn actor(caller: &Caller) -> Option<&str> {
+    matches!(caller, Caller::Peer(_)).then(|| caller.name())
+}
 struct ApprovalDelivery<'a> {
+    caller: &'a Caller,
     approval: &'a Approval,
     action: ApprovalAction,
     body: &'a str,
@@ -182,6 +188,7 @@ struct ApprovalDelivery<'a> {
 impl ApprovalDelivery<'_> {
     fn record(self, core: &Core, agent: &super::Agent) -> Result<()> {
         let Self {
+            caller,
             approval,
             action,
             body,
@@ -191,6 +198,7 @@ impl ApprovalDelivery<'_> {
             agent,
             EventKind::ApprovalClosed,
             events::ApprovalClosed {
+                operator: actor(caller),
                 origin: Some(events::ApprovalOrigin {
                     execution: &approval.execution,
                     turn: &approval.turn,
@@ -206,7 +214,7 @@ impl ApprovalDelivery<'_> {
             EventKind::MessageAccepted,
             events::ApprovalMessage {
                 id: message_id,
-                sender: &Caller::Human,
+                sender: caller,
                 body,
                 sender_turn_id: None,
                 kind: crate::runtime::domain::MessageKind::ApprovalAnswer,

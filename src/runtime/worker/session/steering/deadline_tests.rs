@@ -39,8 +39,7 @@ async fn with_session(check: impl FnOnce(&mut SessionLoop<'_>)) {
             active: None,
             native_permission: None,
             pending_steering: vec![],
-            #[cfg(feature = "comb")]
-            pending_comb: Vec::new(),
+            pending_tools: Vec::new(),
         };
         check(&mut driver);
     }

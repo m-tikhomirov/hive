@@ -82,6 +82,8 @@ pub struct Config {
     pub(crate) loaded: Option<ConfigurationIdentity>,
     #[serde(skip)]
     pub(crate) deprecations: Vec<deprecations::Notice>,
+    #[serde(default)]
+    pub(crate) distributed: crate::federation::operations::Policy,
     pub auth_profiles: BTreeMap<String, Profile>,
     #[serde(default)]
     pub roles: BTreeMap<String, Role>,
@@ -416,6 +418,9 @@ impl Config {
         Ok(value)
     }
     fn validate_values(&self) -> Result<()> {
+        if !self.distributed.valid(self) {
+            return Err(invalid());
+        }
         self.logging.backend()?;
         if self
             .auth_profiles

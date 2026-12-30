@@ -449,6 +449,7 @@ impl Core {
         }
         self.atomic(|core|{
             let scope=Scope::read(core.store().distributed())?;
+            scope.db.execute("DELETE FROM dh_permits",[]).runtime()?;
             let mut sql=scope.db.prepare("SELECT o.message,b.serial,o.sender,o.state FROM dh_outbox o JOIN dh_ids b ON b.kind='m' AND b.local=o.message
                 WHERE o.state IN ('uncertain','undeliverable') AND o.notified=0 AND o.sender<>'human'").runtime()?;
             let records=sql.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).runtime()?.collect::<rusqlite::Result<Vec<_>>>().runtime()?;

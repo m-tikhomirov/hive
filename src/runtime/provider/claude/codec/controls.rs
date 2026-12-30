@@ -57,21 +57,18 @@ fn log_denied(name: &str, phase: &'static str, denied: &std::sync::atomic::Atomi
 }
 
 impl Codec {
-    #[cfg(feature = "comb")]
     pub(crate) fn forget_tool(&mut self, id: &Value) -> Result<()> {
         let id = id.as_u64().ok_or_else(protocol)?;
         self.callbacks.requests.remove(&id);
         self.callbacks.cancelled.remove(&id);
-        #[cfg(feature = "comb")]
-        self.callbacks.comb_turns.remove(&id);
+        self.callbacks.pending_tool_turns.remove(&id);
         Ok(())
     }
-    #[cfg(feature = "comb")]
-    pub(crate) fn forget_comb_turn(&mut self, turn: &str) {
-        self.callbacks.retired_comb_turn = Some(turn.into());
+    pub(crate) fn forget_pending_tool_turn(&mut self, turn: &str) {
+        self.callbacks.retired_pending_tool_turn = Some(turn.into());
         let ids: Vec<_> = self
             .callbacks
-            .comb_turns
+            .pending_tool_turns
             .iter()
             .filter(|(_, owner)| *owner == turn)
             .map(|(id, _)| *id)
@@ -79,8 +76,7 @@ impl Codec {
         for id in ids {
             self.callbacks.requests.remove(&id);
             self.callbacks.cancelled.remove(&id);
-            #[cfg(feature = "comb")]
-            self.callbacks.comb_turns.remove(&id);
+            self.callbacks.pending_tool_turns.remove(&id);
         }
     }
     pub(super) fn incoming_control(
@@ -273,15 +269,14 @@ impl Codec {
                 "Invalid tool call arguments.",
             )]);
         };
-        #[cfg(feature = "comb")]
-        if call.name.starts_with("comb_")
-            && self.callbacks.retired_comb_turn.as_deref() == Some(&turn)
+        if crate::runtime::tool_registry::deferred(&call.name, &call.arguments)
+            && self.callbacks.retired_pending_tool_turn.as_deref() == Some(&turn)
         {
             return Ok(vec![mcp::error(
                 &control,
                 request.id.as_ref(),
                 codes::SERVER_ERROR,
-                "This turn's Comb calls have been cancelled.",
+                "This turn's pending calls have been cancelled.",
             )]);
         }
         self.enqueue_tool_call(control, request.id, call, turn)
@@ -303,9 +298,8 @@ impl Codec {
         let native_id =
             crate::runtime::tool_registry::request_id("claude", &turn, &(&control, &mcp_id));
         self.callbacks.requests.insert(id, (control, mcp_id));
-        #[cfg(feature = "comb")]
-        if call.name.starts_with("comb_") {
-            self.callbacks.comb_turns.insert(id, turn.clone());
+        if crate::runtime::tool_registry::deferred(&call.name, &call.arguments) {
+            self.callbacks.pending_tool_turns.insert(id, turn.clone());
         }
         self.frames.call(control::ToolCall {
             id,
@@ -322,8 +316,7 @@ impl Codec {
     }
     pub(super) fn tool_result(&mut self, frame: ToolResponse) -> Result<Vec<Value>> {
         let id = frame.id().as_u64().ok_or_else(protocol)?;
-        #[cfg(feature = "comb")]
-        self.callbacks.comb_turns.remove(&id);
+        self.callbacks.pending_tool_turns.remove(&id);
         if self.callbacks.cancelled.remove(&id) {
             return Ok(vec![]);
         }

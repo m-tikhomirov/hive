@@ -62,10 +62,8 @@ struct Callbacks {
     requests: HashMap<u64, (String, Value)>,
     cancelled: HashSet<u64>,
     next_id: u64,
-    #[cfg(feature = "comb")]
-    comb_turns: HashMap<u64, String>,
-    #[cfg(feature = "comb")]
-    retired_comb_turn: Option<String>,
+    pending_tool_turns: HashMap<u64, String>,
+    retired_pending_tool_turn: Option<String>,
 }
 impl Callbacks {
     fn matching_requests(&self, matches: impl Fn(&str, &Value) -> bool) -> Vec<u64> {

@@ -3,6 +3,12 @@ use super::{Deserialize, Input, JsonSchema, Op, Result, Serialize};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct SpawnArgs {
+    /// Remote node alias. Requires a project and role, with no local path or provider overrides.
+    #[serde(default, skip_serializing_if = "Input::is_missing")]
+    pub node: Input<String>,
+    /// Remote workspace alias, looked up only on its owner.
+    #[serde(default, skip_serializing_if = "Input::is_missing")]
+    pub project: Input<String>,
     #[serde(default, skip_serializing_if = "Input::is_missing")]
     /// Configured role selected as a preset; mutually exclusive with role.
     pub preset: Input<String>,
@@ -66,6 +72,11 @@ pub struct SpawnArgs {
 
 impl SpawnArgs {
     pub(crate) fn options(&self) -> Result<crate::config::SpawnOptions<'_>> {
+        // Never silently turn an unhandled remote spawn (including a batch
+        // member or a legacy request) into a local one.
+        if !self.node.is_missing() || !self.project.is_missing() {
+            return Err(crate::federation::denied());
+        }
         self.name()?;
         self.one_shot()?;
         self.instructions.optional(

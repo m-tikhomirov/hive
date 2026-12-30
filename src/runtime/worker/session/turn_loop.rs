@@ -132,10 +132,8 @@ impl SessionLoop<'_> {
             if let Some(turn) = self.active.as_ref().map(|active| active.turn_id.clone()) {
                 // Retire hosted callback ownership before native interruption can
                 // emit its terminal result in the same read as the interrupt ACK.
-                #[cfg(feature = "comb")]
-                self.rpc.forget_comb_turn(&turn).await?;
-                #[cfg(feature = "comb")]
-                self.abandon_comb().await?;
+                self.rpc.forget_pending_tool_turn(&turn).await?;
+                self.abandon_tools().await?;
                 self.rpc.interrupt(self.thread_id, &turn).await?;
                 self.interrupt_sent = true;
                 self.stop_deadline = Some(Instant::now() + INTERRUPT_CONFIRMATION_TIMEOUT);
@@ -264,16 +262,9 @@ impl SessionLoop<'_> {
     pub(super) async fn wait_for_event(&mut self, stopping: bool) -> Result<()> {
         let sleep = tokio::time::sleep_until(tokio::time::Instant::from_std(self.deadline()));
         let event = {
-            #[cfg(feature = "comb")]
-            let knowledge = async {
-                let (index, result) = super::comb::response(&mut self.pending_comb).await;
-                SessionEvent::Comb(index, result)
-            };
-            #[cfg(not(feature = "comb"))]
-            let knowledge = std::future::pending::<SessionEvent>();
             tokio::select! {
                 frame = self.rpc.recv() => SessionEvent::Frame(frame),
-                event = knowledge => event,
+                (index,result) = super::pending::response(&mut self.pending_tools) => SessionEvent::ToolReply(index,result),
                 result = acknowledgement(&mut self.pending_steering) => {
                     SessionEvent::Steering(result)
                 },
@@ -288,8 +279,7 @@ impl SessionLoop<'_> {
             SessionEvent::Steering(steering::Acknowledgement { index, result }) => {
                 self.finish_steering(index, result).await
             }
-            #[cfg(feature = "comb")]
-            SessionEvent::Comb(index, result) => self.finish_comb(index, result).await,
+            SessionEvent::ToolReply(index, result) => self.finish_tool(index, result).await,
             SessionEvent::Wake => Ok(()),
             SessionEvent::Deadline => self.check_turn_deadline(),
         }
@@ -314,8 +304,7 @@ impl SessionLoop<'_> {
         if self.permission_frame(&frame).await? {
             return Ok(());
         }
-        #[cfg(feature = "comb")]
-        if self.start_comb(&frame).await? {
+        if self.start_tool(&frame).await? {
             return Ok(());
         }
         handle(
@@ -338,8 +327,7 @@ impl SessionLoop<'_> {
         self.handle_frame(frame).await?;
         if was_active && self.active.is_none() {
             self.native_permission = None;
-            #[cfg(feature = "comb")]
-            self.abandon_comb().await?;
+            self.abandon_tools().await?;
             for pending in &mut self.pending_steering {
                 pending.completion = Some(completion);
             }

@@ -192,6 +192,10 @@ fn automatic_records_pin_attribution_nulls_and_omitted_error_codes() {
         "\"origin\":{\"turn\":\"turn\",\"execution\":\"execution\"}}"
     ))
     .unwrap();
+    let mut remote = data.clone();
+    remote["operator"] = serde_json::json!("operator:11112222333344445555666677778888.1");
+    let (_, record) = automatic(&agent, EventKind::ApprovalClosed, &remote).unwrap();
+    assert_eq!(crate::api::value(record)["actor"], remote["operator"]);
     let (_, record) = automatic(&agent, EventKind::ApprovalClosed, &data).unwrap();
     assert_eq!(
         crate::api::value(record).to_string(),

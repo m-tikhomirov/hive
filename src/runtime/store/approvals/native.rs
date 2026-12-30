@@ -49,6 +49,7 @@ impl Store {
         approval: &Approval,
         action: ApprovalAction,
         reason: Option<&str>,
+        operator: Option<&str>,
     ) -> Result<()> {
         if !active(agent, approval) {
             return Err(closed());
@@ -62,6 +63,7 @@ impl Store {
             agent,
             EventKind::ApprovalClosed,
             events::ApprovalClosed {
+                operator,
                 origin: Some(events::ApprovalOrigin {
                     execution: &approval.execution,
                     turn: &approval.turn,

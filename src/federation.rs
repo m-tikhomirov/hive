@@ -4,6 +4,7 @@ pub(crate) mod directory;
 mod enrollment;
 pub(crate) mod id;
 pub(crate) mod mail;
+pub(crate) mod operations;
 #[cfg(test)]
 mod tests;
 mod transport;

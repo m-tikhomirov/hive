@@ -199,6 +199,9 @@ impl Core {
         if caller.is_system() {
             args.request.caller_policy(caller)?;
         }
+        if matches!(caller, Caller::Peer(_)) {
+            return Ok(None);
+        }
         let stamp = self.replay_stamp(caller, args)?;
         self.store
             .prior_protocol(caller.name(), id, &args.fingerprint(), stamp)
@@ -215,6 +218,7 @@ impl Core {
                 .control_protocol
                 .unwrap_or(crate::compatibility::CONTROL_PROTOCOL)),
             Caller::System => Ok(1),
+            Caller::Peer(_) => Ok(3),
             Caller::Agent { id, .. } => Ok(self.store.agent_catalog(id)?.number()),
         }
     }
@@ -228,6 +232,9 @@ impl Core {
     ) -> Result<api::Response> {
         if caller.is_system() {
             args.request.caller_policy(caller)?;
+        }
+        if let Caller::Peer(p) = caller {
+            return self.commit_remote(p, caller, args, facts);
         }
         if args.request.is_preview() {
             return self.atomic(|core| core.operation(caller, id, args, facts));
@@ -289,7 +296,7 @@ impl Core {
         self.mutate(caller, request_id, envelope, facts)
     }
 
-    fn mutate(
+    pub(super) fn mutate(
         &mut self,
         caller: &Caller,
         request_id: &str,
@@ -328,7 +335,7 @@ impl Core {
                 .map(api::Response::from),
             Request::Ask(args) => self.ask(caller, args).map(api::Response::from),
             Request::Respond(args) => self
-                .respond(args, envelope.control_protocol)
+                .respond(caller, args, envelope.control_protocol)
                 .map(api::Response::from),
             Request::SetOptions(args) => self
                 .set_options(caller, args, facts)

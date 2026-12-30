@@ -282,6 +282,7 @@ errors! {
     RequestConflict => request_conflict,
     DaemonBinaryMismatch => daemon_binary_mismatch,
     IncompatibleProtocol => incompatible_protocol,
+    RemoteRefused => remote_refused,
     ReplayUnavailable => replay_unavailable,
     SessionMismatch => session_mismatch,
     ShardOutputLimit => shard_output_limit,

@@ -25,7 +25,14 @@ impl From<bool> for Selection {
     }
 }
 
-pub(super) fn approvals(agent: Option<&str>, selection: Selection) -> String {
+pub(super) fn approvals(agent: Option<&str>, selection: Selection, exported: bool) -> String {
+    // Apply before ordering and limit, so pre-enrollment approvals never
+    // consume a peer page or turn into a peer cursor.
+    let bound = if exported {
+        "EXISTS (SELECT 1 FROM dh_ids d JOIN dh_node n ON n.slot=d.issuer WHERE d.kind='p' AND d.local=a.id) AND "
+    } else {
+        ""
+    };
     let scope = if agent.is_some() {
         "a.agent=?1 AND "
     } else {
@@ -39,7 +46,7 @@ pub(super) fn approvals(agent: Option<&str>, selection: Selection) -> String {
         "\nSELECT a.id, a.agent, g.role, a.title, a.destructive, a.state, a.action, \
             a.created_at, a.closed_at,\n    g.name, a.native_delivery\nFROM approvals a\nJOIN(\n    \
             SELECT id, json_extract(data, '$.role') AS role, json_extract(data, \
-            '$.name') AS name\n    FROM agents) g\nON g.id = a.agent\nWHERE {scope} \
+            '$.name') AS name\n    FROM agents) g\nON g.id = a.agent\nWHERE {bound}{scope} \
             {state} (a.created_at, a.id) > (?2, ?3)\nORDER BY a.created_at, \
             a.id\nLIMIT ?4\n"
     )
@@ -64,6 +71,6 @@ pub(super) const ANSWER_APPROVAL: &str = "\nUPDATE approvals\nSET state = 'answe
 pub(super) const ENQUEUE_APPROVAL_ANSWER: &str = r"
 UPDATE messages
 SET kind = 'approval_answer'
-WHERE sender = 'human'
+WHERE sender = ?2
     AND id = ?1
 ";

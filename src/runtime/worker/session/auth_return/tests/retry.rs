@@ -50,8 +50,7 @@ async fn exhausted_snapshot_retries_release_the_turn_permit_and_wake_the_same_se
         active: None,
         native_permission: None,
         pending_steering: Vec::new(),
-        #[cfg(feature = "comb")]
-        pending_comb: Vec::new(),
+        pending_tools: Vec::new(),
     };
     driver.start_message(0).await.unwrap();
     assert!(driver.permit.is_none());

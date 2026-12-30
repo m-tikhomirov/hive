@@ -13,6 +13,12 @@ pub(super) struct Args {
     #[arg(value_parser = hive_input::clap::parsers::config_name)]
     /// Configured role to apply when spawning.
     role: Option<String>,
+    /// Run an independent worker on the named peer, using its project and role.
+    #[arg(long,requires_all=["project","role"],conflicts_with_all=["from","cwd","wait"],value_parser=hive_input::clap::parsers::config_name)]
+    node: Option<String>,
+    /// Workspace alias configured by the target owner.
+    #[arg(long,requires="node",value_parser=hive_input::clap::parsers::config_name)]
+    project: Option<String>,
     /// Apply a configured role as a named settings preset.
     #[arg(long, conflicts_with = "role", value_parser = hive_input::clap::parsers::config_name)]
     preset: Option<String>,
@@ -22,7 +28,7 @@ pub(super) struct Args {
     #[arg(long, value_parser = hive_input::clap::parsers::agent_name)]
     name: Option<String>,
     /// Existing directory; relative paths resolve against the invoking directory.
-    #[arg(long, required_unless_present = "from",
+    #[arg(long, required_unless_present_any = ["from","node"],
          value_parser = clap::builder::OsStringValueParser::new().map(PathBuf::from))]
     cwd: Option<PathBuf>,
     /// Inherit a saved native conversation at the source's current turn boundary.
@@ -142,6 +148,8 @@ impl Args {
             .map(|path| Context::new("spawn", "--cwd").file(path).directory())
             .transpose()?;
         Ok(Request::Spawn(Box::new(SpawnArgs {
+            node: self.node.clone().map_or(Input::Missing, Input::from),
+            project: self.project.clone().map_or(Input::Missing, Input::from),
             preset: self.preset.clone().map_or(Input::Missing, Input::Valid),
             options,
             config,

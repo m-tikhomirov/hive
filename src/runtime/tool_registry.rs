@@ -6,6 +6,11 @@ use serde_json::Value;
 #[cfg(feature = "comb")]
 use serde_json::json;
 use sha2::{Digest, Sha256};
+/// Both the worker and provider callback queue retire these on interrupt.
+pub(super) fn deferred(name: &str, args: &Value) -> bool {
+    (name == "hive_spawn" && args.get("node").is_some())
+        || (cfg!(feature = "comb") && name.starts_with("comb_"))
+}
 pub(super) fn tools(catalog: crate::compatibility::AgentCatalog, reviewer: Option<bool>) -> Value {
     #[cfg(not(feature = "comb"))]
     let _ = reviewer;
