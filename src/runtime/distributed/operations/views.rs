@@ -31,139 +31,17 @@ impl Scope<'_> {
             } => {
                 let agent = self.target(q, peer, &target)?;
                 self.allowed(policy, peer, &agent, Permission::History)?;
-                let output = self
-                    .allowed(policy, peer, &agent, Permission::Output)
-                    .is_ok();
+                let output = self.permits(policy, peer, &agent, Permission::Output)?;
                 let page = crate::api::value(q.events(
                     agent.id.as_str(),
                     u64::try_from(after).map_err(|e| invalid().with_source(e))?,
                     u64::try_from(limit).map_err(|e| invalid().with_source(e))?,
                 )?);
-                self.history_page(&target, &agent, &page, output, false)?
+                self.history_page((&target, &agent), &page, output, false)?
             }
-            Operation::Attach {
-                target,
-                after,
-                before,
-                limit,
-            } => {
-                if !(1..=200).contains(&limit)
-                    || before == Some(0)
-                    || before.is_some() && after.is_some()
-                {
-                    return Err(denied());
-                }
-                let agent = self.target(q, peer, &target)?;
-                self.allowed(policy, peer, &agent, Permission::History)?;
-                self.allowed(policy, peer, &agent, Permission::Status)?;
-                let page = match (before, after) {
-                    (Some(before), _) => {
-                        crate::api::value(q.events_before(&agent.id, before, limit)?)
-                    }
-                    (None, Some(after)) => crate::api::value(q.events(&agent.id, after, limit)?),
-                    (None, None) => crate::api::value(q.events(
-                        &agent.id,
-                        q.tail_after(&agent.id, limit)?,
-                        limit,
-                    )?),
-                };
-                let output = self
-                    .allowed(policy, peer, &agent, Permission::Output)
-                    .is_ok();
-                let events = self.history_page(&target, &agent, &page, output, before.is_some())?;
-                let approval = if self
-                    .allowed(policy, peer, &agent, Permission::Approvals)
-                    .is_ok()
-                {
-                    self.db.query_row(
-                        "SELECT p.serial FROM approvals a JOIN dh_ids p ON p.local=a.id AND p.kind='p' AND p.issuer=?1
-                         WHERE a.agent=?2 AND a.state='pending'",params![self.slot,agent.id],|r|r.get::<_,i64>(0)
-                    ).optional().runtime()?.map(|serial|self.id(self.slot,Kind::Approval,serial))
-                } else {
-                    None
-                };
-                let alias: String = self
-                    .db
-                    .query_row(
-                        "SELECT alias FROM dh_peers WHERE slot=?1",
-                        [self.slot],
-                        |r| r.get(0),
-                    )
-                    .runtime()?;
-                json!({"live":{"remote":true,"agent_id":target},"events":events,
-                    "agent":{"id":target,"name":agent.name,"node":alias,"online":true,"remote":true,
-                        "role":agent.role,"sandbox":agent.sandbox,"state":agent.state,"task_outcome":agent.task_outcome,
-                        "ended_at":agent.ended_at,"approval_id":approval}})
-            }
-            Operation::Output { id, offset, limit } => {
-                self.verify(&id, self.slot, Kind::Artifact)?;
-                let local = self.local(&id.to_string(), "f")?;
-                let owner: String = self
-                    .db
-                    .query_row(
-                        "SELECT agent FROM dh_history_outputs WHERE artifact=?1",
-                        [&local],
-                        |r| r.get(0),
-                    )
-                    .optional()
-                    .runtime()?
-                    .ok_or_else(denied)?;
-                let agent = self.target(q, peer, &self.qualified(&owner, "a")?.parse()?)?;
-                self.allowed(policy, peer, &agent, Permission::History)?;
-                self.allowed(policy, peer, &agent, Permission::Output)?;
-                let mut output = q.output(
-                    &local,
-                    offset,
-                    usize::try_from(api::pagination::bytes(limit)?)
-                        .map_err(|e| invalid().with_source(e))?,
-                )?;
-                output.artifact_id = id.to_string();
-                crate::api::value(output)
-            }
-            Operation::Approvals {
-                target,
-                all,
-                limit,
-                after,
-            } => {
-                let agent = self.target(q, peer, &target)?;
-                self.allowed(policy, peer, &agent, Permission::Approvals)?;
-                let after = if let Some((created_at, id)) = after {
-                    self.verify(&id, self.slot, Kind::Approval)?;
-                    let local = self.local(&id.to_string(), "p")?;
-                    if q.approval(&local)?.agent_id != agent.id {
-                        return Err(denied());
-                    }
-                    api::Input::Valid(api::ApprovalCursor {
-                        created_at: u64::try_from(created_at)
-                            .map_err(|e| invalid().with_source(e))?,
-                        id: local,
-                    })
-                } else {
-                    api::Input::Missing
-                };
-                let exported_id = |local: &str| -> Result<String> {
-                    let id: Id = self.qualified(local, "p")?.parse()?;
-                    self.verify(&id, self.slot, Kind::Approval)?;
-                    Ok(id.to_string())
-                };
-                let mut page = q.exported_approvals(&api::ApprovalsArgs {
-                    agent: agent.id.into(),
-                    after,
-                    all: all.into(),
-                    limit: u64::try_from(limit)
-                        .map_err(|e| invalid().with_source(e))?
-                        .into(),
-                })?;
-                for row in &mut page.approvals {
-                    row.id = exported_id(&row.id)?;
-                    row.agent_id = target.to_string();
-                }
-                if let Some(cursor) = &mut page.next_after {
-                    cursor.id = exported_id(&cursor.id)?;
-                }
-                crate::api::value(page)
-            }
+            Operation::Attach { .. } => self.attach_view(q, policy, peer, op)?,
+            Operation::Output { .. } => self.output_view(q, policy, peer, op)?,
+            Operation::Approvals { .. } => self.approvals_view(q, policy, peer, op)?,
             Operation::Approval { id } => {
                 self.verify(&id, self.slot, Kind::Approval)?;
                 let a = q.approval(&self.local(&id.to_string(), "p")?)?;
@@ -233,10 +111,141 @@ impl Scope<'_> {
 }
 
 impl Scope<'_> {
+    fn attach_view(&self, q: &Queries, policy: &Policy, peer: i64, op: Operation) -> Result<Value> {
+        let Operation::Attach {
+            target,
+            after,
+            before,
+            limit,
+        } = op
+        else {
+            return Err(denied());
+        };
+
+        if !(1..=200).contains(&limit) || before == Some(0) || before.is_some() && after.is_some() {
+            return Err(denied());
+        }
+        let agent = self.target(q, peer, &target)?;
+        self.allowed(policy, peer, &agent, Permission::History)?;
+        self.allowed(policy, peer, &agent, Permission::Status)?;
+        let page = match (before, after) {
+            (Some(before), _) => crate::api::value(q.events_before(&agent.id, before, limit)?),
+            (None, Some(after)) => crate::api::value(q.events(&agent.id, after, limit)?),
+            (None, None) => {
+                crate::api::value(q.events(&agent.id, q.tail_after(&agent.id, limit)?, limit)?)
+            }
+        };
+        let output = self.permits(policy, peer, &agent, Permission::Output)?;
+        let events = self.history_page((&target, &agent), &page, output, before.is_some())?;
+        let approval = if self.permits(policy, peer, &agent, Permission::Approvals)? {
+            self.db.query_row(
+                        "SELECT p.serial FROM approvals a JOIN dh_ids p ON p.local=a.id AND p.kind='p' AND p.issuer=?1
+                         WHERE a.agent=?2 AND a.state='pending'",params![self.slot,agent.id],|r|r.get::<_,i64>(0)
+                    ).optional().runtime()?.map(|serial|self.id(self.slot,Kind::Approval,serial))
+        } else {
+            None
+        };
+        let alias: String = self
+            .db
+            .query_row(
+                "SELECT alias FROM dh_peers WHERE slot=?1",
+                [self.slot],
+                |r| r.get(0),
+            )
+            .runtime()?;
+        Ok(
+            json!({"live":{"remote":true,"agent_id":target},"events":events,
+                    "agent":{"id":target,"name":agent.name,"node":alias,"online":true,"remote":true,
+                        "role":agent.role,"sandbox":agent.sandbox,"state":agent.state,"task_outcome":agent.task_outcome,
+                        "ended_at":agent.ended_at,"approval_id":approval}}),
+        )
+    }
+    fn output_view(&self, q: &Queries, policy: &Policy, peer: i64, op: Operation) -> Result<Value> {
+        let Operation::Output { id, offset, limit } = op else {
+            return Err(denied());
+        };
+
+        self.verify(&id, self.slot, Kind::Artifact)?;
+        let local = self.local(&id.to_string(), "f")?;
+        let owner: String = self
+            .db
+            .query_row(
+                "SELECT agent FROM dh_history_outputs WHERE artifact=?1",
+                [&local],
+                |r| r.get(0),
+            )
+            .optional()
+            .runtime()?
+            .ok_or_else(denied)?;
+        let agent = self.target(q, peer, &self.qualified(&owner, "a")?.parse()?)?;
+        self.allowed(policy, peer, &agent, Permission::History)?;
+        self.allowed(policy, peer, &agent, Permission::Output)?;
+        let mut output = q.output(
+            &local,
+            offset,
+            usize::try_from(api::pagination::bytes(limit)?)
+                .map_err(|e| invalid().with_source(e))?,
+        )?;
+        output.artifact_id = id.to_string();
+        Ok(crate::api::value(output))
+    }
+    fn approvals_view(
+        &self,
+        q: &Queries,
+        policy: &Policy,
+        peer: i64,
+        op: Operation,
+    ) -> Result<Value> {
+        let Operation::Approvals {
+            target,
+            all,
+            limit,
+            after,
+        } = op
+        else {
+            return Err(denied());
+        };
+
+        let agent = self.target(q, peer, &target)?;
+        self.allowed(policy, peer, &agent, Permission::Approvals)?;
+        let after = if let Some((created_at, id)) = after {
+            self.verify(&id, self.slot, Kind::Approval)?;
+            let local = self.local(&id.to_string(), "p")?;
+            if q.approval(&local)?.agent_id != agent.id {
+                return Err(denied());
+            }
+            api::Input::Valid(api::ApprovalCursor {
+                created_at: u64::try_from(created_at).map_err(|e| invalid().with_source(e))?,
+                id: local,
+            })
+        } else {
+            api::Input::Missing
+        };
+        let exported_id = |local: &str| -> Result<String> {
+            let id: Id = self.qualified(local, "p")?.parse()?;
+            self.verify(&id, self.slot, Kind::Approval)?;
+            Ok(id.to_string())
+        };
+        let mut page = q.exported_approvals(&api::ApprovalsArgs {
+            agent: agent.id.into(),
+            after,
+            all: all.into(),
+            limit: u64::try_from(limit)
+                .map_err(|e| invalid().with_source(e))?
+                .into(),
+        })?;
+        for row in &mut page.approvals {
+            row.id = exported_id(&row.id)?;
+            row.agent_id = target.to_string();
+        }
+        if let Some(cursor) = &mut page.next_after {
+            cursor.id = exported_id(&cursor.id)?;
+        }
+        Ok(crate::api::value(page))
+    }
     fn history_page(
         &self,
-        target: &Id,
-        agent: &Agent,
+        (target, agent): (&Id, &Agent),
         page: &Value,
         output: bool,
         backward: bool,

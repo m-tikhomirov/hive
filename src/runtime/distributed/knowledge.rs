@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     federation::{
-        knowledge::*,
+        knowledge::{Access, Call, Claim, Outcome, Right},
         mail::{Answer, Lookup},
     },
     runtime::{Core, comb, domain::Agent},
@@ -75,7 +75,7 @@ fn effective(core: &Core, agent: &Agent, scope: &Scope<'_>) -> Result<Vec<Access
         let mut grant = saved.clone();
         grant.allow.retain(|r| current.allow.contains(r));
         if !grant.allow.is_empty() {
-            grants.push(grant)
+            grants.push(grant);
         }
     }
     Ok(grants)
@@ -94,6 +94,24 @@ pub(in crate::runtime) struct LocalKey {
     agent: String,
     key: String,
     hash: String,
+}
+impl LocalKey {
+    fn release(&self, db: &Connection) -> Result<()> {
+        // Do not discard the digest if another attempt may have been sent.
+        let changed=db.execute(
+            "UPDATE dh_knowledge_keys SET digest=CASE WHEN attempts=1 THEN NULL ELSE digest END,
+             attempts=attempts-1 WHERE agent=?1 AND request=?2 AND digest=?3 AND attempts>0 AND operation IS NULL",
+            params![self.agent,self.key,self.hash]).runtime()?;
+        if changed != 1 {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+fn release_remote(db: &Connection, operation: &str) -> Result<i64> {
+    db.query_row(
+        "UPDATE dh_knowledge_keys SET attempts=attempts-1 WHERE operation=?1 AND attempts>0 RETURNING attempts",
+        [operation],|row|row.get(0)).runtime()
 }
 impl Shared {
     // A saturated worker cannot start more calls. Inspect the prior key
@@ -127,12 +145,10 @@ impl Shared {
                     params![agent,request],|row| Ok((row.get::<_,String>(0)?,row.get::<_,bool>(1)?))).optional().runtime()
             }).await
         };
-        let prior = match tokio::time::timeout(std::time::Duration::from_millis(25), lookup).await {
-            Ok(result) => result,
-            Err(_) => {
-                tracing::debug!(name:"federation.comb_lookup_timeout", decision="retain_uncertainty");
-                return uncertain(Some(key), None);
-            }
+        let Ok(prior) = tokio::time::timeout(std::time::Duration::from_millis(25), lookup).await
+        else {
+            tracing::debug!(name:"federation.comb_lookup_timeout", decision="retain_uncertainty");
+            return uncertain(Some(key), None);
         };
         match prior {
             Ok(Some((op, true))) => uncertain(Some(key), Some(op)),
@@ -160,9 +176,8 @@ impl Shared {
         &self,
         caller: &Caller,
         key: &str,
-        name: &str,
+        (name, args): (&str, Value),
         b: &Bridge,
-        args: Value,
     ) -> Result<LocalKey> {
         let destination = digest(&(&b.socket, &b.credential.comb_id, &b.credential.id))?;
         let hash = digest(&(name, args))?;
@@ -180,13 +195,8 @@ impl Shared {
         })).await
     }
     pub(in crate::runtime) async fn release_local_knowledge(&self, r: LocalKey) -> Result<()> {
-        self.with(move|core|{
-            // Neither a prior ambiguous call nor a concurrent retry may be
-            // overwritten by the outcome of this one.
-            core.store().distributed().execute("UPDATE dh_knowledge_keys SET digest=CASE WHEN attempts=1 THEN NULL ELSE digest END,attempts=attempts-1 WHERE agent=?1 AND request=?2 AND digest=?3 AND attempts>0 AND operation IS NULL",
-                params![r.agent,r.key,r.hash]).runtime()?;
-            Ok(())
-        }).await
+        self.with(move |core| r.release(core.store().distributed()))
+            .await
     }
     pub(in crate::runtime) async fn remote_knowledge(
         &self,
@@ -195,7 +205,7 @@ impl Shared {
         mut args: Value,
     ) -> comb::Result<Value> {
         if name == "hive_combs" {
-            if !args.as_object().is_some_and(|m| m.is_empty()) {
+            if !args.as_object().is_some_and(serde_json::Map::is_empty) {
                 return Err(comb::Error::new(
                     "invalid_request",
                     "hive_combs takes no arguments.",
@@ -210,57 +220,8 @@ impl Shared {
                 .await
                 .map_err(comb::runtime_error);
         }
-        let bad = || {
-            comb::Error::new(
-                "forbidden",
-                "Choose a permitted operation and qualified comb_id from hive_combs.",
-            )
-        };
-        let right = Right::from_tool(&name).ok_or_else(bad)?;
-        let id: Id = args
-            .as_object_mut()
-            .and_then(|a| a.remove("comb_id"))
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .ok_or_else(bad)?
-            .parse()
-            .map_err(comb::runtime_error)?;
-        for (field, disabled, message) in [
-            ("run", true, "Remote Comb calls cannot set run."),
-            (
-                "expected_hash",
-                right == Right::Put,
-                "Remote put creates only. Omit expected_hash.",
-            ),
-            (
-                "graph",
-                right == Right::Search,
-                "Remote search cannot include a graph report.",
-            ),
-        ] {
-            if disabled
-                && let Some(v) = args.as_object_mut().and_then(|m| m.remove(field))
-                && !v.is_null()
-            {
-                return Err(comb::Error::new("invalid_request", message));
-            }
-        }
-        let key = args
-            .get("request_id")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        if right.writes() && key.is_none() {
-            return Err(comb::Error::new(
-                "missing_request_id",
-                "Remote writes require an explicit request_id.",
-            ));
-        }
-        // Strictly parse before allocating anything. Never use the native callback ID.
-        let op = mcp::operation(&name, args.clone(), None)?;
-        if op.request_id() != key.as_deref() {
-            return Err(bad());
-        }
+        let (right, id, key) = parse_remote(&name, &mut args)?;
         let request = key.clone();
-        let peer = id.issuer;
         let (call, allowed) = self
             .with(move |core| {
                 core.atomic(|core| {
@@ -292,6 +253,16 @@ impl Shared {
             })
             .await
             .map_err(comb::runtime_error)?;
+        self.submit_remote(call, allowed, key).await
+    }
+    async fn submit_remote(
+        &self,
+        call: Call,
+        allowed: bool,
+        key: Option<String>,
+    ) -> comb::Result<Value> {
+        let right = call.right;
+        let peer = call.comb_id.issuer;
         let operation = call.operation.as_ref().map(ToString::to_string);
         let permit = self.comb_slots.clone().try_acquire_owned();
         let answer = if permit.is_err() {
@@ -322,14 +293,20 @@ impl Shared {
             // Attempts counts every possibly submitted write. Only our own
             // confirmed refusal can release one. Losing a prior reply, or an
             // interrupted turn, cannot be undone by a later admission error.
-            let unresolved=self.with(move|core|{
-                core.store().distributed().query_row(
-                    "UPDATE dh_knowledge_keys SET attempts=attempts-1 WHERE operation=?1 AND attempts>0 RETURNING attempts",
-                    [op],|row|row.get::<_,i64>(0)).runtime()
-            }).await;
+            let unresolved = self
+                .with(move |core| release_remote(core.store().distributed(), &op))
+                .await;
             // These three replies are sent only after the owner confirms
             // this attempt and has no earlier ambiguous submission.
-            if !matches!(unresolved, Ok(0))
+            let retained = match unresolved {
+                Ok(count) => count != 0,
+                Err(error) => {
+                    tracing::warn!(name:"federation.comb_settlement_failed",
+                        error=&error as &(dyn std::error::Error+'static),decision="retain_attempt");
+                    true
+                }
+            };
+            if retained
                 && !matches!(
                     result,
                     Outcome::Conflict | Outcome::Invalid | Outcome::Missing
@@ -383,6 +360,58 @@ impl Scope<'_> {
         call.operation = Some(operation);
         Ok(())
     }
+}
+fn parse_remote(name: &str, args: &mut Value) -> comb::Result<(Right, Id, Option<String>)> {
+    let bad = || {
+        comb::Error::new(
+            "forbidden",
+            "Choose a permitted operation and qualified comb_id from hive_combs.",
+        )
+    };
+    let right = Right::from_tool(name).ok_or_else(bad)?;
+    let id: Id = args
+        .as_object_mut()
+        .and_then(|a| a.remove("comb_id"))
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .ok_or_else(bad)?
+        .parse()
+        .map_err(comb::runtime_error)?;
+    for (field, disabled, message) in [
+        ("run", true, "Remote Comb calls cannot set run."),
+        (
+            "expected_hash",
+            right == Right::Put,
+            "Remote put creates only. Omit expected_hash.",
+        ),
+        (
+            "graph",
+            right == Right::Search,
+            "Remote search cannot include a graph report.",
+        ),
+    ] {
+        if disabled
+            && let Some(v) = args.as_object_mut().and_then(|m| m.remove(field))
+            && !v.is_null()
+        {
+            return Err(comb::Error::new("invalid_request", message));
+        }
+    }
+    let key = args
+        .get("request_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if right.writes() && key.is_none() {
+        return Err(comb::Error::new(
+            "missing_request_id",
+            "Remote writes require an explicit request_id.",
+        ));
+    }
+    // Strictly parse before allocating anything. Never use the native callback ID.
+    let op = mcp::operation(name, args.clone(), None)?;
+    if op.request_id() != key.as_deref() {
+        return Err(bad());
+    }
+    Ok((right, id, key))
 }
 fn uncertain(key: Option<String>, operation: Option<String>) -> comb::Error {
     comb::Error::new(
@@ -444,4 +473,39 @@ impl Outcome {
         };
         Err(comb::Error::new(code, message).remote(key, operation, uncertain))
     }
+}
+
+#[test]
+fn refusal_releases_one_attempt_and_preserves_failed_accounting() {
+    let tmp = crate::runtime::test_directory();
+    let db = crate::runtime::open_for_enrollment(&tmp.path().join("runtime.sqlite")).unwrap();
+    let local = LocalKey {
+        agent: "a".into(),
+        key: "k".into(),
+        hash: "h".into(),
+    };
+    assert!(local.release(&db).is_err());
+    assert!(release_remote(&db, "o").is_err());
+    db.execute_batch("INSERT INTO dh_knowledge_keys VALUES('a','k','store','h',NULL,NULL,2),
+        ('b','k','store','h','o',NULL,2);
+        CREATE TEMP TRIGGER block BEFORE UPDATE ON dh_knowledge_keys BEGIN SELECT RAISE(ABORT,'busy'); END;").unwrap();
+    assert!(local.release(&db).is_err());
+    assert!(release_remote(&db, "o").is_err());
+    db.execute_batch("DROP TRIGGER block").unwrap();
+    let digest = || {
+        db.query_row(
+            "SELECT digest FROM dh_knowledge_keys WHERE agent='a'",
+            [],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .unwrap()
+    };
+    local.release(&db).unwrap();
+    assert_eq!(digest().as_deref(), Some("h"));
+    assert_eq!(release_remote(&db, "o").unwrap(), 1);
+    local.release(&db).unwrap();
+    assert_eq!(digest(), None);
+    assert_eq!(release_remote(&db, "o").unwrap(), 0);
+    assert!(local.release(&db).is_err());
+    assert!(release_remote(&db, "o").is_err());
 }

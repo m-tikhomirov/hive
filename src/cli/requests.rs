@@ -174,7 +174,7 @@ pub(super) struct Agents {
     /// Filter the distributed directory by signed node alias.
     #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new(), conflicts_with_all=["stalled","parent","auth","after"])]
     node: Option<String>,
-    /// Continue a distributed page from next_directory_after.
+    /// Continue a distributed page from `next_directory_after`.
     #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new(), conflicts_with_all=["stalled","parent","auth","after"])]
     directory_after: Option<String>,
     #[arg(long)]

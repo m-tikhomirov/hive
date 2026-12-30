@@ -62,7 +62,7 @@ fn configure(nodes: &mut [Harness]) -> Vec<String> {
             .map(|j| json!({"peer":j,"agent":ids[i]}))
             .collect();
         node.edit_config(|c| {
-            c["distributed"] = json!({"file_imports":imports,"file_exports":exports})
+            c["distributed"] = json!({"file_imports":imports,"file_exports":exports});
         });
     }
     ids
@@ -116,13 +116,23 @@ fn send(f: &Harness, ids: &[String], origin: usize, target: usize, attach: bool)
             .path()
             .canonicalize()
             .unwrap()
-            .join("share/sample.txt")])
+            .join("share/sample.txt")]);
     }
     let start = Instant::now();
     let msg = if origin == WORKERS {
         let key = args.as_object_mut().unwrap().remove("request_id").unwrap();
         args["op"] = json!("send");
-        let sent = f.call_id(key.as_str().unwrap(), args.clone());
+        // Ten simultaneous file requests can fill the bounded capture pool.
+        // Only explicit backpressure permits retry, always under the same key.
+        let sent = support::wait::wait_until(
+            DEADLINE,
+            support::wait::POLL_INTERVAL,
+            "attachment admission",
+            || {
+                let result = f.call_id(key.as_str().unwrap(), args.clone());
+                (result["error"]["code"] != "daemon_busy").then_some(result)
+            },
+        );
         assert_eq!(sent, f.call_id(key.as_str().unwrap(), args));
         sent
     } else {
@@ -208,6 +218,10 @@ fn rss(nodes: &[Harness]) -> u64 {
 
 #[test]
 #[ignore = "eleven-daemon release acceptance"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep the timed stages and recovery assertions in order across both rounds"
+)]
 fn ten_workers_and_operator_exchange_all_routes() {
     let baseline = {
         let mut f = Harness::new();
@@ -220,7 +234,7 @@ fn ten_workers_and_operator_exchange_all_routes() {
     let ids = configure(&mut nodes);
     assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), WORKERS);
     for f in &mut nodes {
-        f.start()
+        f.start();
     }
     connected(&nodes);
     let enrolled = local(&nodes[0], &ids[0]);
@@ -297,7 +311,7 @@ fn ten_workers_and_operator_exchange_all_routes() {
         let mut latency = Vec::new();
         for (r, time) in replies {
             receipts.push(r);
-            latency.push(time)
+            latency.push(time);
         }
         latency.sort_unstable();
         check(&nodes, &ids, &receipts, attach);

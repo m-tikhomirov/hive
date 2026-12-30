@@ -12,8 +12,8 @@ use crate::sqlite::RuntimeResult as _;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 
-const MAX_VISIBLE: usize = 1024;
-const LIMIT: i64 = MAX_VISIBLE as i64;
+const LIMIT: u16 = 1024;
+const MAX_VISIBLE: usize = LIMIT as usize;
 const PAGE: usize = 64;
 pub(crate) const FRESH: i64 = 15;
 pub(crate) const TTL: i64 = 300;
@@ -404,7 +404,7 @@ impl Cut {
                 |r| r.get::<_, i64>(0),
             )
             .runtime()?;
-        if count > LIMIT {
+        if count > i64::from(LIMIT) {
             return Err(denied());
         }
         if db

@@ -252,7 +252,7 @@ impl Queries {
     }
 }
 
-fn outcome(state: MessageState) -> api::CallOutcome {
+pub(in crate::runtime) fn outcome(state: MessageState) -> api::CallOutcome {
     use api::CallOutcome;
     match state {
         MessageState::Scheduled

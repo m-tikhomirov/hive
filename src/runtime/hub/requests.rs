@@ -27,7 +27,7 @@ impl Hub {
         match self.route(&caller, &id, args, None).await? {
             Route::Reply(value) => Ok(Response::Recorded(value)),
             Route::Local(args, project) => {
-                let reply = self.dispatch_local(caller, id, args).await?;
+                let reply = self.dispatch_local(caller, id, *args).await?;
                 if !project {
                     return Ok(reply);
                 }
@@ -83,8 +83,7 @@ impl Hub {
             args.request.caller_policy(&caller)?;
         }
         if let Request::KeySource(args) = &args.request {
-            return self
-                .key_source(caller, args.clone())
+            return Box::pin(self.key_source(caller, args.clone()))
                 .await
                 .map(Response::from);
         }

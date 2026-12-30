@@ -21,6 +21,7 @@ pub(crate) use auth_fallback::ContinuationOrigin;
 mod auth_load;
 mod branching;
 mod calls;
+pub(in crate::runtime) use calls::outcome as call_outcome;
 mod tasks;
 pub(crate) use tasks::{AutomaticContinuation, OneShotWaiting};
 mod checkpointer;

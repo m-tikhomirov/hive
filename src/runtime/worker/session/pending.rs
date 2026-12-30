@@ -23,6 +23,31 @@ pub(super) async fn response(pending: &mut [Pending<'_>]) -> (usize, Reply) {
     .await
 }
 impl SessionLoop<'_> {
+    async fn reject_busy_tool(&mut self, frame: &IncomingFrame, name: &str) -> Result<()> {
+        #[cfg(feature = "comb")]
+        let params = frame.params();
+        #[cfg(not(feature = "comb"))]
+        let _ = name;
+        let value = super::response(Err(super::Error::agent_busy(
+            "Agent is interrupting or already has eight pending remote or Comb calls.",
+        )));
+        #[cfg(feature = "comb")]
+        let value = if name == "hive_spawn" {
+            value
+        } else {
+            api::value(api::ValueError {
+                error: self
+                    .execution
+                    .shared
+                    .busy_knowledge(self.execution.id, name, params.arguments())
+                    .await,
+            })
+        };
+        self.rpc
+            .send(outgoing::tool_reply(frame.raw_id(), &value, false))
+            .await?;
+        Ok(())
+    }
     pub(super) async fn start_tool(&mut self, frame: &IncomingFrame) -> Result<bool> {
         let params = frame.params();
         let Some(name) = params.raw_tool().as_str() else {
@@ -50,24 +75,7 @@ impl SessionLoop<'_> {
             return Ok(false);
         };
         if self.interrupt_sent || self.pending_tools.len() >= 8 {
-            let value = super::response(Err(super::Error::agent_busy(
-                "Agent is interrupting or already has eight pending remote or Comb calls.",
-            )));
-            #[cfg(feature = "comb")]
-            let value = if spawn {
-                value
-            } else {
-                api::value(api::ValueError {
-                    error: self
-                        .execution
-                        .shared
-                        .busy_knowledge(self.execution.id, name, params.arguments())
-                        .await,
-                })
-            };
-            self.rpc
-                .send(outgoing::tool_reply(frame.raw_id(), &value, false))
-                .await?;
+            self.reject_busy_tool(frame, name).await?;
             return Ok(true);
         }
         let turn = active.turn_id.clone();

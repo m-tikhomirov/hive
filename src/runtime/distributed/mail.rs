@@ -3,7 +3,12 @@
 use super::*;
 use crate::runtime::attachments::Attachment;
 use crate::{
-    federation::{directory::agent_id, mail::*},
+    federation::{
+        directory::agent_id,
+        mail::{
+            Decision, Envelope, Failure, Key, Letter, Outcome, Receipt, Transfer, transfer_size,
+        },
+    },
     runtime::{
         Core,
         core::eligible,
@@ -105,7 +110,7 @@ impl Scope<'_> {
         let key = Key::new(seq, id, &letter)?;
         key.verify(Some(&letter))?;
         let has_files = !letter.files.is_empty();
-        let check = key.identity_check(&message, sender, &letter.to, &letter.text, has_files)?;
+        let check = key.identity_check((&message, sender), &letter.to, &letter.text, has_files)?;
         if let Some(root) = root {
             self.save_transfer(&message, peer, &letter.files, Some(&root))?;
         }
@@ -150,7 +155,7 @@ impl Scope<'_> {
         };
         key.verify(None)?;
         let to = self.id(peer, Kind::Agent, recipient);
-        if check != key.identity_check(&message, &sender, &to, &text, has_files)? {
+        if check != key.identity_check((&message, &sender), &to, &text, has_files)? {
             return Err(invalid());
         }
         let mut skip = skip || !self.granted(&sender, &to)?;
@@ -175,7 +180,7 @@ impl Scope<'_> {
                     Err(e) => return Err(e),
                 }
             } else {
-                skip = true
+                skip = true;
             }
             if skip {
                 // Persist once. A peer may already have accepted the original
@@ -229,7 +234,7 @@ impl Scope<'_> {
         }
         let Envelope { key, letter } = env;
         let decision = if let Some(letter) = letter {
-            self.admit(core, peer, &key.id, letter, files)?
+            self.admit(core, &key.id, letter, files)?
         } else {
             Decision::Rejected
         };
@@ -281,14 +286,14 @@ impl Scope<'_> {
     fn admit(
         &self,
         core: &Core,
-        peer: i64,
         id: &Id,
         letter: Letter,
         files: &[Attachment],
     ) -> Result<Decision> {
+        let peer = id.issuer;
         self.verify(&letter.to, self.slot, Kind::Agent)?;
         if !letter.files.is_empty()
-            && (!self.import_allowed(core, peer, &letter.to) || files.len() != letter.files.len())
+            && (!Self::import_allowed(core, peer, &letter.to) || files.len() != letter.files.len())
         {
             return Ok(Decision::Rejected);
         }
@@ -335,7 +340,7 @@ impl Scope<'_> {
             let mut event =
                 json!({"id":message,"sender":sender,"body":letter.text,"sender_turn_id":null});
             if !files.is_empty() {
-                event["attachments"] = json!(files)
+                event["attachments"] = json!(files);
             }
             event
         })?;
@@ -499,13 +504,23 @@ impl Shared {
         };
         Ok((envelope, outcome))
     }
-    pub(crate) async fn accept_mail(&self, peer: i64, env: Envelope) -> Result<Receipt> {
+    pub(crate) async fn accept_mail(
+        &self,
+        peer: i64,
+        env: Envelope,
+        deferred: &mut u64,
+    ) -> Result<Receipt> {
         if env
             .letter
             .as_ref()
             .is_some_and(|letter| !letter.files.is_empty())
         {
-            return self.receive_parcel(peer, env).await;
+            let receipt = self.receive_parcel(peer, env, deferred).await?;
+            if *deferred > 0 && receipt.decision != Decision::Busy {
+                tracing::info!(name:"federation.transfer_resolved",peer_slot=peer,sequence=receipt.key.seq,count=*deferred);
+                *deferred = 0;
+            }
+            return Ok(receipt);
         }
         self.with(move |core| {
             core.atomic(|core| Scope::read(core.store().distributed())?.decide(core, peer, env))

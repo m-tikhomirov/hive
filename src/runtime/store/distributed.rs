@@ -32,6 +32,16 @@ impl Shared {
         self.with(move |core| core.atomic(|core| cut.install(&core.store().connection, peer)))
             .await
     }
+    pub(crate) async fn disconnect_all_peers(&self) -> Result<()> {
+        self.with(|core| {
+            core.store()
+                .connection
+                .execute("UPDATE dh_peers SET connected=0 WHERE connected!=0", [])
+                .runtime()?;
+            Ok(())
+        })
+        .await
+    }
     pub(crate) async fn disconnect_peer(&self, peer: i64) -> Result<()> {
         self.with(move |core| {
             core.atomic(|core| {

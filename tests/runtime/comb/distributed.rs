@@ -28,6 +28,10 @@ fn page(service: &CombService) -> Value {
     }))
 }
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The same request key traverses withdrawal, restoration, retries and local conflicts"
+)]
 fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
     let (mut a, mut b) = pair();
     let local = CombService::new();
@@ -127,7 +131,7 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
         assert!(
             !doc.to_string().contains(&format!("\"{private}\":")),
             "{doc}"
-        )
+        );
     }
     let found = remote_tool(
         &a,

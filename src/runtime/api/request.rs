@@ -164,7 +164,7 @@ pub struct AgentsArgs {
     /// On an enrolled installation, filter the directory by signed node alias.
     #[serde(default, skip_serializing_if = "Input::is_missing")]
     pub node: Input<String>,
-    /// Full ID returned as next_directory_after by the preceding directory page.
+    /// Full ID returned as `next_directory_after` by the preceding directory page.
     #[serde(default, skip_serializing_if = "Input::is_missing")]
     pub directory_after: Input<String>,
     #[serde(default, skip_serializing_if = "Input::is_missing")]

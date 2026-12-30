@@ -282,9 +282,8 @@ pub(super) fn required(name: ExternalTool) -> &'static [&'static str] {
         ExternalTool::Call => &["target", "body", "request_id"],
         ExternalTool::WaitMessage => &["message_id"],
         ExternalTool::Output => &["id"],
-        ExternalTool::Agents => &[],
         ExternalTool::Status => &["target"],
-        ExternalTool::Other => &[],
+        ExternalTool::Agents | ExternalTool::Other => &[],
     }
 }
 pub(super) fn optional(name: ExternalTool) -> &'static [&'static str] {
@@ -293,8 +292,7 @@ pub(super) fn optional(name: ExternalTool) -> &'static [&'static str] {
         ExternalTool::WaitMessage => &["timeout"],
         ExternalTool::Output => &["offset", "limit"],
         ExternalTool::Agents => &["node", "directory_after", "after", "limit"],
-        ExternalTool::Status => &[],
-        ExternalTool::Other => &[],
+        ExternalTool::Status | ExternalTool::Other => &[],
     }
 }
 pub(super) fn example(name: ExternalTool) -> &'static str {

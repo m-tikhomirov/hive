@@ -39,13 +39,12 @@ impl Handoff {
     }
     #[cfg(test)]
     pub fn rows(&mut self, rows: &mut Cursor<'_>, remaining: usize, minimum: usize) -> Result<()> {
-        self.projected(rows, remaining, minimum, None, "")
+        self.projected(rows, (remaining, minimum), None, "")
     }
     pub fn projected(
         &mut self,
         rows: &mut Cursor<'_>,
-        mut remaining: usize,
-        minimum: usize,
+        (mut remaining, minimum): (usize, usize),
         scope: Option<&Scope<'_>>,
         context: &str,
     ) -> Result<()> {

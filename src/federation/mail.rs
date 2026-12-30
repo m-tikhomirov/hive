@@ -79,8 +79,7 @@ impl Key {
     // carry the original identity to recover a lost acceptance receipt.
     pub fn identity_check(
         &self,
-        message: &str,
-        sender: &str,
+        (message, sender): (&str, &str),
         to: &Id,
         text: &str,
         has_files: bool,

@@ -57,7 +57,7 @@ impl Export {
             }
         }
         if let Some(path) = &self.workspace {
-            exact(path)?
+            exact(path)?;
         }
         let mut left = TRANSFER_LIMIT;
         let mut files = Vec::new();

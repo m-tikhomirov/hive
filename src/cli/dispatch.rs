@@ -62,6 +62,10 @@ impl Invocation {
         if let Some(request) = self.content.take() {
             return self.run_content(request);
         }
+        self.command()
+    }
+
+    fn command(self) -> Result<CommandOutcome> {
         let request = match &self.cli.command {
             Command::SetupMaintenance(options) => {
                 return super::maintenance::run(&self.cli.config_path()?, &self.root, options);

@@ -6,7 +6,9 @@ use crate::{
     error::Error,
     federation::{
         mail::{Answer, Lookup},
-        operations::*,
+        operations::{
+            Change, Decision, Intent, Operation, Permission, Policy, Refusal, Reply, Token,
+        },
     },
     runtime::{Core, api, domain::Agent, preflight::request::Facts, store::Queries},
 };
@@ -147,7 +149,10 @@ impl Shared {
                 let scope = Scope::read(core.store().distributed())?;
                 scope.verify(&token.id, peer, Kind::Operation)?;
                 let decision = scope.seal(&token, reason)?;
-                Ok(Reply::Decided { token, decision })
+                Ok(Reply::Decided {
+                    token,
+                    decision: Box::new(decision),
+                })
             })
         })
         .await
@@ -179,8 +184,14 @@ impl Scope<'_> {
         }
         q.agent(&local)
     }
-    fn allowed(&self, policy: &Policy, peer: i64, agent: &Agent, right: Permission) -> Result<()> {
-        if self.operator(peer)?
+    fn permits(
+        &self,
+        policy: &Policy,
+        peer: i64,
+        agent: &Agent,
+        right: Permission,
+    ) -> Result<bool> {
+        Ok(self.operator(peer)?
             && policy.grants.iter().any(|g| {
                 g.peer == peer
                     && g.agent.is_none()
@@ -191,8 +202,10 @@ impl Scope<'_> {
                             && p.sandbox.permits_child(agent.sandbox)
                             && g.sandbox.permits_child(agent.sandbox)
                     })
-            })
-        {
+            }))
+    }
+    fn allowed(&self, policy: &Policy, peer: i64, agent: &Agent, right: Permission) -> Result<()> {
+        if self.permits(policy, peer, agent, right)? {
             Ok(())
         } else {
             Err(denied())

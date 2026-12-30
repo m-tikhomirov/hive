@@ -162,6 +162,11 @@ fn two_owners_agree_on_addresses_and_replace_disconnected_exports() {
         second
     );
     b.shutdown();
+    for args in [&["nodes"][..], &["federation", "doctor"][..]] {
+        let rows = ctl(&b, args);
+        assert_eq!(rows["nodes"][0]["online"], false, "{rows}");
+        assert_eq!(rows["nodes"][0]["stale"], true, "{rows}");
+    }
     ctl(
         &b,
         &[
@@ -307,6 +312,10 @@ fn received(f: &Harness, agent: &str, sender: &str, body: &str) -> Value {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The same live hosted exchange spans operator loss and terminal notification"
+)]
 fn hosted_exchange_survives_operator_outage_and_tracks_terminal_failure() {
     let (mut a, mut b, mut master) = network();
     let left = export(&mut a, "beta");
@@ -349,7 +358,7 @@ fn hosted_exchange_survives_operator_outage_and_tracks_terminal_failure() {
         "invalid_artifact_offset",
     );
     a.expect_err(
-        json!({"op":"output","id":artifact,"offset":999999999}),
+        json!({"op":"output","id":artifact,"offset":999_999_999}),
         "artifact_unavailable",
     );
     assert_eq!(
@@ -477,6 +486,10 @@ fn projects(b: &Harness) {
     }));
 }
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise the ordered project lifecycle with the original approval and operation receipts"
+)]
 fn operator_project_worker_lifecycle_is_owner_bound_and_idempotent() {
     let (mut a, mut b, mut master) = network();
     projects(&b);
@@ -655,7 +668,7 @@ fn operator_project_worker_lifecycle_is_owner_bound_and_idempotent() {
         "invalid_artifact_offset",
     );
     master.expect_err(
-        json!({"op":"output","id":artifact,"offset":999999999}),
+        json!({"op":"output","id":artifact,"offset":999_999_999}),
         "artifact_unavailable",
     );
     let data = ctl(&master, &["output", artifact, "--limit", "128"]);
@@ -759,7 +772,7 @@ fn only_an_explicit_coordinator_can_launch_a_remote_worker_and_receive_a_reply()
     b.edit_config(|cfg| {
         cfg["distributed"]["grants"].as_array_mut().unwrap().push(
             json!({"peer":1,"agent":lead,"project":"api","sandbox":"read-only","allow":["spawn"]}),
-        )
+        );
     });
     a.start();
     b.start();
@@ -779,6 +792,10 @@ fn only_an_explicit_coordinator_can_launch_a_remote_worker_and_receive_a_reply()
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Follow one file through grant changes, source loss, replay and quota exhaustion"
+)]
 fn snapshots_cross_nodes_only_with_both_grants_and_replay_without_the_source() {
     let (mut a, mut b) = pair();
     let target = export(&mut b, "alpha");

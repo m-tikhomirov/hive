@@ -34,7 +34,7 @@ mod tests;
 pub(super) use references::identity;
 pub(super) enum Route {
     Reply(Value),
-    Local(RequestEnvelope, bool),
+    Local(Box<RequestEnvelope>, bool),
 }
 impl Shared {
     pub(super) async fn route(
@@ -49,7 +49,7 @@ impl Shared {
             {
                 return Err(denied());
             }
-            return Ok(Route::Local(request, false));
+            return Ok(Route::Local(Box::new(request), false));
         }
         if matches!(
             request.request,
@@ -66,7 +66,7 @@ impl Shared {
                 | Request::SandboxProbe
                 | Request::ClaudeSandboxProbe
         ) {
-            return Ok(Route::Local(request, false));
+            return Ok(Route::Local(Box::new(request), false));
         }
         if let Some(route) = self.route_operation(caller, request_id, &request).await? {
             return Ok(route);
@@ -121,7 +121,7 @@ fn prepare(
         && queries.agent_catalog(id)?.number() < 3
     {
         super::client::admit_request(2, &request.request)?;
-        return Ok(Route::Local(request, false));
+        return Ok(Route::Local(Box::new(request), false));
     }
     let scope = Scope::read(queries.distributed())?;
     match &request.request {
@@ -143,7 +143,7 @@ fn prepare(
                         return Err(denied());
                     }
                     let row = scope
-                        .rows(owner, Some(id.issuer), 0, id.serial - 1, 1)?
+                        .rows(owner, Some(id.issuer), (0, id.serial - 1), 1)?
                         .pop()
                         .filter(|r| r["id"] == target)
                         .ok_or_else(denied)?;
@@ -157,7 +157,7 @@ fn prepare(
     let mut raw = request.into_raw();
     scope.input(&mut raw, owner.is_some())?;
     Ok(Route::Local(
-        RequestEnvelope::new(raw).with_control_protocol(version),
+        Box::new(RequestEnvelope::new(raw).with_control_protocol(version)),
         true,
     ))
 }
@@ -222,7 +222,7 @@ impl<'a> Scope<'a> {
             return Err(invalid());
         }
         let (slot, serial) = cursor.map_or((0, 0), |id| (id.issuer, id.serial));
-        let mut agents = self.rows(owner, filter, slot, serial, limit + 1)?;
+        let mut agents = self.rows(owner, filter, (slot, serial), limit + 1)?;
         let mut next = None;
         if u64::try_from(agents.len()).map_err(|e| invalid().with_source(e))? > n {
             agents.pop();
@@ -235,8 +235,7 @@ impl<'a> Scope<'a> {
         &self,
         owner: Option<&str>,
         filter: Option<i64>,
-        mut slot: i64,
-        serial: i64,
+        (mut slot, serial): (i64, i64),
         limit: i64,
     ) -> Result<Vec<Value>> {
         if let Some(f) = filter

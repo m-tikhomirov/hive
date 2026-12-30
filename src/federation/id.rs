@@ -116,33 +116,6 @@ impl From<Id> for String {
         value.to_string()
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn one_canonical_spelling() {
-        let fed = "0723bf3207f7441582cdbb7dcf848cd4";
-        for bad in [
-            "0.a.1",
-            "01.a.1",
-            "+1.a.1",
-            "1.a.-2",
-            "1.a.01",
-            "1.m.0",
-            "1.x.1",
-            "3.a.4.",
-            "3.a.9223372036854775808",
-        ] {
-            assert!(format!("dh1.{fed}.{bad}").parse::<Id>().is_err());
-        }
-        let max = format!("dh1.{fed}.{}.t.{}", i64::MAX, i64::MAX);
-        assert_eq!(max.len(), 78);
-        assert_eq!(max.parse::<Id>().unwrap().to_string(), max);
-        assert!(max.to_uppercase().parse::<Id>().is_err());
-        assert!(uuid::Uuid::new_v4().to_string().parse::<Id>().is_err());
-    }
-}
-
 pub(crate) fn agent_label(s: &str) -> &str {
     if s.parse::<Id>().is_ok_and(|id| id.kind == Kind::Agent) {
         return s.splitn(3, '.').nth(2).unwrap_or(s);
@@ -178,4 +151,31 @@ pub(crate) fn artifact(s: &str) -> std::result::Result<String, hive_input::valid
         return Ok(s.into());
     }
     hive_input::clap::parsers::uuid(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn one_canonical_spelling() {
+        let fed = "0723bf3207f7441582cdbb7dcf848cd4";
+        for bad in [
+            "0.a.1",
+            "01.a.1",
+            "+1.a.1",
+            "1.a.-2",
+            "1.a.01",
+            "1.m.0",
+            "1.x.1",
+            "3.a.4.",
+            "3.a.9223372036854775808",
+        ] {
+            assert!(format!("dh1.{fed}.{bad}").parse::<Id>().is_err());
+        }
+        let max = format!("dh1.{fed}.{}.t.{}", i64::MAX, i64::MAX);
+        assert_eq!(max.len(), 78);
+        assert_eq!(max.parse::<Id>().unwrap().to_string(), max);
+        assert!(max.to_uppercase().parse::<Id>().is_err());
+        assert!(uuid::Uuid::new_v4().to_string().parse::<Id>().is_err());
+    }
 }

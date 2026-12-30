@@ -115,3 +115,15 @@ fn remote_follow_retries_only_unfinished_frames_from_last_flushed_cursor() {
     assert_eq!(output, expected.as_bytes());
     assert_eq!(server.join().unwrap(), [0, 1, 1, 1]);
 }
+
+#[test]
+fn permanent_follow_errors_do_not_start_an_outage_wait() {
+    for kind in [
+        ErrorKind::PermissionDenied,
+        ErrorKind::InvalidInput,
+        ErrorKind::NotADirectory,
+    ] {
+        let err = Error::daemon_unavailable("test").with_source(io::Error::from(kind));
+        assert!(!reconnectable(&err));
+    }
+}

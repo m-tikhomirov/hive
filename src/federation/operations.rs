@@ -241,7 +241,14 @@ pub(crate) enum Decision {
 #[serde(deny_unknown_fields, tag = "state", rename_all = "snake_case")]
 pub(crate) enum Reply {
     ClosedApproval,
-    Prepared { nonce: String },
-    Decided { token: Token, decision: Decision },
-    View { value: serde_json::Value },
+    Prepared {
+        nonce: String,
+    },
+    Decided {
+        token: Token,
+        decision: Box<Decision>,
+    },
+    View {
+        value: serde_json::Value,
+    },
 }

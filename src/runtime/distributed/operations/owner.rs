@@ -93,52 +93,7 @@ impl Scope<'_> {
             return Err(denied());
         }
         let (request, proof) = match &intent.change {
-            Change::Spawn {
-                project,
-                role,
-                body,
-                name,
-                sandbox,
-            } => {
-                if core
-                    .store()
-                    .distributed()
-                    .query_row("SELECT operator FROM dh_node", [], |r| r.get::<_, bool>(0))
-                    .runtime()?
-                {
-                    return Err(denied());
-                }
-                let p = policy.projects.get(project).ok_or_else(denied)?;
-                let chosen = sandbox.unwrap_or(config.roles.get(role).ok_or_else(denied)?.sandbox);
-                if !p.roles.contains(role)
-                    || !p.sandbox.permits_child(chosen)
-                    || !intent.ceiling.permits_child(chosen)
-                    || !policy.grants.iter().any(|g| {
-                        g.peer == peer
-                            && g.agent == intent.agent
-                            && g.project == *project
-                            && g.allow.contains(&Permission::Spawn)
-                            && g.sandbox.permits_child(chosen)
-                    })
-                {
-                    return Err(denied());
-                }
-                // Hive stores the canonical cwd. Bind the actual directory as
-                // well, so replacing it during preflight invalidates the permit.
-                let args = api::SpawnArgs {
-                    role: role.clone().into(),
-                    name: name.clone().map_or(api::Input::Missing, api::Input::Valid),
-                    body: body.clone().into(),
-                    lifetime: Lifetime::Independent.into(),
-                    sandbox: chosen.into(),
-                    cwd: p.cwd.clone().into(),
-                    ..Default::default()
-                };
-                (
-                    Request::Spawn(Box::new(args)),
-                    digest(&(Self::workspace(&p.cwd)?, role, chosen))?,
-                )
-            }
+            Change::Spawn { .. } => Self::resolve_spawn(core, peer, intent)?,
             Change::Control { target, action } => {
                 let agent = self.target(core.store(), peer, target)?;
                 self.allowed(policy, peer, &agent, *action)?;
@@ -196,6 +151,59 @@ impl Scope<'_> {
         ))
     }
 
+    fn resolve_spawn(core: &Core, peer: i64, intent: &Intent) -> Result<(Request, String)> {
+        let config = core.config();
+        let policy = &config.distributed;
+        let Change::Spawn {
+            project,
+            role,
+            body,
+            name,
+            sandbox,
+        } = &intent.change
+        else {
+            return Err(denied());
+        };
+
+        if core
+            .store()
+            .distributed()
+            .query_row("SELECT operator FROM dh_node", [], |r| r.get::<_, bool>(0))
+            .runtime()?
+        {
+            return Err(denied());
+        }
+        let p = policy.projects.get(project).ok_or_else(denied)?;
+        let chosen = sandbox.unwrap_or(config.roles.get(role).ok_or_else(denied)?.sandbox);
+        if !p.roles.contains(role)
+            || !p.sandbox.permits_child(chosen)
+            || !intent.ceiling.permits_child(chosen)
+            || !policy.grants.iter().any(|g| {
+                g.peer == peer
+                    && g.agent == intent.agent
+                    && g.project == *project
+                    && g.allow.contains(&Permission::Spawn)
+                    && g.sandbox.permits_child(chosen)
+            })
+        {
+            return Err(denied());
+        }
+        // Hive stores the canonical cwd. Bind the actual directory as
+        // well, so replacing it during preflight invalidates the permit.
+        let args = api::SpawnArgs {
+            role: role.clone().into(),
+            name: name.clone().map_or(api::Input::Missing, api::Input::Valid),
+            body: body.clone().into(),
+            lifetime: Lifetime::Independent.into(),
+            sandbox: chosen.into(),
+            cwd: p.cwd.clone().into(),
+            ..Default::default()
+        };
+        Ok((
+            Request::Spawn(Box::new(args)),
+            digest(&(Self::workspace(&p.cwd)?, role, chosen))?,
+        ))
+    }
     fn permit(
         &self,
         core: &Core,

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use tokio::net::{TcpListener, TcpStream};
 
 struct Network {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     roots: Vec<PathBuf>,
     key: String,
     roster: PathBuf,
@@ -65,7 +65,7 @@ impl Network {
             assert_eq!(run(root, &cmd).unwrap()["slot"], i + 1);
         }
         Self {
-            _dir: dir,
+            dir,
             roots,
             key,
             roster,
@@ -238,7 +238,7 @@ fn session_local_provider_ids_never_identify_turns() {
 fn a_rotated_key_cannot_bootstrap_a_second_allocator() {
     let n = Network::new(1);
     let root = &n.roots[0];
-    let identity = n._dir.path().join("key1/rotate");
+    let identity = n.dir.path().join("key1/rotate");
     let cert = run(
         root,
         &Command::Keygen {
@@ -277,7 +277,7 @@ fn a_rotated_key_cannot_bootstrap_a_second_allocator() {
     assert!(n.open(0).is_ok());
     assert!(
         run(
-            &n._dir.path().join("clone"),
+            &n.dir.path().join("clone"),
             &Command::Join {
                 identity,
                 roster,
@@ -499,6 +499,10 @@ fn displacing_a_reservation_does_not_create_a_turn() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Compare ordered directory snapshots across one continuous enrollment"
+)]
 fn audience_changes_resync_and_withdrawal_are_isolated() {
     use super::directory::*;
     let net = Network::new(3);

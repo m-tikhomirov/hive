@@ -240,7 +240,7 @@ impl Queries {
             out.section(title);
             self.sql().cached().with_rows(sql, [agent], |rows| {
                 let remaining = out.remaining(LIMIT).min(SECTION_BYTES);
-                out.projected(rows, remaining, SECTION_ROWS, scope.as_ref(), context)
+                out.projected(rows, (remaining, SECTION_ROWS), scope.as_ref(), context)
             })?;
         }
         Ok(out.finish())

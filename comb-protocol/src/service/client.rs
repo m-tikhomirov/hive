@@ -33,8 +33,7 @@ pub async fn call_observed(
         operation,
         claim,
         deadline,
-        |_| Ok(()),
-        on_submit,
+        (|_| Ok(()), on_submit),
     )
     .await?
     .ok_or_else(Error::service_not_listening)
@@ -47,7 +46,7 @@ pub async fn try_call(
     claim: Option<Claim>,
     deadline: Duration,
 ) -> Result<Option<Value>> {
-    try_call_observed(connection, operation, claim, deadline, |_| Ok(()), || {}).await
+    try_call_observed(connection, operation, claim, deadline, (|_| Ok(()), || {})).await
 }
 
 /// Check the actual connected peer before any credential or request byte
@@ -57,16 +56,14 @@ pub async fn call_checked(
     operation: &Operation,
     claim: Claim,
     deadline: Duration,
-    check: impl FnOnce(&UnixStream) -> Result<()>,
-    on_submit: impl FnOnce(),
+    (check, on_submit): (impl FnOnce(&UnixStream) -> Result<()>, impl FnOnce()),
 ) -> Result<Value> {
     try_call_observed(
         connection,
         operation,
         Some(claim),
         deadline,
-        check,
-        on_submit,
+        (check, on_submit),
     )
     .await?
     .ok_or_else(Error::service_not_listening)
@@ -77,8 +74,7 @@ async fn try_call_observed(
     operation: &Operation,
     claim: Option<Claim>,
     deadline: Duration,
-    check: impl FnOnce(&UnixStream) -> Result<()>,
-    on_submit: impl FnOnce(),
+    (check, on_submit): (impl FnOnce(&UnixStream) -> Result<()>, impl FnOnce()),
 ) -> Result<Option<Value>> {
     let stream = match tokio::time::timeout(
         deadline.min(limits::CONNECT),

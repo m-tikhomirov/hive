@@ -2,6 +2,10 @@
 use super::{field, object, present, rows};
 use serde::Deserialize;
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Mirror the independent directory, lifecycle and UI flags from the wire"
+)]
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(in crate::cli) struct Agent<'a> {

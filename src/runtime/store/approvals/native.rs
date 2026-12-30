@@ -47,8 +47,7 @@ impl Store {
         &self,
         agent: &Agent,
         approval: &Approval,
-        action: ApprovalAction,
-        reason: Option<&str>,
+        (action, reason): (ApprovalAction, Option<&str>),
         operator: Option<&str>,
     ) -> Result<()> {
         if !active(agent, approval) {

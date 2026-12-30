@@ -71,7 +71,7 @@ impl Scope<'_> {
             .optional()
             .runtime()?
             .ok_or_else(denied)?;
-        let mut admitted = Admission {
+        let admitted = Admission {
             record: record.into(),
             binding: decode(&registration)?,
             earlier_uncertainty: false,
@@ -81,6 +81,15 @@ impl Scope<'_> {
         if admitted.binding.export != call.comb_id.to_string() {
             return Err(denied());
         }
+        self.track_submission(peer, call, &registration, admitted)
+    }
+    fn track_submission(
+        &self,
+        peer: i64,
+        call: &Call,
+        registration: &str,
+        mut admitted: Admission,
+    ) -> Result<Admission> {
         if let Some(op) = &call.operation {
             self.verify(op, peer, Kind::Operation)?;
             let key = op.to_string();
@@ -148,7 +157,7 @@ fn parse(call: &Call) -> Result<comb_protocol::service::Operation> {
     }
     let mut args = call.arguments.clone();
     if let Some(op) = &call.operation {
-        args["request_id"] = json!(op)
+        args["request_id"] = json!(op);
     }
     let op = mcp::operation(call.right.tool(), args, None).map_err(|e| denied().with_source(e))?;
     if op.is_mutation() != call.right.writes() {
@@ -174,8 +183,14 @@ impl Shared {
                     _ => Outcome::Unavailable,
                 }
             }
-            Err(_) if writes => Outcome::Uncertain,
-            Err(_) => Outcome::Unavailable,
+            Err(e) => {
+                tracing::warn!(name:"federation.comb_timeout", error=&e as &(dyn std::error::Error+'static),decision="stop_wait");
+                if writes {
+                    Outcome::Uncertain
+                } else {
+                    Outcome::Unavailable
+                }
+            }
         }
     }
     async fn service_knowledge(&self, peer: i64, call: Call) -> Result<Outcome> {
@@ -195,55 +210,7 @@ impl Shared {
         if let Some(v) = admission.prior {
             return Ok(v);
         }
-        let binding = admission.binding;
-        let path = admission.record;
-        let connection = tokio::task::spawn_blocking(move || {
-            if Binding::read(&path)? != binding {
-                return Err(comb_protocol::Error::forbidden());
-            }
-            binding.connection().map(|b| (b, binding, path))
-        })
-        .await
-        .map_err(|e| invalid().with_source(e))?;
-        let mut outcome = match connection {
-            Err(error) => {
-                tracing::debug!(name:"federation.comb_binding_failed",code=error.code.as_str());
-                Outcome::Unavailable
-            }
-            Ok((connection, binding, path)) => {
-                let claim = LocalClaim::Agent {
-                    id: call.claim.agent.to_string(),
-                    role: Some(call.claim.role.clone()),
-                    execution: call.claim.execution.to_string(),
-                    turn: call.claim.turn.to_string(),
-                };
-                let sent = AtomicBool::new(false);
-                let result = client::call_checked(
-                    &connection,
-                    &op,
-                    claim,
-                    Duration::from_secs(8),
-                    |stream| {
-                        let socket = std::os::unix::net::UnixStream::from(
-                            stream.as_fd().try_clone_to_owned()?,
-                        );
-                        let pid = crate::os::peer_pid(&socket)?;
-                        binding.check_peer(&path, pid)
-                    },
-                    || sent.store(true, Ordering::Release),
-                )
-                .await;
-                match result {
-                    Ok(v) => projection::present(&call, &v),
-                    Err(e) if e.code == comb_protocol::ErrorCode::ResultRemoved => Outcome::Removed,
-                    Err(e) if e.file_committed || e.code == comb_protocol::ErrorCode::Uncertain => {
-                        Outcome::Uncertain
-                    }
-                    Err(_) if !sent.load(Ordering::Acquire) => Outcome::Unavailable,
-                    Err(e) => refusal(e.code),
-                }
-            }
-        };
+        let mut outcome = invoke(&call, &op, admission.binding, admission.record).await?;
         if let Some(id) = call.operation {
             // A previous submission without a durable rejection could have
             // succeeded. Only the service receipt may resolve that ambiguity.
@@ -271,6 +238,75 @@ impl Shared {
     }
 }
 
+async fn invoke(
+    call: &Call,
+    op: &comb_protocol::service::Operation,
+    binding: Binding,
+    path: PathBuf,
+) -> Result<Outcome> {
+    let connection = tokio::task::spawn_blocking(move || {
+        if Binding::read(&path)? != binding {
+            return Err(comb_protocol::Error::forbidden());
+        }
+        binding.connection().map(|b| (b, binding, path))
+    })
+    .await
+    .map_err(|e| invalid().with_source(e))?;
+    Ok(match connection {
+        Err(error) => {
+            tracing::warn!(name:"federation.comb_binding_failed",code=error.code.as_str(),error=&error as &(dyn std::error::Error+'static),decision="reject_call");
+            Outcome::Unavailable
+        }
+        Ok((connection, binding, path)) => {
+            let claim = LocalClaim::Agent {
+                id: call.claim.agent.to_string(),
+                role: Some(call.claim.role.clone()),
+                execution: call.claim.execution.to_string(),
+                turn: call.claim.turn.to_string(),
+            };
+            let sent = AtomicBool::new(false);
+            let checked = AtomicBool::new(false);
+            let result = client::call_checked(
+                &connection,
+                op,
+                claim,
+                Duration::from_secs(8),
+                (
+                    |stream| {
+                        let socket = std::os::unix::net::UnixStream::from(
+                            stream.as_fd().try_clone_to_owned()?,
+                        );
+                        let pid = crate::os::peer_pid(&socket)?;
+                        binding.check_peer(&path, pid)?;
+                        checked.store(true, Ordering::Release);
+                        Ok(())
+                    },
+                    || sent.store(true, Ordering::Release),
+                ),
+            )
+            .await;
+            match result {
+                Ok(v) => projection::present(call, &v),
+                Err(e) if e.code == comb_protocol::ErrorCode::ResultRemoved => Outcome::Removed,
+                Err(e) if e.file_committed || e.code == comb_protocol::ErrorCode::Uncertain => {
+                    Outcome::Uncertain
+                }
+                Err(e) if !sent.load(Ordering::Acquire) => {
+                    let phase = if checked.load(Ordering::Acquire) {
+                        "encode"
+                    } else if e.code == comb_protocol::ErrorCode::Forbidden {
+                        "identity"
+                    } else {
+                        "connect"
+                    };
+                    tracing::warn!(name:"federation.comb_connection_failed",phase=phase, code=e.code.as_str(),error=&e as &(dyn std::error::Error+'static),decision="reject_call");
+                    Outcome::Unavailable
+                }
+                Err(e) => refusal(e.code),
+            }
+        }
+    })
+}
 fn refusal(code: comb_protocol::ErrorCode) -> Outcome {
     use comb_protocol::ErrorCode as Code;
     match code {

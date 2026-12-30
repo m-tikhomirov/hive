@@ -129,7 +129,7 @@ impl CoreBuilder {
             store,
             config: Config {
                 deprecations: Vec::new(),
-                distributed: Default::default(),
+                distributed: crate::federation::operations::Policy::default(),
                 loaded: None,
                 comb_collectors: std::collections::BTreeMap::default(),
                 auth_groups: std::collections::BTreeMap::new(),

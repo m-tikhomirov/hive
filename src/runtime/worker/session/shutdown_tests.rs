@@ -3,6 +3,10 @@ use crate::runtime::{provider::WorkerTransport, test_support::RuntimeFixture};
 use std::sync::atomic::Ordering;
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One poisoned registry drives each shutdown path"
+)]
 async fn poisoned_registry_cannot_strand_admission_or_idle_waits_or_spin_interruption() {
     let fixture = RuntimeFixture::new();
     let (agent, shutdown) = fixture

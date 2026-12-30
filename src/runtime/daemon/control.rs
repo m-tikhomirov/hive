@@ -408,7 +408,7 @@ impl ClientRequest<'_> {
             Route::Local(args, project) => {
                 let combined =
                     matches!(&args.request,Request::Tree(t) if t.all.copied()==Some(true));
-                let response = self.execute_local(id, args, cleanup_request_id).await?;
+                let response = self.execute_local(id, *args, cleanup_request_id).await?;
                 if project {
                     return response.project(self.reader, combined).await;
                 }
@@ -416,20 +416,10 @@ impl ClientRequest<'_> {
             }
         }
     }
-    async fn execute_local(
-        &self,
-        id: String,
-        args: RequestEnvelope,
-        cleanup_request_id: Option<&str>,
-    ) -> Result<wire::Output> {
-        let Self {
-            shared,
-            reader,
-            pool,
-        } = self;
-        if shared.operator_only
+    fn admit_local(operator_only: bool, request: &Request) -> Result<()> {
+        if operator_only
             && matches!(
-                args.request,
+                request,
                 Request::VerifyAntigravity(_)
                     | Request::SandboxProbe
                     | Request::ClaudeSandboxProbe
@@ -443,6 +433,20 @@ impl ClientRequest<'_> {
         {
             return Err(crate::federation::denied());
         }
+        Ok(())
+    }
+    async fn execute_local(
+        &self,
+        id: String,
+        args: RequestEnvelope,
+        cleanup_request_id: Option<&str>,
+    ) -> Result<wire::Output> {
+        let Self {
+            shared,
+            reader,
+            pool,
+        } = self;
+        Self::admit_local(shared.operator_only, &args.request)?;
         match &args.request {
             Request::VerifyAntigravity(probe) => {
                 if args.control_protocol == Some(1) {

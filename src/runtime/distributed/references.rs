@@ -220,6 +220,30 @@ impl Scope<'_> {
             fields.get("type").and_then(Value::as_str),
             Some("branch_ready" | "branch_requested" | "branch_failed" | "branch_context_dropped")
         );
+        self.project_cross_execution(fields, branch_event)?;
+        // The inherited turn was handled with the branch owner's immutable
+        // fork point above. Never try the child's execution for that turn.
+        let inherited_field =
+            context == "last_finished_turn" && fields.get("message").is_some_and(Value::is_null);
+        let current = fields
+            .get("execution_id")
+            .or_else(|| fields.get("execution"))
+            .or_else(|| fields.get("source_execution"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let execution = current.as_deref().or(execution);
+        self.project_fields(
+            fields,
+            context,
+            execution,
+            (branch_event, message_event, inherited_field),
+        )
+    }
+    fn project_cross_execution(
+        &self,
+        fields: &mut serde_json::Map<String, Value>,
+        branch_event: bool,
+    ) -> Result<()> {
         // Resolve cross-execution references before changing any local keys.
         if let Some(id) = fields.get("id").and_then(Value::as_str)
             && let Some(native) = fields.get("sender_turn_id").and_then(Value::as_str)
@@ -281,17 +305,15 @@ impl Scope<'_> {
                 }
             }
         }
-        // The inherited turn was handled with the branch owner's immutable
-        // fork point above. Never try the child's execution for that turn.
-        let inherited_field =
-            context == "last_finished_turn" && fields.get("message").is_some_and(Value::is_null);
-        let current = fields
-            .get("execution_id")
-            .or_else(|| fields.get("execution"))
-            .or_else(|| fields.get("source_execution"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let execution = current.as_deref().or(execution);
+        Ok(())
+    }
+    fn project_fields(
+        &self,
+        fields: &mut serde_json::Map<String, Value>,
+        context: &str,
+        execution: Option<&str>,
+        (branch_event, message_event, inherited_field): (bool, bool, bool),
+    ) -> Result<()> {
         let approval_page = fields.contains_key("approvals");
         for (name, field) in fields {
             match name.as_str() {
@@ -315,53 +337,6 @@ impl Scope<'_> {
                         }
                         continue;
                     }
-                    "message" | "input" if context == "continuation" => "m",
-                    "source" if context == "branch" => "a",
-                    "source_execution" => "e",
-                    "agent_id"
-                    | "completion_pending_by"
-                    | "parent_id"
-                    | "agent"
-                    | "sender"
-                    | "recipient"
-                    | "root_id"
-                    | "target"
-                    | "branched_from_agent_id"
-                    | "requester"
-                    | "completed_by"
-                    | "by"
-                    | "owner_agent_id"
-                    | "source_agent_id" => "a",
-                    "message_id"
-                    | "input_message_id"
-                    | "startup_message_id"
-                    | "initial_message_id"
-                    | "original_message_id"
-                    | "interrupted_message_id"
-                    | "response_message"
-                    | "auth_cutoff_message" => "m",
-                    "message"
-                        if matches!(
-                            context,
-                            "last_attempted_turn" | "last_finished_turn" | "completion_pending"
-                        ) =>
-                    {
-                        "m"
-                    }
-                    "artifact_id" => "f",
-                    "execution_id" | "execution" => "e",
-                    "id" if matches!(context, "artifact" | "artifacts") => "f",
-                    "approval_id" => "p",
-                    "join_id" => "j",
-                    "id" if matches!(
-                        context,
-                        "agent" | "agents" | "children" | "roots" | "nodes"
-                    ) =>
-                    {
-                        "a"
-                    }
-                    "id" if matches!(context, "messages" | "message" | "input") => "m",
-                    "id" if matches!(context, "approval" | "approvals") => "p",
                     "read_target" | "result_read_target" => {
                         if let Some(id) = text.strip_prefix("artifact:") {
                             *text = format!("artifact:{}", self.qualified(id, "f")?);
@@ -370,7 +345,10 @@ impl Scope<'_> {
                         }
                         continue;
                     }
-                    _ => continue,
+                    _ => match field_kind(name, context) {
+                        Some(kind) => kind,
+                        None => continue,
+                    },
                 };
                 *text = self.qualified(text, kind)?;
             } else {
@@ -385,6 +363,51 @@ impl Scope<'_> {
         }
         Ok(())
     }
+}
+fn field_kind(name: &str, context: &str) -> Option<&'static str> {
+    Some(match name {
+        "message" | "input" if context == "continuation" => "m",
+        "source" if context == "branch" => "a",
+        "agent_id"
+        | "completion_pending_by"
+        | "parent_id"
+        | "agent"
+        | "sender"
+        | "recipient"
+        | "root_id"
+        | "target"
+        | "branched_from_agent_id"
+        | "requester"
+        | "completed_by"
+        | "by"
+        | "owner_agent_id"
+        | "source_agent_id" => "a",
+        "message_id"
+        | "input_message_id"
+        | "startup_message_id"
+        | "initial_message_id"
+        | "original_message_id"
+        | "interrupted_message_id"
+        | "response_message"
+        | "auth_cutoff_message" => "m",
+        "message"
+            if matches!(
+                context,
+                "last_attempted_turn" | "last_finished_turn" | "completion_pending"
+            ) =>
+        {
+            "m"
+        }
+        "artifact_id" => "f",
+        "execution_id" | "execution" | "source_execution" => "e",
+        "id" if matches!(context, "artifact" | "artifacts") => "f",
+        "approval_id" => "p",
+        "join_id" => "j",
+        "id" if matches!(context, "agent" | "agents" | "children" | "roots" | "nodes") => "a",
+        "id" if matches!(context, "messages" | "message" | "input") => "m",
+        "id" if matches!(context, "approval" | "approvals") => "p",
+        _ => return None,
+    })
 }
 
 pub(in crate::runtime) fn identity(core: &Core, agent: &Agent) -> Result<(String, Option<String>)> {

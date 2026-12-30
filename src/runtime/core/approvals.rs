@@ -104,17 +104,7 @@ impl Core {
                 "This approval is no longer pending.",
             ));
         }
-        let action = args.action.copied().ok_or_else(|| {
-            ApprovalInput::Respond.error(
-                if args.action.is_missing() {
-                    Code::MissingArgument
-                } else {
-                    Code::InvalidValue
-                },
-                "/action",
-                "accept, decline or cancel",
-            )
-        })?;
+        let action = response_action(args)?;
         let content = response_content(&approval, action, &args.content)?;
         let reason = response_reason(action, &args.reason)?;
         if approval.native_permission.is_some() {
@@ -124,8 +114,12 @@ impl Core {
                 ));
             }
             let agent = self.store.agent(&approval.agent_id)?;
-            self.store
-                .answer_native_approval(&agent, &approval, action, reason, actor(caller))?;
+            self.store.answer_native_approval(
+                &agent,
+                &approval,
+                (action, reason),
+                actor(caller),
+            )?;
             return Ok(RespondResponse {
                 approval_id: approval.id,
                 state: ApprovalState::Answered,
@@ -332,4 +326,18 @@ fn answer_body(
         ));
     }
     Ok(body)
+}
+
+fn response_action(args: &api::RespondArgs) -> Result<ApprovalAction> {
+    args.action.copied().ok_or_else(|| {
+        ApprovalInput::Respond.error(
+            if args.action.is_missing() {
+                Code::MissingArgument
+            } else {
+                Code::InvalidValue
+            },
+            "/action",
+            "accept, decline or cancel",
+        )
+    })
 }

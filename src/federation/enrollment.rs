@@ -171,8 +171,7 @@ fn binding(
     db: &Connection,
     dir: &Path,
     authority: &str,
-    roster: &Roster,
-    slot: i64,
+    (roster, slot): (&Roster, i64),
 ) -> Result<Binding> {
     let root = root.canonicalize().map_err(Error::state_io_from)?;
     let directory = dir.canonicalize().map_err(Error::state_io_from)?;
@@ -223,7 +222,7 @@ fn join(root: &Path, db: &Connection, dir: &Path, roster: &Path, authority: &str
     {
         return Err(denied());
     }
-    let b = binding(root, db, dir, authority, &list, me.slot)?;
+    let b = binding(root, db, dir, authority, (&list, me.slot))?;
     let entry = Anchor {
         format: 1,
         binding: b,
@@ -532,88 +531,22 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
     let _identity = exclusive(&binding.directory)?;
     let mut anchor = read(root)?;
     anchor.validate(root, &db)?;
+    edit_enrollment(root, &db, cmd, &binding, &mut anchor)
+}
+fn edit_enrollment(
+    root: &Path,
+    db: &Connection,
+    cmd: &Command,
+    binding: &Binding,
+    anchor: &mut Anchor,
+) -> Result<Value> {
     match cmd {
         #[cfg(feature = "comb")]
         Command::ExportComb {
             knowledge_root,
             credential_file,
         } => {
-            if anchor.fenced || anchor.paused || anchor.roster()?.member(binding.slot)?.operator {
-                return Err(denied());
-            }
-            use comb_protocol::service::{auth::Connection as Bridge, export::Binding as Record};
-            let root = knowledge_root
-                .canonicalize()
-                .map_err(Error::state_io_from)?;
-            let metadata = root.symlink_metadata().map_err(Error::state_io_from)?;
-            if !credential_file.is_absolute()
-                || root.as_os_str() != knowledge_root.as_os_str()
-                || !metadata.is_dir()
-                || binding.directory.starts_with(&root)
-                || root.starts_with(&binding.directory)
-            {
-                return Err(denied());
-            }
-            let connection = Bridge::read(credential_file).map_err(|e| denied().with_source(e))?;
-            let store = connection.credential.comb_id;
-            let name = String::from_utf8(encode(&store)?).map_err(|e| invalid().with_source(e))?;
-            let prior=db.query_row("SELECT id,registration,binding FROM dh_knowledge_roots WHERE store=?1 AND retired=0",[&name],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional().runtime()?;
-            let record = |export| Record {
-                format: 1,
-                export,
-                root,
-                device: metadata.dev(),
-                inode: metadata.ino(),
-                store,
-                bridge: connection.credential.id,
-                credential_file: credential_file.clone(),
-                socket: connection.socket,
-            };
-            if let Some((id, path, saved)) = prior {
-                let value = record(id.clone());
-                if encode(&value)? != saved.as_bytes() || load::<Record>(Path::new(&path))? != value
-                {
-                    return Err(denied());
-                }
-                return Ok(json!({"comb_id":id,"registration":path}));
-            }
-            // Reserve before publication. Failure burns the ID even if the
-            // external record was committed but SQLite was never updated.
-            let (used, ceiling) = anchor.reserve()?;
-            let serial = used + 1;
-            let id = super::id::Id {
-                federation: binding.federation,
-                issuer: binding.slot,
-                kind: super::id::Kind::Comb,
-                serial,
-            }
-            .to_string();
-            let path = binding.directory.join(format!("comb-{serial}.json"));
-            let value = record(id.clone());
-            save(&path, &value, false)?;
-            let tx = db.unchecked_transaction().runtime()?;
-            tx.execute(
-                "UPDATE dh_node SET ceiling=?1,used=?2 WHERE id=1",
-                params![ceiling, serial],
-            )
-            .runtime()?;
-            tx.execute(
-                "INSERT INTO dh_ids VALUES('c',?1,?2,?3)",
-                params![id, binding.slot, serial],
-            )
-            .runtime()?;
-            tx.execute(
-                "INSERT INTO dh_knowledge_roots(id,store,registration,binding) VALUES(?1,?2,?3,?4)",
-                params![
-                    id,
-                    name,
-                    path.to_str().ok_or_else(invalid)?,
-                    String::from_utf8(encode(&value)?).map_err(|e| invalid().with_source(e))?
-                ],
-            )
-            .runtime()?;
-            tx.commit().runtime()?;
-            return Ok(json!({"comb_id":id,"registration":path}));
+            return export_comb(db, binding, anchor, knowledge_root, credential_file);
         }
         Command::RetireComb { comb_id } => {
             let tx = db.unchecked_transaction().runtime()?;
@@ -668,49 +601,159 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
         Command::Resume => anchor.paused = false,
 
         Command::Refresh { roster, new_key } => {
-            let signed: Signed = load(roster)?;
-            let updated = signed.verify(&binding.authority)?;
-            let old = anchor.roster()?;
-            if updated.revision <= old.revision
-                || updated.federation != old.federation
-                || updated.members.len() < old.members.len()
-                || old.members.iter().zip(&updated.members).any(|(a, b)| {
-                    a.operator != b.operator
-                        || (a.retired && a != b)
-                        || if a.certificate == b.certificate {
-                            a.generation != b.generation
-                        } else {
-                            a.generation >= b.generation
-                        }
-                })
-            {
-                return Err(damaged());
-            }
-            if let Some(dir) = new_key {
-                let _new = exclusive(dir)?;
-                if !dir
-                    .canonicalize()
-                    .map_err(Error::state_io_from)?
-                    .starts_with(&binding.directory)
-                {
-                    return Err(denied());
-                }
-                if dir
-                    .join("enrollment.json")
-                    .try_exists()
-                    .map_err(Error::state_io_from)?
-                {
-                    return Err(damaged());
-                }
-                anchor.key = load(&dir.join("key.json"))?;
-            }
-            anchor.signed = signed;
-            anchor.validate(root, &db)?;
+            refresh(binding, anchor, roster, new_key.as_deref())?;
+            anchor.validate(root, db)?;
         }
         _ => return Err(invalid()),
     }
     anchor.store()?;
-    view(&anchor)
+    view(anchor)
+}
+
+fn refresh(
+    binding: &Binding,
+    anchor: &mut Anchor,
+    roster: &Path,
+    new_key: Option<&Path>,
+) -> Result<()> {
+    let signed: Signed = load(roster)?;
+    let updated = signed.verify(&binding.authority)?;
+    let old = anchor.roster()?;
+    if updated.revision <= old.revision
+        || updated.federation != old.federation
+        || updated.members.len() < old.members.len()
+        || old.members.iter().zip(&updated.members).any(|(a, b)| {
+            a.operator != b.operator
+                || (a.retired && a != b)
+                || if a.certificate == b.certificate {
+                    a.generation != b.generation
+                } else {
+                    a.generation >= b.generation
+                }
+        })
+    {
+        return Err(damaged());
+    }
+    if let Some(dir) = new_key {
+        let _new = exclusive(dir)?;
+        if !dir
+            .canonicalize()
+            .map_err(Error::state_io_from)?
+            .starts_with(&binding.directory)
+        {
+            return Err(denied());
+        }
+        if dir
+            .join("enrollment.json")
+            .try_exists()
+            .map_err(Error::state_io_from)?
+        {
+            return Err(damaged());
+        }
+        anchor.key = load(&dir.join("key.json"))?;
+    }
+    anchor.signed = signed;
+    Ok(())
+}
+#[cfg(feature = "comb")]
+fn registered_comb(db: &Connection, name: &str) -> Result<Option<(String, String, String)>> {
+    db.query_row(
+        "SELECT id,registration,binding FROM dh_knowledge_roots WHERE store=?1 AND retired=0",
+        [name],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        },
+    )
+    .optional()
+    .runtime()
+}
+#[cfg(feature = "comb")]
+fn export_comb(
+    db: &Connection,
+    binding: &Binding,
+    anchor: &mut Anchor,
+    knowledge_root: &Path,
+    credential_file: &Path,
+) -> Result<Value> {
+    use comb_protocol::service::{auth::Connection as Bridge, export::Binding as Record};
+    if anchor.fenced || anchor.paused || anchor.roster()?.member(binding.slot)?.operator {
+        return Err(denied());
+    }
+    let root = knowledge_root
+        .canonicalize()
+        .map_err(Error::state_io_from)?;
+    let metadata = root.symlink_metadata().map_err(Error::state_io_from)?;
+    if !credential_file.is_absolute()
+        || root.as_os_str() != knowledge_root.as_os_str()
+        || !metadata.is_dir()
+        || binding.directory.starts_with(&root)
+        || root.starts_with(&binding.directory)
+    {
+        return Err(denied());
+    }
+    let connection = Bridge::read(credential_file).map_err(|e| denied().with_source(e))?;
+    let store = connection.credential.comb_id;
+    let name = String::from_utf8(encode(&store)?).map_err(|e| invalid().with_source(e))?;
+    let prior = registered_comb(db, &name)?;
+    let record = |export| Record {
+        format: 1,
+        export,
+        root,
+        device: metadata.dev(),
+        inode: metadata.ino(),
+        store,
+        bridge: connection.credential.id,
+        credential_file: credential_file.to_path_buf(),
+        socket: connection.socket,
+    };
+    if let Some((id, path, saved)) = prior {
+        let value = record(id.clone());
+        if encode(&value)? != saved.as_bytes() || load::<Record>(Path::new(&path))? != value {
+            return Err(denied());
+        }
+        return Ok(json!({"comb_id":id,"registration":path}));
+    }
+    // Reserve before publication. Failure burns the ID even if the
+    // external record was committed but SQLite was never updated.
+    let (used, ceiling) = anchor.reserve()?;
+    let serial = used + 1;
+    let id = super::id::Id {
+        federation: binding.federation.clone(),
+        issuer: binding.slot,
+        kind: super::id::Kind::Comb,
+        serial,
+    }
+    .to_string();
+    let path = binding.directory.join(format!("comb-{serial}.json"));
+    let value = record(id.clone());
+    save(&path, &value, false)?;
+    let tx = db.unchecked_transaction().runtime()?;
+    tx.execute(
+        "UPDATE dh_node SET ceiling=?1,used=?2 WHERE id=1",
+        params![ceiling, serial],
+    )
+    .runtime()?;
+    tx.execute(
+        "INSERT INTO dh_ids VALUES('c',?1,?2,?3)",
+        params![id, binding.slot, serial],
+    )
+    .runtime()?;
+    tx.execute(
+        "INSERT INTO dh_knowledge_roots(id,store,registration,binding) VALUES(?1,?2,?3,?4)",
+        params![
+            id,
+            name,
+            path.to_str().ok_or_else(invalid)?,
+            String::from_utf8(encode(&value)?).map_err(|e| invalid().with_source(e))?
+        ],
+    )
+    .runtime()?;
+    tx.commit().runtime()?;
+    Ok(json!({"comb_id":id,"registration":path}))
 }
 
 pub(crate) struct Installation {

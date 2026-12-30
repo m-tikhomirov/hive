@@ -98,8 +98,7 @@ impl Queries {
                 |rows| {
                     out.projected(
                         rows,
-                        HANDOFF_SECTION_BYTES,
-                        HANDOFF_SECTION_ROWS,
+                        (HANDOFF_SECTION_BYTES, HANDOFF_SECTION_ROWS),
                         scope.as_ref(),
                         "event",
                     )

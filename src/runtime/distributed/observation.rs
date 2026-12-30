@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     error::Error,
-    federation::mail::*,
+    federation::mail::{Answer, Artifact, Content, Lookup, Observation},
     runtime::{
         api::{
             CallOutcome,
@@ -103,6 +103,48 @@ impl Shared {
             })
             .await
     }
+    async fn owner_result(&self, mut view: Observation) -> Result<Observation> {
+        if view.delivery_state == "accepted" && view.outcome == CallOutcome::Pending {
+            let peer = view.recipient.issuer;
+            match self
+                .probe(
+                    peer,
+                    Lookup::Result {
+                        id: view.message_id.clone(),
+                    },
+                )
+                .await
+            {
+                Some(Answer::Result(found))
+                    if view.message_id == found.message_id && view.recipient == found.recipient =>
+                {
+                    if let Some(id) = &found.turn_id
+                        && (id.issuer != peer
+                            || id.kind != Kind::Turn
+                            || id.federation != view.recipient.federation)
+                    {
+                        return Err(denied());
+                    }
+                    if let Some(Content::Artifact { artifact }) = &found.output
+                        && (artifact.id.issuer != peer
+                            || artifact.id.kind != Kind::Artifact
+                            || artifact.id.federation != view.recipient.federation)
+                    {
+                        return Err(denied());
+                    }
+                    validate_status(&found)?;
+                    view = found;
+                }
+                Some(Answer::Expired) => return Err(expired()),
+                Some(Answer::Unavailable) => {
+                    view.outcome = CallOutcome::ObservationUnavailable;
+                }
+                Some(_) => return Err(denied()),
+                None => {}
+            }
+        }
+        Ok(view)
+    }
     pub(super) async fn route_mail(
         &self,
         caller: &Caller,
@@ -133,48 +175,7 @@ impl Shared {
                     .await
                     .map(Some);
             }
-            Action::Wait(mut view) => {
-                if view.delivery_state == "accepted" && view.outcome == CallOutcome::Pending {
-                    let peer = view.recipient.issuer;
-                    match self
-                        .probe(
-                            peer,
-                            Lookup::Result {
-                                id: view.message_id.clone(),
-                            },
-                        )
-                        .await
-                    {
-                        Some(Answer::Result(found))
-                            if view.message_id == found.message_id
-                                && view.recipient == found.recipient =>
-                        {
-                            if let Some(id) = &found.turn_id
-                                && (id.issuer != peer
-                                    || id.kind != Kind::Turn
-                                    || id.federation != view.recipient.federation)
-                            {
-                                return Err(denied());
-                            }
-                            if let Some(Content::Artifact { artifact }) = &found.output
-                                && (artifact.id.issuer != peer
-                                    || artifact.id.kind != Kind::Artifact
-                                    || artifact.id.federation != view.recipient.federation)
-                            {
-                                return Err(denied());
-                            }
-                            view = found;
-                        }
-                        Some(Answer::Expired) => return Err(expired()),
-                        Some(Answer::Unavailable) => {
-                            view.outcome = CallOutcome::ObservationUnavailable
-                        }
-                        Some(_) => return Err(denied()),
-                        None => {}
-                    }
-                }
-                json!(view)
-            }
+            Action::Wait(view) => json!(self.owner_result(view).await?),
             Action::Range(id, offset, limit) => {
                 match self
                     .probe(
@@ -229,6 +230,22 @@ impl Shared {
         };
         Ok(Some(Route::Reply(reply)))
     }
+}
+fn validate_status(view: &Observation) -> Result<()> {
+    let state =
+        crate::runtime::domain::MessageState::parse(&view.delivery_state).ok_or_else(denied)?;
+    let expected = crate::runtime::store::call_outcome(state);
+    let held = expected == CallOutcome::Pending && view.outcome == CallOutcome::Held;
+    if (!held && view.outcome != expected)
+        || view
+            .delivery_error
+            .as_deref()
+            .is_some_and(|code| code != state.as_str())
+        || (expected == CallOutcome::Pending && view.output.is_some())
+    {
+        return Err(denied());
+    }
+    Ok(())
 }
 fn expired() -> Error {
     Error::result_expired("Compaction expired this message's retained output.")
@@ -419,4 +436,33 @@ impl Scope<'_> {
                 .map(|_| result.delivery_state.as_str().to_owned()),
         }))
     }
+}
+
+#[test]
+fn only_owner_delivery_states_matching_the_outcome_are_displayable() {
+    let mut view = Observation {
+        message_id: "dh1.11112222333344445555666677778888.1.m.2"
+            .parse()
+            .unwrap(),
+        recipient: "dh1.11112222333344445555666677778888.2.a.1"
+            .parse()
+            .unwrap(),
+        delivery_state: "accepted".into(),
+        outcome: CallOutcome::Pending,
+        delivery_error: None,
+        turn_id: None,
+        output: None,
+    };
+    validate_status(&view).unwrap();
+    view.outcome = CallOutcome::Held;
+    validate_status(&view).unwrap();
+    view.delivery_state = "accepted\n\x1b[1A".into();
+    assert!(validate_status(&view).is_err());
+    view.delivery_state = "failed".into();
+    view.outcome = CallOutcome::Replied;
+    assert!(validate_status(&view).is_err());
+    view.delivery_state = "completed".into();
+    validate_status(&view).unwrap();
+    view.delivery_error = Some("raw\ntext".into());
+    assert!(validate_status(&view).is_err());
 }

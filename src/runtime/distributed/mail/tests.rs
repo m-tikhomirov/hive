@@ -45,6 +45,10 @@ fn enqueue(core: &Core, peer: i64, sender: &str) -> Result<Value> {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Inspect the same two stores and original key throughout rollback and replay"
+)]
 fn lost_receipts_and_rollbacks_preserve_single_mailbox_input() {
     let (_a, mut a) = node(1);
     let (_b, mut b) = node(2);
@@ -252,9 +256,12 @@ fn restored_export_cannot_revive_an_offline_transfer_behind_another_head() {
     ));
     s.enqueue_message("human", s.id(2, Kind::Agent, 1), "content".into(), parcel)
         .unwrap();
-    s.revoke_transfers(&crate::federation::operations::Policy::default())
-        .unwrap();
-    s.revoke_transfers(&policy).unwrap();
+    assert_eq!(
+        s.revoke_transfers(&crate::federation::operations::Policy::default())
+            .unwrap(),
+        (0, 1)
+    );
+    assert_eq!(s.revoke_transfers(&policy).unwrap(), (0, 0));
     let first = s.next_envelope(2, &policy).unwrap().unwrap();
     assert!(first.letter.is_some());
     s.settle(

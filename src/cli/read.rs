@@ -2,7 +2,11 @@
 use super::{Cli, DEFAULT_EVENT_PAGE_ROWS, Error, ReadArgs, Request, Result, api};
 use crate::runtime;
 use serde_json::Value;
-use std::{io::Write, path::Path, time::Duration};
+use std::{
+    io::{ErrorKind, Write},
+    path::Path,
+    time::Duration,
+};
 
 // Idle human viewers make at most two history requests per second.
 const FOLLOW_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -92,31 +96,18 @@ fn follow(root: &Path, args: &Read, output: &mut impl Write) -> Result<Option<Fa
         .target
         .parse::<crate::federation::id::Id>()
         .is_ok_and(|id| id.kind == crate::federation::id::Kind::Agent);
-    use std::io::ErrorKind;
     let client = if qualified {
         runtime::client::Client::for_remote_follow(root)
     } else {
         runtime::client::Client::new(root)
     };
     let mut after = args.after.unwrap_or(0);
+    let mut outage = Outage::default();
     loop {
         let request = args.request_after(after);
         let response = match client.request(&uuid::Uuid::new_v4().to_string(), &request) {
-            Err(e)
-                if qualified
-                    && (matches!(e.code(), "daemon_unavailable" | "daemon_stopping")
-                        || matches!(
-                            e.io_kind(),
-                            Some(
-                                ErrorKind::BrokenPipe
-                                    | ErrorKind::UnexpectedEof
-                                    | ErrorKind::ConnectionAborted
-                                    | ErrorKind::ConnectionReset
-                                    | ErrorKind::NotConnected
-                            )
-                        )) =>
-            {
-                std::thread::sleep(FOLLOW_POLL_INTERVAL);
+            Err(e) if qualified && reconnectable(&e) => {
+                outage.retry()?;
                 continue;
             }
             result => result?,
@@ -134,7 +125,7 @@ fn follow(root: &Path, args: &Read, output: &mut impl Write) -> Result<Option<Fa
                 )
             )
         {
-            std::thread::sleep(FOLLOW_POLL_INTERVAL);
+            outage.retry()?;
             continue;
         }
         if let Some(code) = reply.error_code() {
@@ -144,6 +135,7 @@ fn follow(root: &Path, args: &Read, output: &mut impl Write) -> Result<Option<Fa
             }));
         }
         let page = reply.events()?;
+        outage.recovered()?;
         page.validate_follow(
             &args.target,
             after,
@@ -168,5 +160,42 @@ fn follow(root: &Path, args: &Read, output: &mut impl Write) -> Result<Option<Fa
     }
 }
 
+fn reconnectable(error: &Error) -> bool {
+    match error.io_kind() {
+        Some(ErrorKind::NotFound) => error.code() == "daemon_unavailable",
+        Some(kind) => matches!(
+            kind,
+            ErrorKind::BrokenPipe
+                | ErrorKind::UnexpectedEof
+                | ErrorKind::ConnectionRefused
+                | ErrorKind::ConnectionAborted
+                | ErrorKind::ConnectionReset
+                | ErrorKind::NotConnected
+                | ErrorKind::TimedOut
+                | ErrorKind::WouldBlock
+        ),
+        None => matches!(error.code(), "daemon_unavailable" | "daemon_stopping"),
+    }
+}
+#[derive(Default)]
+struct Outage {
+    retries: u32,
+}
+impl Outage {
+    fn retry(&mut self) -> Result<()> {
+        self.retries = self.retries.saturating_add(1);
+        if self.retries == 5 {
+            super::parsing::progress("Hive is waiting for the daemon or peer to reconnect.\n")?;
+        }
+        std::thread::sleep(FOLLOW_POLL_INTERVAL);
+        Ok(())
+    }
+    fn recovered(&mut self) -> Result<()> {
+        if std::mem::take(&mut self.retries) >= 5 {
+            super::parsing::progress("Hive reconnected and resumed the event stream.\n")?;
+        }
+        Ok(())
+    }
+}
 #[cfg(test)]
 mod tests;

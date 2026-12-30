@@ -138,49 +138,8 @@ impl Origin {
         {
             return Err(denied());
         }
-        if let Request::Spawn(a) = &request.request {
-            if let Some(prior) = self.prior(core)? {
-                return Ok(prior);
-            }
-            let alias = a.node.required(Op::Spawn, "/node")?;
-            let peer = scope
-                .db
-                .query_row(
-                    "SELECT slot FROM dh_peers WHERE alias=?1 AND slot<>?2",
-                    params![alias, scope.slot],
-                    |r| r.get(0),
-                )
-                .optional()
-                .runtime()?
-                .ok_or_else(denied)?;
-            let raw = request.clone().into_raw();
-            if raw.as_object().ok_or_else(invalid)?.keys().any(|k| {
-                !matches!(
-                    k.as_str(),
-                    "op" | "node"
-                        | "project"
-                        | "role"
-                        | "body"
-                        | "name"
-                        | "sandbox"
-                        | "lifetime"
-                        | "request_id"
-                )
-            }) || !a.lifetime.is_missing() && a.lifetime.copied() != Some(Lifetime::Independent)
-            {
-                return Err(denied());
-            }
-            let change = Change::Spawn {
-                project: a.project.required(Op::Spawn, "/project")?.into(),
-                role: a.role.required(Op::Spawn, "/role")?.into(),
-                body: a.body.required(Op::Spawn, "/body")?.into(),
-                name: a.name()?.map(str::to_owned),
-                sandbox: a
-                    .sandbox
-                    .optional(Op::Spawn, "/sandbox", "a supported sandbox mode")?
-                    .copied(),
-            };
-            return Ok(Start::Prepare(peer, self.authorize(core, peer, change)?));
+        if matches!(request.request, Request::Spawn(_)) {
+            return self.spawn(core, request, &scope);
         }
         let Some(target) = address(&request.request) else {
             return Ok(Start::Local);
@@ -192,7 +151,6 @@ impl Origin {
         if id.federation != scope.network {
             return Err(denied());
         }
-        let peer = id.issuer;
         if !self.caller.is_human() || !scope.operator(scope.slot)? {
             return if matches!(request.request, Request::Status(_)) {
                 Ok(Start::Local)
@@ -200,6 +158,57 @@ impl Origin {
                 Err(denied())
             };
         }
+        self.for_target(core, request, id)
+    }
+    fn spawn(&self, core: &Core, request: &RequestEnvelope, scope: &Scope<'_>) -> Result<Start> {
+        let Request::Spawn(a) = &request.request else {
+            return Err(invalid());
+        };
+        if let Some(prior) = self.prior(core)? {
+            return Ok(prior);
+        }
+        let alias = a.node.required(Op::Spawn, "/node")?;
+        let peer = scope
+            .db
+            .query_row(
+                "SELECT slot FROM dh_peers WHERE alias=?1 AND slot<>?2",
+                params![alias, scope.slot],
+                |r| r.get(0),
+            )
+            .optional()
+            .runtime()?
+            .ok_or_else(denied)?;
+        let raw = request.clone().into_raw();
+        if raw.as_object().ok_or_else(invalid)?.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "op" | "node"
+                    | "project"
+                    | "role"
+                    | "body"
+                    | "name"
+                    | "sandbox"
+                    | "lifetime"
+                    | "request_id"
+            )
+        }) || !a.lifetime.is_missing() && a.lifetime.copied() != Some(Lifetime::Independent)
+        {
+            return Err(denied());
+        }
+        let change = Change::Spawn {
+            project: a.project.required(Op::Spawn, "/project")?.into(),
+            role: a.role.required(Op::Spawn, "/role")?.into(),
+            body: a.body.required(Op::Spawn, "/body")?.into(),
+            name: a.name()?.map(str::to_owned),
+            sandbox: a
+                .sandbox
+                .optional(Op::Spawn, "/sandbox", "a supported sandbox mode")?
+                .copied(),
+        };
+        Ok(Start::Prepare(peer, self.authorize(core, peer, change)?))
+    }
+    fn for_target(&self, core: &Core, request: &RequestEnvelope, id: Id) -> Result<Start> {
+        let peer = id.issuer;
         let op = match &request.request {
             Request::Status(a)
                 if id.kind == Kind::Agent
@@ -371,6 +380,14 @@ impl Shared {
                 }
             }
         };
+        self.finish_operation(peer, token, intent).await
+    }
+    async fn finish_operation(
+        &self,
+        peer: i64,
+        token: Token,
+        intent: Option<Intent>,
+    ) -> Result<Option<Route>> {
         let op = match intent {
             Some(intent) => Operation::Apply {
                 token: token.clone(),

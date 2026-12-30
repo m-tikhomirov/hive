@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -138,7 +138,41 @@ struct Hello {
     peer: String,
     nonce: String,
 }
+// One bounded counter per signed slot. Slot zero is shared by inbound
+// handshakes that failed before we could authenticate their identity.
+#[derive(Default)]
+struct Outage(AtomicU64);
+impl Outage {
+    fn failed(&self, slot: i64, phase: &'static str, error: &Error) {
+        let attempt = self.0.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        if attempt.is_power_of_two() {
+            tracing::warn!(name:"federation.link_failed",peer_slot=slot, phase=phase, attempt=attempt,
+                code=error.code(),error=error as &(dyn std::error::Error+'static),decision="reconnect");
+        }
+    }
+    fn recovered(&self, slot: i64) {
+        let count = self.0.swap(0, Ordering::Relaxed);
+        if count > 0 {
+            tracing::info!(name:"federation.link_restored",peer_slot=slot,count=count);
+        }
+    }
+}
+struct Session<'a> {
+    mesh: &'a Mesh,
+    peer: i64,
+    hub: &'a Shared,
+    phase: &'static str,
+    health: &'a Outage,
+    deferred: u64,
+}
+struct Snapshots {
+    outbound: directory::Publisher,
+    inbound: directory::Receiver,
+    refresh: tokio::time::Instant,
+}
 pub(crate) struct Mesh {
+    failures: Vec<Outage>,
+    unknown: Outage,
     roster: Roster,
     me: Member,
     accept: TlsAcceptor,
@@ -186,6 +220,8 @@ impl Mesh {
             .map(|_| Arc::new(tokio::sync::Semaphore::new(1)))
             .collect();
         Ok(Self {
+            failures: roster.members.iter().map(|_| Outage::default()).collect(),
+            unknown: Outage::default(),
             roster,
             me,
             accept: Arc::new(server).into(),
@@ -268,7 +304,7 @@ impl Mesh {
         &self,
         socket: TcpStream,
         outbound: Option<i64>,
-        mut delay: Option<&mut u64>,
+        delay: Option<&mut u64>,
         hub: &Shared,
     ) -> Result<()> {
         let (stream, peer) = timeout(HANDSHAKE, self.handshake(socket, outbound))
@@ -281,144 +317,49 @@ impl Mesh {
             .ok_or_else(invalid)?
             .try_acquire()
             .map_err(|e| denied().with_source(e))?;
-        let (mut read, mut write) = tokio::io::split(stream);
-        let mut outbound = directory::Publisher::default();
-        let mut inbound = directory::Receiver::default();
-        let mut refresh = tokio::time::Instant::now();
-        let mut queries = hub.register_link(peer).await;
-        let mut pending = Traffic::default();
-        // Link-local numbers are never reused across streams. Disconnect
-        // drops every waiter and cancels any unfinished service work.
-        let mut calls = Calls::default();
-        let mut tick = 0;
-        let result = async {
-            loop {
-                if tick == 0 {
-                    let (policy, visible) = hub.export_projection(peer).await?;
-                    let pages =
-                        outbound.pages(&self.roster.federation, self.me.slot, policy, visible)?;
-                    // An authenticated revocation becomes effective even if the
-                    // other direction fails to send its own concurrent snapshot.
-                    let (sent, received) = tokio::join!(
-                        timeout(Duration::from_secs(15), async {
-                            for page in pages {
-                                send(&mut write, &Frame::Directory(page)).await?;
-                            }
-                            Ok::<_, Error>(())
-                        }),
-                        timeout(Duration::from_secs(15), async {
-                            loop {
-                                let Frame::Directory(page) = receive(&mut read, MAX_FRAME).await?
-                                else {
-                                    return Err(denied());
-                                };
-                                let policy = page.snapshot_start();
-                                let cut = inbound.accept(&self.roster.federation, peer, page)?;
-                                if let Some(cut) = cut {
-                                    if cut.changed() || refresh <= tokio::time::Instant::now() {
-                                        hub.apply_directory(peer, cut).await?;
-                                        refresh =
-                                            tokio::time::Instant::now() + Duration::from_secs(5);
-                                    }
-                                    return Ok(());
-                                }
-                                if let Some(policy) = policy {
-                                    hub.begin_snapshot(peer, policy).await?;
-                                }
-                            }
-                        })
-                    );
-                    received.map_err(|e| invalid().with_source(e))??;
-                    sent.map_err(|e| invalid().with_source(e))??;
-                    if let Some(delay) = delay.take() {
-                        *delay = 250;
-                    }
-                }
-                tick = (tick + 1) % 10;
-                // Each direction may send one envelope. The next exchange
-                // carries its receipt. Keep the expected identities on the
-                // connection stack, never in a shared reconnect queue.
-                let (envelope, outcome) = hub.next_mail(peer, true, true).await?;
-                let answer = calls.ready()?;
-                let lookup = if calls.waiting.len() < CALLS {
-                    queries
-                        .try_recv()
-                        .ok()
-                        .and_then(|(q, tx, start)| {
-                            (!tx.is_closed() && start.send(()).is_ok()).then_some((q, tx))
-                        })
-                        .map(|(q, tx)| calls.issue(q, tx))
-                        .transpose()?
-                } else {
-                    None
-                };
-                let key = envelope.as_ref().map(|e| e.key.clone());
-                let expected = outcome.clone();
-                let send_packet = Traffic {
-                    envelope,
-                    outcome,
-                    lookup,
-                    answer,
-                    ..std::mem::take(&mut pending)
-                };
-                let received = exchange(&mut read, &mut write, send_packet).await?;
-                if received.receipt.is_some() || received.confirmation.is_some() {
-                    return Err(denied());
-                }
-                if let Some(env) = received.envelope {
-                    pending.receipt = Some(hub.accept_mail(peer, env).await?);
-                }
-                if let Some(o) = received.outcome {
-                    pending.confirmation = Some(hub.accept_outcome(peer, o).await?);
-                }
-                if let Some((id, value)) = received.answer {
-                    calls.finish(id, value)?;
-                }
-                if let Some((id, q)) = received.lookup {
-                    calls.accept(hub.clone(), peer, id, q)?;
-                }
-                if key.is_some()
-                    || expected.is_some()
-                    || pending.receipt.is_some()
-                    || pending.confirmation.is_some()
-                {
-                    let returned =
-                        exchange(&mut read, &mut write, std::mem::take(&mut pending)).await?;
-                    if returned.envelope.is_some()
-                        || returned.outcome.is_some()
-                        || returned.lookup.is_some()
-                        || returned.receipt.as_ref().map(|a| &a.key) != key.as_ref()
-                        || returned.confirmation != expected
-                        || returned.answer.is_some()
-                    {
-                        return Err(denied());
-                    }
-                    if let Some(ack) = returned.receipt {
-                        if ack.decision == mail::Decision::Busy {
-                            sleep(Duration::from_millis(100)).await;
-                        } else {
-                            hub.settle_mail(peer, ack).await?;
-                        }
-                    }
-                    if let Some(o) = returned.confirmation {
-                        hub.confirm_outcome(peer, o).await?;
-                    }
-                } else {
-                    sleep(Duration::from_millis(100)).await;
-                }
-            }
+        let health = self.failures.get(i).ok_or_else(invalid)?;
+        let mut session = Session {
+            mesh: self,
+            peer,
+            hub,
+            health,
+            phase: "directory",
+            deferred: 0,
+        };
+        let result = session.run(stream, delay).await;
+        // The active permit stays held until disconnection is committed.
+        let result = crate::observability::settle(
+            result,
+            hub.disconnect_peer(peer).await,
+            "peer_disconnect",
+        );
+        if let Err(e) = result {
+            health.failed(peer, session.phase, &e);
         }
-        .await;
-        // Release the connection permit only after publishing disconnection.
-        hub.disconnect_peer(peer).await?;
-        result
+        Ok(())
+    }
+    fn failed(&self, slot: Option<i64>, phase: &'static str, error: &Error) {
+        if let Some(slot) = slot
+            && let Ok(index) = usize::try_from(slot - 1)
+            && let Some(health) = self.failures.get(index)
+        {
+            health.failed(slot, phase, error);
+        } else {
+            self.unknown.failed(0, phase, error);
+        }
     }
     async fn dial(&self, m: &Member, hub: &Shared) {
         let mut delay = 250;
         loop {
             let result = timeout(HANDSHAKE, TcpStream::connect(m.address)).await;
-            if let Ok(Ok(socket)) = result {
-                observe(self.link(socket, Some(m.slot), Some(&mut delay), hub).await);
+            match result {
+                Ok(Ok(socket)) => {
+                    if let Err(e) = self.link(socket, Some(m.slot), Some(&mut delay), hub).await {
+                        self.failed(Some(m.slot), "handshake", &e);
+                    }
+                }
+                Ok(Err(e)) => self.failed(Some(m.slot), "connect", &Error::state_io_from(e)),
+                Err(e) => self.failed(Some(m.slot), "connect_timeout", &invalid().with_source(e)),
             }
             let jitter = u64::from(uuid::Uuid::new_v4().as_bytes()[0]);
             sleep(Duration::from_millis(delay + jitter)).await;
@@ -436,8 +377,8 @@ impl Mesh {
             .members
             .iter()
             .filter(|m| !m.retired && m.slot > self.me.slot)
-            .cloned()
         {
+            let m = m.clone();
             let mesh = self.clone();
             let hub = hub.clone().ok_or_else(invalid)?;
             peers.spawn(async move {
@@ -447,7 +388,7 @@ impl Mesh {
         let mut listener = None;
         let mut retry = tokio::time::Instant::now();
         let mut delay = 250;
-        let result = loop {
+        let mut result = loop {
             if shutdown.load(Ordering::Relaxed) {
                 break Ok(());
             }
@@ -469,7 +410,7 @@ impl Mesh {
                             let mesh=self.clone();
                             let Some(hub)=hub.clone() else {continue;};
                             peers.spawn(async move{
-                                observe(mesh.link(socket,None,None,&hub).await);
+                                if let Err(e)=mesh.link(socket,None,None,&hub).await {mesh.failed(None,"handshake",&e);}
                             });
                         }
                         Err(e)=>{
@@ -491,8 +432,16 @@ impl Mesh {
             if let Err(e) = done
                 && !e.is_cancelled()
             {
-                return Err(damaged_transport(e));
+                result =
+                    crate::observability::settle(result, Err(damaged_transport(e)), "peer_join");
             }
+        }
+        if let Some(hub) = hub {
+            result = crate::observability::settle(
+                result,
+                hub.disconnect_all_peers().await,
+                "peers_shutdown",
+            );
         }
         result
     }
@@ -505,9 +454,172 @@ async fn accept(
         None => std::future::pending().await,
     }
 }
-fn observe(result: Result<()>) {
-    if let Err(e) = result {
-        tracing::debug!(name:"federation.link_closed",code=e.code(),decision="reconnect");
+impl Session<'_> {
+    async fn cut(
+        &self,
+        snapshots: &mut Snapshots,
+        read: &mut tokio::io::ReadHalf<Stream>,
+        write: &mut tokio::io::WriteHalf<Stream>,
+    ) -> Result<()> {
+        let (hub, peer) = (self.hub, self.peer);
+        let (policy, visible) = hub.export_projection(peer).await?;
+        let pages = snapshots.outbound.pages(
+            &self.mesh.roster.federation,
+            self.mesh.me.slot,
+            policy,
+            visible,
+        )?;
+        // An authenticated revocation becomes effective even if the
+        // other direction fails to send its own concurrent snapshot.
+        let (sent, received) = tokio::join!(
+            timeout(Duration::from_secs(15), async {
+                for page in pages {
+                    send(write, &Frame::Directory(page)).await?;
+                }
+                Ok::<_, Error>(())
+            }),
+            timeout(Duration::from_secs(15), async {
+                loop {
+                    let Frame::Directory(page) = receive(read, MAX_FRAME).await? else {
+                        return Err(denied());
+                    };
+                    let policy = page.snapshot_start();
+                    let cut = snapshots
+                        .inbound
+                        .accept(&self.mesh.roster.federation, peer, page)?;
+                    if let Some(cut) = cut {
+                        if cut.changed() || snapshots.refresh <= tokio::time::Instant::now() {
+                            hub.apply_directory(peer, cut).await?;
+                            snapshots.refresh =
+                                tokio::time::Instant::now() + Duration::from_secs(5);
+                        }
+                        return Ok(());
+                    }
+                    if let Some(policy) = policy {
+                        hub.begin_snapshot(peer, policy).await?;
+                    }
+                }
+            })
+        );
+        let sent = sent
+            .map_err(|e| invalid().with_source(e))
+            .and_then(std::convert::identity);
+        let received = received
+            .map_err(|e| invalid().with_source(e))
+            .and_then(std::convert::identity);
+        crate::observability::settle(received, sent, "directory_exchange")
+    }
+    async fn settle(
+        &mut self,
+        returned: Traffic,
+        key: Option<&mail::Key>,
+        expected: Option<mail::Outcome>,
+    ) -> Result<()> {
+        let (hub, peer) = (self.hub, self.peer);
+        if returned.envelope.is_some()
+            || returned.outcome.is_some()
+            || returned.lookup.is_some()
+            || returned.receipt.as_ref().map(|a| &a.key) != key
+            || returned.confirmation != expected
+            || returned.answer.is_some()
+        {
+            return Err(denied());
+        }
+        self.phase = "settlement";
+        if let Some(ack) = returned.receipt {
+            if ack.decision == mail::Decision::Busy {
+                sleep(Duration::from_millis(100)).await;
+            } else {
+                hub.settle_mail(peer, ack).await?;
+            }
+        }
+        if let Some(o) = returned.confirmation {
+            hub.confirm_outcome(peer, o).await?;
+        }
+        Ok(())
+    }
+    async fn run(&mut self, stream: Stream, mut delay: Option<&mut u64>) -> Result<()> {
+        let (hub, peer) = (self.hub, self.peer);
+        let (mut read, mut write) = tokio::io::split(stream);
+        let mut snapshots = Snapshots {
+            outbound: directory::Publisher::default(),
+            inbound: directory::Receiver::default(),
+            refresh: tokio::time::Instant::now(),
+        };
+        let mut queries = hub.register_link(peer).await;
+        let mut pending = Traffic::default();
+        // Link-local numbers are never reused across streams. Disconnect
+        // drops every waiter and cancels any unfinished service work.
+        let mut calls = Calls::default();
+        let mut tick = 0;
+        loop {
+            if tick == 0 {
+                self.phase = "directory";
+                self.cut(&mut snapshots, &mut read, &mut write).await?;
+            }
+            tick = (tick + 1) % 10;
+            // Each direction may send one envelope. The next exchange
+            // carries its receipt. Keep the expected identities on the
+            // connection stack, never in a shared reconnect queue.
+            self.phase = "outbox";
+            let (envelope, outcome) = hub.next_mail(peer, true, true).await?;
+            let answer = calls.ready()?;
+            let lookup = if calls.waiting.len() < CALLS {
+                queries
+                    .try_recv()
+                    .ok()
+                    .and_then(|(q, tx, start)| {
+                        (!tx.is_closed() && start.send(()).is_ok()).then_some((q, tx))
+                    })
+                    .map(|(q, tx)| calls.issue(q, tx))
+                    .transpose()?
+            } else {
+                None
+            };
+            let key = envelope.as_ref().map(|e| e.key.clone());
+            let expected = outcome.clone();
+            let send_packet = Traffic {
+                answer,
+                envelope,
+                outcome,
+                lookup,
+                ..std::mem::take(&mut pending)
+            };
+            self.phase = "exchange";
+            let received = exchange(&mut read, &mut write, send_packet).await?;
+            if received.receipt.is_some() || received.confirmation.is_some() {
+                return Err(denied());
+            }
+            self.phase = "admission";
+            if let Some(env) = received.envelope {
+                pending.receipt = Some(hub.accept_mail(peer, env, &mut self.deferred).await?);
+            }
+            if let Some(o) = received.outcome {
+                pending.confirmation = Some(hub.accept_outcome(peer, o).await?);
+            }
+            if let Some((id, value)) = received.answer {
+                calls.finish(id, value)?;
+            }
+            if let Some((id, q)) = received.lookup {
+                calls.accept(hub.clone(), peer, id, q)?;
+            }
+            if key.is_some()
+                || expected.is_some()
+                || pending.receipt.is_some()
+                || pending.confirmation.is_some()
+            {
+                self.phase = "receipt";
+                let returned =
+                    exchange(&mut read, &mut write, std::mem::take(&mut pending)).await?;
+                self.settle(returned, key.as_ref(), expected).await?;
+            } else {
+                sleep(Duration::from_millis(100)).await;
+            }
+            if let Some(delay) = delay.take() {
+                *delay = 250;
+            }
+            self.health.recovered(peer);
+        }
     }
 }
 fn damaged_transport(e: tokio::task::JoinError) -> Error {
@@ -572,7 +684,12 @@ async fn receive<T: serde::de::DeserializeOwned>(
 
 #[cfg(test)]
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The fixture pins a complete two-way exchange with shared identifiers"
+)]
 fn peer_protocol_contract() {
+    use super::id::{Id, Kind};
     let v = Hello {
         protocol: 1,
         federation: "0".repeat(32),
@@ -601,7 +718,6 @@ fn peer_protocol_contract() {
         .unwrap()
         .pop()
         .unwrap();
-    use super::id::{Id, Kind};
     let id = Id {
         federation: v.federation.clone(),
         issuer: 1,
@@ -666,6 +782,19 @@ fn peer_protocol_contract() {
 #[cfg(test)]
 #[tokio::test]
 async fn slow_service_does_not_hold_other_peer_replies() {
+    async fn next(calls: &mut Calls) -> u64 {
+        timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some((id, reply)) = calls.ready().unwrap() {
+                    calls.finish(id, reply).unwrap();
+                    return id;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap()
+    }
     let mut calls = Calls::default();
     let (tx1, mut rx1) = tokio::sync::oneshot::channel();
     let (tx2, rx2) = tokio::sync::oneshot::channel();
@@ -682,19 +811,6 @@ async fn slow_service_does_not_hold_other_peer_replies() {
     calls
         .answering
         .spawn(async move { Ok((second, mail::Answer::Expired)) });
-    async fn next(calls: &mut Calls) -> u64 {
-        timeout(Duration::from_secs(2), async {
-            loop {
-                if let Some((id, reply)) = calls.ready().unwrap() {
-                    calls.finish(id, reply).unwrap();
-                    return id;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap()
-    }
     assert_eq!(next(&mut calls).await, second);
     assert!(matches!(rx2.await.unwrap(), mail::Answer::Expired));
     assert!(matches!(

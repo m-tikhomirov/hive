@@ -34,7 +34,7 @@ pub(super) fn tools_for(
     #[cfg(not(feature = "comb"))]
     {
         let _ = (reviewer, remote);
-        base
+        base.clone()
     }
     #[cfg(feature = "comb")]
     {
@@ -61,7 +61,7 @@ pub(super) fn tools_for(
                             }
                         }
                         if !schema["required"].is_array() {
-                            schema["required"] = json!([])
+                            schema["required"] = json!([]);
                         }
                         if let Some(required) = schema["required"].as_array_mut() {
                             required.push(json!("comb_id"));
@@ -70,7 +70,7 @@ pub(super) fn tools_for(
                                 "comb_append" | "comb_put" | "comb_capture"
                             ) && !required.contains(&json!("request_id"))
                             {
-                                required.push(json!("request_id"))
+                                required.push(json!("request_id"));
                             }
                         }
                     }
@@ -79,7 +79,7 @@ pub(super) fn tools_for(
                         tool.description
                     ));
                 }
-                all.push(definition)
+                all.push(definition);
             }
         }
         Value::Array(all)

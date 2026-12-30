@@ -128,7 +128,7 @@ impl Scope<'_> {
         Ok(paths)
     }
 
-    pub(super) fn import_allowed(&self, core: &Core, peer: i64, to: &Id) -> bool {
+    pub(super) fn import_allowed(core: &Core, peer: i64, to: &Id) -> bool {
         core.config()
             .distributed
             .file_imports
@@ -200,7 +200,7 @@ impl Shared {
             }
             core.atomic(|core| {
                 if let Some(agent) = send.caller.agent_id() {
-                    eligible(&core.store().agent(agent)?)?
+                    eligible(&core.store().agent(agent)?)?;
                 }
                 let scope = Scope::read(core.store().distributed())?;
                 let result =
@@ -217,7 +217,12 @@ impl Shared {
         })
         .await
     }
-    pub(super) async fn receive_parcel(&self, peer: i64, env: Envelope) -> Result<Receipt> {
+    pub(super) async fn receive_parcel(
+        &self,
+        peer: i64,
+        env: Envelope,
+        deferred: &mut u64,
+    ) -> Result<Receipt> {
         // Check a duplicate before touching the filesystem. A full receiver
         // can still acknowledge an earlier commit.
         let plan = self
@@ -230,7 +235,7 @@ impl Shared {
                     }));
                 }
                 let letter = env.letter.as_ref().ok_or_else(invalid)?;
-                if !s.import_allowed(core, peer, &letter.to)
+                if !Scope::import_allowed(core, peer, &letter.to)
                     || s.recipient(core, peer, &letter.to)?.is_none()
                     || !s.capacity(peer, transfer_size(&letter.files)?, false)?
                 {
@@ -284,7 +289,7 @@ impl Shared {
         .map_err(|e| invalid().with_source(e))?;
         let (env, items, publication, result) = match staged {
             Ok(v) => v,
-            Err(error) => return Ok(defer(key, &error)),
+            Err(error) => return Ok(defer(peer, key, &error, deferred)),
         };
         let receipt = match result {
             Ok(()) => {
@@ -295,7 +300,7 @@ impl Shared {
                 })
                 .await
             }
-            Err(error) => Ok(defer(key, &error)),
+            Err(error) => Ok(defer(peer, key, &error, deferred)),
         };
         if let Err(error) = self.cleanup_publication(publication).await {
             tracing::warn!(name:"federation.transfer_cleanup_failed",code=error.code(),decision="retain_for_recovery");
@@ -304,8 +309,11 @@ impl Shared {
     }
 }
 
-fn defer(key: Key, error: &Error) -> Receipt {
-    tracing::warn!(name:"federation.transfer_deferred",error=error as &(dyn std::error::Error+'static),decision="retry");
+fn defer(peer: i64, key: Key, error: &Error, attempt: &mut u64) -> Receipt {
+    *attempt = attempt.saturating_add(1);
+    if attempt.is_power_of_two() {
+        tracing::warn!(name:"federation.transfer_deferred",peer_slot=peer, sequence=key.seq,attempt=*attempt,error=error as &(dyn std::error::Error+'static),decision="retry");
+    }
     Receipt {
         key,
         decision: Decision::Busy,
@@ -316,7 +324,7 @@ impl Scope<'_> {
     pub(in crate::runtime) fn revoke_transfers(
         &self,
         policy: &crate::federation::operations::Policy,
-    ) -> Result<()> {
+    ) -> Result<(usize, usize)> {
         // Reconcile every queued file, including those behind another head
         // or destined for an offline peer, before starting the transport.
         let mut stmt = self
@@ -328,6 +336,7 @@ impl Scope<'_> {
             )
             .runtime()?;
         let mut revoke = Vec::new();
+        let mut lost = 0;
         let rows = stmt
             .query_map([], |r| {
                 Ok((
@@ -341,16 +350,18 @@ impl Scope<'_> {
         for row in rows {
             let (message, sender, peer, root) = row.runtime()?;
             let from = self.sender(&sender)?;
+            lost += usize::from(root.is_none());
             if !root.is_some_and(|root| grant(policy, peer, from.as_ref(), &root)) {
                 revoke.push(message);
             }
         }
+        let revoked = revoke.len() - lost;
         for id in revoke {
             self.db
                 .execute("UPDATE dh_outbox SET skip=1 WHERE message=?1", [id])
                 .runtime()?;
         }
-        Ok(())
+        Ok((lost, revoked))
     }
     pub(super) fn outgoing_files(
         &self,

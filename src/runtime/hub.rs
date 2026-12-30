@@ -180,10 +180,7 @@ impl Hub {
         // Fail before starting services if the initial committed state cannot be read.
         let enrolled = core.store().installation.is_some();
         if enrolled {
-            core.store().atomic(|store| {
-                super::distributed::Scope::read(store.distributed())?
-                    .revoke_transfers(&core.config().distributed)
-            })?;
+            Self::reconcile_files(&core)?;
         }
         let published = super::reader::Published::new(&core)?;
         let operator_only = core
@@ -310,3 +307,19 @@ fn closed() -> Error {
 #[cfg(test)]
 // Fixtures fail immediately.
 mod failure_tests;
+
+impl Hub {
+    fn reconcile_files(core: &Core) -> Result<()> {
+        let (lost, revoked) = core.store().atomic(|store| {
+            super::distributed::Scope::read(store.distributed())?
+                .revoke_transfers(&core.config().distributed)
+        })?;
+        if lost > 0 {
+            tracing::warn!(name:"federation.transfer_missing",count=lost,decision="skip");
+        }
+        if revoked > 0 {
+            tracing::info!(name:"federation.transfer_revoked",count=revoked,decision="skip");
+        }
+        Ok(())
+    }
+}

@@ -1,12 +1,12 @@
 //! Public fields only. Authored content is shared with readers of the root.
 //! Never include the native Markdown, page seal, run or bridge record.
-use super::*;
+use super::{Call, Id, Kind, Outcome, Right, Value, json};
 
 fn pick(raw: &Value, keys: &[&str]) -> Value {
     let mut out = json!({});
     for &key in keys {
         if let Some(v) = raw.get(key) {
-            out[key] = v.clone()
+            out[key] = v.clone();
         }
     }
     out
@@ -47,7 +47,7 @@ pub(super) fn present(call: &Call, raw: &Value) -> Outcome {
                         // is authored text. Keep excerpts only from summaries.
                         if row["zone"] == "compiled" {
                             for field in ["snippet", "highlights", "heading"] {
-                                public[field] = row[field].clone()
+                                public[field] = row[field].clone();
                             }
                         }
                         public["comb_id"] = json!(store);
@@ -61,7 +61,7 @@ pub(super) fn present(call: &Call, raw: &Value) -> Outcome {
                 value["coverage"] = pick(
                     &raw["coverage"],
                     &["total", "embedded", "pending", "rejected"],
-                )
+                );
             }
         }
         Right::Get => {
@@ -102,7 +102,7 @@ fn remote_projection_excludes_generated_timeline_content_and_index_excerpts() {
     let id = |tag| format!("dh1.{}.1.{tag}.1", "a".repeat(32)).parse().unwrap();
     let mut call = Call {
         comb_id: id("c"),
-        claim: Claim {
+        claim: super::Claim {
             agent: id("a"),
             execution: id("e"),
             turn: id("t"),

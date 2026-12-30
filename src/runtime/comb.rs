@@ -123,6 +123,7 @@ impl Hub {
         let input = explicit.as_ref().map(|_| args.clone());
         let op = mcp::operation(&name, args, Some(&id))?;
         let submitted = AtomicBool::new(false);
+        let mut reservation = None;
         let result = tokio::time::timeout(CALL_TIMEOUT, async {
             let attestation = self.comb_attestation(caller.clone()).await?;
             if attestation.remote
@@ -132,42 +133,14 @@ impl Hub {
                     .await
                     .map_err(runtime_error)?;
             }
-            let binding = attestation.binding.ok_or_else(|| {
-                Error::new(
-                    "forbidden",
-                    "No local Comb is configured. Choose a comb_id from hive_combs.",
-                )
-            })?;
-            if !super::tool_registry::advertised(
-                attestation.tool_catalog,
-                &name,
-                Some(binding.reviewer),
-            ) {
-                return Err(Error::new(
-                    "forbidden",
-                    "This agent's saved Comb capability does \
-                    not allow this tool.",
-                ));
-            }
-            let (connection, _permit) = tokio::task::spawn_blocking(move || {
-                Connection::read(&binding.credential_file).map(|connection| (connection, permit))
-            })
-            .await
-            .map_err(|cause| {
-                let task_id = cause.id().to_string();
-                tracing::warn!(name: "comb.binding_worker_failed",
-                         task_id = task_id,
-                         error = &cause as &(dyn std::error::Error + 'static),
-                         decision = "reject_call");
-                Error::new("worker_failed", "Could not read the Comb binding.")
-            })??;
+            let (connection, _permit) = load_connection(&attestation, &name, permit).await?;
             // Recheck ownership after file I/O and immediately before submission.
-            let reservation = if attestation.remote
+            reservation = if attestation.remote
                 && op.is_mutation()
                 && let (Some(key), Some(args)) = (explicit.as_ref(), input)
             {
                 Some(
-                    self.reserve_local_knowledge(&caller, key, &name, &connection, args)
+                    self.reserve_local_knowledge(&caller, key, (&name, args), &connection)
                         .await
                         .map_err(runtime_error)?,
                 )
@@ -175,17 +148,7 @@ impl Hub {
                 None
             };
             let current = self.comb_attestation(caller).await?;
-            let result = submit(&name, &connection, &op, current.claim, &submitted).await;
-            if let Some(reservation) = reservation
-                && let Err(Error::Comb(err)) = &result
-                && !err.file_committed
-                && err.code.as_str() != "uncertain"
-            {
-                self.release_local_knowledge(reservation)
-                    .await
-                    .map_err(runtime_error)?;
-            }
-            result
+            submit(&name, &connection, &op, current.claim, &submitted).await
         })
         .await
         .unwrap_or_else(|cause| {
@@ -195,8 +158,56 @@ impl Hub {
                 submitted.load(Ordering::Acquire),
             ))
         });
+        // A failed final attestation or a deadline before the first write
+        // releases only this attempt. Never mask the original refusal.
+        if let (Some(reservation), Err(primary)) = (reservation, &result)
+            && (!submitted.load(Ordering::Acquire)
+                || matches!(primary, Error::Comb(err)
+                if !err.file_committed && err.code.as_str() != "uncertain"))
+            && let Err(secondary) = self.release_local_knowledge(reservation).await
+        {
+            let code = match primary {
+                Error::Comb(e) => e.code.as_str(),
+                Error::Native(e) => e.code,
+            };
+            tracing::warn!(name: "federation.local_comb_release_failed",
+                code=code, error=&secondary as &(dyn std::error::Error+'static),
+                decision="retain_reservation");
+        }
         bounded_reply(result, &op)
     }
+}
+async fn load_connection(
+    attestation: &Attestation,
+    name: &str,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> Result<(Connection, tokio::sync::OwnedSemaphorePermit)> {
+    let binding = attestation.binding.clone().ok_or_else(|| {
+        Error::new(
+            "forbidden",
+            "No local Comb is configured. Choose a comb_id from hive_combs.",
+        )
+    })?;
+    if !super::tool_registry::advertised(attestation.tool_catalog, name, Some(binding.reviewer)) {
+        return Err(Error::new(
+            "forbidden",
+            "This agent's saved Comb capability does \
+                    not allow this tool.",
+        ));
+    }
+    tokio::task::spawn_blocking(move || {
+        Connection::read(&binding.credential_file).map(|connection| (connection, permit))
+    })
+    .await
+    .map_err(|cause| {
+        let task_id = cause.id().to_string();
+        tracing::warn!(name: "comb.binding_worker_failed",
+                         task_id = task_id,
+                         error = &cause as &(dyn std::error::Error + 'static),
+                         decision = "reject_call");
+        Error::new("worker_failed", "Could not read the Comb binding.")
+    })?
+    .map_err(Error::from)
 }
 async fn submit(
     name: &str,
