@@ -1059,6 +1059,7 @@ and inputs. After a conflict read again and use a fresh key. A retry can
 report the current hash or a removed result.
 
 A request is limited to 64 KiB including its envelope, a response to 1 MiB.
+If a read returns `result_too_large`, narrow the search or read the page on the owner.
 The owner bounds unresolved writes at 4,096 per peer and 32,768 in total.
 Established keys can still recover at this limit. Once a result is known
 Hive drops the request payload and keeps a compact record of the decision.

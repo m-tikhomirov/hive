@@ -129,6 +129,28 @@ fn external_mcp_drains_a_healthy_pipelined_burst() {
     assert!(mcp.child.wait().unwrap().success());
 }
 
+fn check_external_catalog(mcp: &mut Mcp) {
+    mcp.send(json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
+    let catalog = mcp.reply(1);
+    let mut names: Vec<_> = catalog["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "hive_agents",
+            "hive_call",
+            "hive_output",
+            "hive_status",
+            "hive_wait_message"
+        ]
+    );
+}
+
 #[test]
 fn external_mcp_calls_resume_and_cancel_observation_without_cancelling_input() {
     let mut f = Harness::new();
@@ -140,9 +162,7 @@ fn external_mcp_calls_resume_and_cancel_observation_without_cancelling_input() {
     let invalid = mcp.receive();
     assert_eq!(invalid["error"]["code"], -32600);
     assert!(invalid["id"].is_null());
-    mcp.send(json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
-    let catalog = mcp.reply(1);
-    assert_eq!(catalog["result"]["tools"].as_array().unwrap().len(), 3);
+    check_external_catalog(&mut mcp);
     mcp.send(
         json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
         "name":"hive_call","arguments":{"target":agent,"body":"reply:mcp",

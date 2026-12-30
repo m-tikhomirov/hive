@@ -95,7 +95,9 @@ impl Shared {
                         "invalid_artifact_offset" => Answer::InvalidOffset,
                         "invalid_request" | "unsupported_operation" => Answer::Denied,
                         _ => {
-                            tracing::debug!(name:"federation.lookup_failed",code=e.code());
+                            tracing::warn!(name:"federation.lookup_failed",peer_slot=peer,
+                                phase="owner_lookup",code=e.code(),
+                                error=&e as &(dyn std::error::Error+'static),decision="unavailable");
                             Answer::Unavailable
                         }
                     },

@@ -19,6 +19,15 @@ use crate::{
 use uuid::Uuid;
 mod parcels;
 
+struct Loss {
+    phase: &'static str,
+    error: crate::error::Error,
+}
+struct Outbound {
+    envelope: Envelope,
+    loss: Option<Loss>,
+}
+
 impl Scope<'_> {
     pub(super) fn id(&self, issuer: i64, kind: Kind, serial: i64) -> Id {
         Id {
@@ -136,12 +145,13 @@ impl Scope<'_> {
     #[cfg(test)]
     fn head(&self, peer: i64) -> Result<Option<Envelope>> {
         self.next_envelope(peer, &crate::federation::operations::Policy::default())
+            .map(|v| v.map(|item| item.envelope))
     }
     fn next_envelope(
         &self,
         peer: i64,
         policy: &crate::federation::operations::Policy,
-    ) -> Result<Option<Envelope>> {
+    ) -> Result<Option<Outbound>> {
         let Some((seq,message,serial,sender,recipient,text,digest,skip,has_files,check))=self.db.query_row(
             "SELECT o.seq,o.message,b.serial,o.sender,o.recipient,o.body,o.digest,o.skip,o.has_files,o.identity_check FROM dh_outbox o
              JOIN dh_ids b ON b.local=o.message AND b.kind='m'
@@ -158,43 +168,53 @@ impl Scope<'_> {
         if check != key.identity_check((&message, &sender), &to, &text, has_files)? {
             return Err(invalid());
         }
-        let mut skip = skip || !self.granted(&sender, &to)?;
+        let mut loss = None;
         let mut letter = None;
-        if !skip {
+        if !skip && self.granted(&sender, &to)? {
             let from = self.sender(&sender)?;
             let files = if has_files {
                 self.outgoing_files(&message, peer, policy, from.as_ref())?
             } else {
-                Some(Vec::new())
+                Ok(Vec::new())
             };
-            if let Some(files) = files {
-                let original = Letter {
-                    to,
-                    from,
-                    text,
-                    files,
-                };
-                match key.verify(Some(&original)) {
-                    Ok(()) => letter = Some(original),
-                    Err(_) if has_files => skip = true,
-                    Err(e) => return Err(e),
+            match files {
+                Ok(files) => {
+                    let original = Letter {
+                        to,
+                        from,
+                        text,
+                        files,
+                    };
+                    match key.verify(Some(&original)) {
+                        Ok(()) => letter = Some(original),
+                        Err(error) if has_files => {
+                            loss = Some(Loss {
+                                phase: "digest_mismatch",
+                                error,
+                            });
+                        }
+                        Err(e) => return Err(e),
+                    }
                 }
-            } else {
-                skip = true;
-            }
-            if skip {
-                // Persist once. A peer may already have accepted the original
-                // bytes, so only its authenticated receipt decides the outcome.
-                tracing::warn!(name:"federation.transfer_lost",decision="skip");
+                Err(reason) => loss = Some(reason),
             }
         }
-        self.db
+        // A peer may already have accepted the original bytes. Only its
+        // authenticated receipt decides the outcome of a skip.
+        let changed = self
+            .db
             .execute(
                 "UPDATE dh_outbox SET attempted=1,skip=?2 WHERE message=?1",
-                params![message, skip],
+                params![message, letter.is_none()],
             )
             .runtime()?;
-        Ok(Some(Envelope { key, letter }))
+        if changed != 1 {
+            return Err(invalid());
+        }
+        Ok(Some(Outbound {
+            envelope: Envelope { key, letter },
+            loss,
+        }))
     }
     fn previous(&self, peer: i64, env: &Envelope) -> Result<Option<Decision>> {
         let Envelope { key, letter } = env;
@@ -502,6 +522,14 @@ impl Shared {
         } else {
             None
         };
+        let envelope = envelope.map(|item| {
+            if let Some(loss) = item.loss {
+                tracing::warn!(name:"federation.transfer_lost", peer_slot=peer,
+                    sequence=item.envelope.key.seq,phase=loss.phase,
+                    error=&loss.error as &(dyn std::error::Error+'static),decision="skip");
+            }
+            item.envelope
+        });
         Ok((envelope, outcome))
     }
     pub(crate) async fn accept_mail(
@@ -510,22 +538,26 @@ impl Shared {
         env: Envelope,
         deferred: &mut Option<(i64, u64)>,
     ) -> Result<Receipt> {
+        let mut blocked = parcels::Blocked::Mailbox;
         let receipt = if env
             .letter
             .as_ref()
             .is_some_and(|letter| !letter.files.is_empty())
         {
-            self.receive_parcel(peer, env, deferred).await?
+            self.receive_parcel(peer, env, &mut blocked).await?
         } else {
             self.with(move |core| {
                 core.atomic(|core| Scope::read(core.store().distributed())?.decide(core, peer, env))
             })
             .await?
         };
+        if receipt.decision == Decision::Busy {
+            blocked.record(peer, receipt.key.seq, deferred);
+            return Ok(receipt);
+        }
         // Revocation may resolve a busy transfer with a fileless skip.
         if let Some((seq, count)) = *deferred
             && seq == receipt.key.seq
-            && receipt.decision != Decision::Busy
         {
             let decision = if receipt.decision == Decision::Accepted {
                 "accepted"

@@ -221,7 +221,7 @@ impl Shared {
         &self,
         peer: i64,
         env: Envelope,
-        deferred: &mut Option<(i64, u64)>,
+        blocked: &mut Blocked,
     ) -> Result<Receipt> {
         // Check a duplicate before touching the filesystem. A full receiver
         // can still acknowledge an earlier commit.
@@ -258,10 +258,7 @@ impl Shared {
             Err(ack) => return Ok(ack),
         };
         let Ok(lock) = self.attachment_gate.clone().try_lock_owned() else {
-            return Ok(Receipt {
-                key: env.key,
-                decision: Decision::Busy,
-            });
+            return Ok(blocked.defer(env.key, Blocked::PublicationGate));
         };
         let guard = Arc::new(lock);
         // Invalid wire content is a protocol failure. Local filesystem
@@ -289,8 +286,9 @@ impl Shared {
         .map_err(|e| invalid().with_source(e))?;
         let (env, items, publication, result) = match staged {
             Ok(v) => v,
-            Err(error) => return Ok(defer(peer, key, &error, deferred)),
+            Err(error) => return Ok(blocked.defer(key, Blocked::Filesystem(error))),
         };
+        let seq = key.seq;
         let receipt = match result {
             Ok(()) => {
                 self.with_retained(publication.guard.clone(), move |core| {
@@ -300,28 +298,52 @@ impl Shared {
                 })
                 .await
             }
-            Err(error) => Ok(defer(peer, key, &error, deferred)),
+            Err(error) => Ok(blocked.defer(key, Blocked::Filesystem(error))),
         };
         if let Err(error) = self.cleanup_publication(publication).await {
-            tracing::warn!(name:"federation.transfer_cleanup_failed",code=error.code(),decision="retain_for_recovery");
+            tracing::warn!(name:"federation.transfer_cleanup_failed",peer_slot=peer,sequence=seq,
+                code=error.code(),error=&error as &(dyn std::error::Error+'static),decision="retain_for_recovery");
         }
         receipt
     }
 }
 
-fn defer(peer: i64, key: Key, error: &Error, deferred: &mut Option<(i64, u64)>) -> Receipt {
-    let (sequence, attempt) = deferred.get_or_insert((key.seq, 0));
-    if *sequence != key.seq {
-        *sequence = key.seq;
-        *attempt = 0;
+pub(super) enum Blocked {
+    Mailbox,
+    PublicationGate,
+    Filesystem(Error),
+}
+impl Blocked {
+    fn defer(&mut self, key: Key, reason: Self) -> Receipt {
+        *self = reason;
+        Receipt {
+            key,
+            decision: Decision::Busy,
+        }
     }
-    *attempt = attempt.saturating_add(1);
-    if attempt.is_power_of_two() {
-        tracing::warn!(name:"federation.transfer_deferred",peer_slot=peer, sequence=key.seq,attempt=*attempt,error=error as &(dyn std::error::Error+'static),decision="retry");
-    }
-    Receipt {
-        key,
-        decision: Decision::Busy,
+
+    pub(super) fn record(&self, peer: i64, seq: i64, deferred: &mut Option<(i64, u64)>) {
+        let (sequence, attempt) = deferred.get_or_insert((seq, 0));
+        if *sequence != seq {
+            *sequence = seq;
+            *attempt = 0;
+        }
+        *attempt = attempt.saturating_add(1);
+        if !attempt.is_power_of_two() {
+            return;
+        }
+        let phase = match self {
+            Self::Mailbox => "mailbox_capacity",
+            Self::PublicationGate => "publication_gate",
+            Self::Filesystem(error) => {
+                tracing::warn!(name:"federation.transfer_deferred",peer_slot=peer,
+                    sequence=seq,attempt=*attempt,phase="filesystem",
+                    error=error as &(dyn std::error::Error+'static),decision="retry");
+                return;
+            }
+        };
+        tracing::warn!(name:"federation.transfer_deferred",peer_slot=peer,
+            sequence=seq,attempt=*attempt,phase=phase,decision="retry");
     }
 }
 
@@ -374,18 +396,32 @@ impl Scope<'_> {
         peer: i64,
         policy: &crate::federation::operations::Policy,
         from: Option<&Id>,
-    ) -> Result<Option<Vec<Transfer>>> {
+    ) -> Result<std::result::Result<Vec<Transfer>, Loss>> {
         let stored=self.db.query_row("SELECT root,payload FROM dh_parcels WHERE message=?1 AND peer=?2 AND root IS NOT NULL",params![message,peer],
             |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional().runtime()?;
         let Some((root, payload)) = stored else {
-            return Ok(None);
+            return Ok(Err(Loss {
+                phase: "missing",
+                error: invalid(),
+            }));
         };
         if !grant(policy, peer, from, &root) {
-            return Ok(None);
+            return Ok(Err(Loss {
+                phase: "grant",
+                error: denied(),
+            }));
         }
-        Ok(serde_json::from_str::<Vec<Transfer>>(&payload)
-            .ok()
-            .filter(|v| !v.is_empty()))
+        Ok(match serde_json::from_str::<Vec<Transfer>>(&payload) {
+            Ok(files) if !files.is_empty() => Ok(files),
+            Ok(_) => Err(Loss {
+                phase: "empty_payload",
+                error: invalid(),
+            }),
+            Err(error) => Err(Loss {
+                phase: "invalid_payload",
+                error: invalid().with_source(error),
+            }),
+        })
     }
 }
 fn grant(

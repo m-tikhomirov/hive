@@ -60,12 +60,15 @@ impl Scope<'_> {
             .runtime()?;
         Ok(())
     }
-    fn workspace(path: &std::path::Path) -> Result<(std::path::PathBuf, u64, u64)> {
+    fn workspace(peer: i64, path: &std::path::Path) -> Result<(std::path::PathBuf, u64, u64)> {
         use std::os::unix::fs::MetadataExt;
-        let canonical = path.canonicalize().map_err(|e| denied().with_source(e))?;
-        let metadata = path
-            .symlink_metadata()
-            .map_err(|e| denied().with_source(e))?;
+        let unavailable = |error: std::io::Error| {
+            tracing::warn!(name:"federation.workspace_unavailable",peer_slot=peer,
+                error=&error as &(dyn std::error::Error+'static),decision="deny");
+            denied().with_source(error)
+        };
+        let canonical = path.canonicalize().map_err(unavailable)?;
+        let metadata = path.symlink_metadata().map_err(unavailable)?;
         if canonical.as_os_str() != path.as_os_str() || !metadata.is_dir() {
             return Err(denied());
         }
@@ -108,7 +111,7 @@ impl Scope<'_> {
                     _ => return Err(denied()),
                 };
                 let workspace = if *action == Permission::Resume {
-                    Some(Self::workspace(&agent.cwd)?)
+                    Some(Self::workspace(peer, &agent.cwd)?)
                 } else {
                     None
                 };
@@ -134,7 +137,7 @@ impl Scope<'_> {
                     Request::Respond(args),
                     digest(&(
                         Self::agent_proof(&agent)?,
-                        Self::workspace(&agent.cwd)?,
+                        Self::workspace(peer, &agent.cwd)?,
                         approval,
                     ))?,
                 )
@@ -201,7 +204,7 @@ impl Scope<'_> {
         };
         Ok((
             Request::Spawn(Box::new(args)),
-            digest(&(Self::workspace(&p.cwd)?, role, chosen))?,
+            digest(&(Self::workspace(peer, &p.cwd)?, role, chosen))?,
         ))
     }
     fn permit(

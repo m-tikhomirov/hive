@@ -214,7 +214,7 @@ fn corrupt_or_missing_snapshots_are_skipped_with_original_identity() {
     );
     s.db.execute_batch("ROLLBACK TO damage; RELEASE damage")
         .unwrap();
-    let env = s.next_envelope(2, &policy).unwrap().unwrap();
+    let env = s.next_envelope(2, &policy).unwrap().unwrap().envelope;
     let mut item = env.letter.unwrap().files.remove(0);
     assert_eq!(item.unpack().unwrap(), b"accepted");
     item.data = "YmFk".into();
@@ -223,7 +223,10 @@ fn corrupt_or_missing_snapshots_are_skipped_with_original_identity() {
         .unwrap();
     enqueue(&core, 3, "human").unwrap();
     assert!(s.head(3).unwrap().is_some());
-    let skipped = s.next_envelope(2, &policy).unwrap().unwrap();
+    let item = s.next_envelope(2, &policy).unwrap().unwrap();
+    assert_eq!(item.loss.unwrap().phase, "empty_payload");
+    let skipped = item.envelope;
+    assert!(s.next_envelope(2, &policy).unwrap().unwrap().loss.is_none());
     assert_eq!(skipped.key, env.key);
     assert!(skipped.letter.is_none());
     s.settle(
@@ -262,7 +265,7 @@ fn restored_export_cannot_revive_an_offline_transfer_behind_another_head() {
         (0, 1)
     );
     assert_eq!(s.revoke_transfers(&policy).unwrap(), (0, 0));
-    let first = s.next_envelope(2, &policy).unwrap().unwrap();
+    let first = s.next_envelope(2, &policy).unwrap().unwrap().envelope;
     assert!(first.letter.is_some());
     s.settle(
         &core,
@@ -277,6 +280,7 @@ fn restored_export_cannot_revive_an_offline_transfer_behind_another_head() {
         s.next_envelope(2, &policy)
             .unwrap()
             .unwrap()
+            .envelope
             .letter
             .is_none()
     );
@@ -295,4 +299,15 @@ fn export_excludes_retained_credentials_after_config_changes() {
         paths,
         ["/adc", "/api", "/collector", "/comb"].map(PathBuf::from)
     );
+}
+
+#[test]
+fn capacity_and_publication_retries_count_only_the_blocked_sequence() {
+    use parcels::Blocked;
+    let mut deferred = None;
+    Blocked::Mailbox.record(2, 17, &mut deferred);
+    Blocked::PublicationGate.record(2, 17, &mut deferred);
+    assert_eq!(deferred, Some((17, 2)));
+    Blocked::Mailbox.record(2, 18, &mut deferred);
+    assert_eq!(deferred, Some((18, 1)));
 }

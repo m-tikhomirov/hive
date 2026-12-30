@@ -157,6 +157,54 @@ impl Outage {
         }
     }
 }
+struct Handshake {
+    slot: Option<i64>,
+    phase: &'static str,
+}
+impl Handshake {
+    fn new(destination: Option<i64>) -> Self {
+        Self {
+            slot: destination,
+            phase: "tls",
+        }
+    }
+}
+
+// Missing client certificates cannot be attributed to a signed slot.
+// After a minute without a failure report the next incident immediately.
+#[derive(Default)]
+struct Unauthenticated {
+    last: AtomicU64,
+    failures: Outage,
+}
+impl Unauthenticated {
+    fn failed(&self, now: u64, phase: &'static str, error: &Error) {
+        let last = self.last.fetch_max(now, Ordering::Relaxed);
+        if now.saturating_sub(last) >= 60 {
+            self.failures.0.store(0, Ordering::Relaxed);
+        }
+        self.failures.failed(0, phase, error);
+    }
+}
+
+#[derive(Default)]
+struct ListenerFailures(u64);
+impl ListenerFailures {
+    fn failed(&mut self, phase: &'static str, error: &Error) {
+        self.0 = self.0.saturating_add(1);
+        if self.0.is_power_of_two() {
+            tracing::warn!(name:"federation.listener_unavailable",phase=phase,
+                attempt=self.0,code=error.code(),error=error as &(dyn std::error::Error+'static),decision="retry");
+        }
+    }
+    fn recovered(&mut self) {
+        if self.0 > 0 {
+            tracing::info!(name:"federation.listener_restored",count=self.0);
+            self.0 = 0;
+        }
+    }
+}
+
 struct Session<'a> {
     mesh: &'a Mesh,
     peer: i64,
@@ -172,7 +220,8 @@ struct Snapshots {
 }
 pub(crate) struct Mesh {
     failures: Vec<Outage>,
-    unknown: Outage,
+    unknown: Unauthenticated,
+    started: std::time::Instant,
     roster: Roster,
     me: Member,
     accept: TlsAcceptor,
@@ -221,7 +270,8 @@ impl Mesh {
             .collect();
         Ok(Self {
             failures: roster.members.iter().map(|_| Outage::default()).collect(),
-            unknown: Outage::default(),
+            unknown: Unauthenticated::default(),
+            started: std::time::Instant::now(),
             roster,
             me,
             accept: Arc::new(server).into(),
@@ -230,10 +280,20 @@ impl Mesh {
         })
     }
 
+    #[cfg(test)]
     pub(super) async fn handshake(
         &self,
         socket: TcpStream,
         destination: Option<i64>,
+    ) -> Result<(Stream, i64)> {
+        self.authenticate(socket, destination, &mut Handshake::new(destination))
+            .await
+    }
+    async fn authenticate(
+        &self,
+        socket: TcpStream,
+        destination: Option<i64>,
+        context: &mut Handshake,
     ) -> Result<(Stream, i64)> {
         socket.set_nodelay(true).map_err(Error::state_io_from)?;
         let mut stream: Stream = if destination.is_some() {
@@ -262,12 +322,15 @@ impl Mesh {
             .iter()
             .find(|m| !m.retired && m.certificate == actual)
             .ok_or_else(denied)?;
+        context.slot = Some(peer.slot);
+        context.phase = "peer_identity";
         if match destination {
             Some(slot) => peer.slot != slot || slot <= self.me.slot,
             None => peer.slot >= self.me.slot,
         } {
             return Err(denied());
         }
+        context.phase = "hello_protocol";
         let hello = Hello {
             protocol: 1,
             federation: self.roster.federation.clone(),
@@ -284,12 +347,14 @@ impl Mesh {
         let remote: Hello = receive(&mut stream, 1024).await?;
         if remote.protocol != hello.protocol
             || remote.federation != hello.federation
-            || remote.roster_hash != hello.roster_hash
-            || remote.revision != hello.revision
             || remote.slot != hello.peer
             || remote.peer != hello.slot
-            || uuid::Uuid::parse_str(&remote.nonce).is_err()
         {
+            return Err(denied());
+        }
+        uuid::Uuid::parse_str(&remote.nonce).map_err(|e| denied().with_source(e))?;
+        if remote.roster_hash != hello.roster_hash || remote.revision != hello.revision {
+            context.phase = "roster_mismatch";
             return Err(denied());
         }
         Ok((stream, peer.slot))
@@ -306,10 +371,23 @@ impl Mesh {
         outbound: Option<i64>,
         delay: Option<&mut u64>,
         hub: &Shared,
+    ) {
+        let mut context = Handshake::new(outbound);
+        if let Err(error) = self.run_link(socket, delay, hub, &mut context).await {
+            self.failed(context.slot, context.phase, &error);
+        }
+    }
+    async fn run_link(
+        &self,
+        socket: TcpStream,
+        delay: Option<&mut u64>,
+        hub: &Shared,
+        context: &mut Handshake,
     ) -> Result<()> {
-        let (stream, peer) = timeout(HANDSHAKE, self.handshake(socket, outbound))
+        let (stream, peer) = timeout(HANDSHAKE, self.authenticate(socket, context.slot, context))
             .await
             .map_err(|e| invalid().with_source(e))??;
+        context.phase = "duplicate_link";
         let i = usize::try_from(peer - 1).map_err(|e| invalid().with_source(e))?;
         let _active = self
             .incoming
@@ -345,7 +423,8 @@ impl Mesh {
         {
             health.failed(slot, phase, error);
         } else {
-            self.unknown.failed(0, phase, error);
+            self.unknown
+                .failed(self.started.elapsed().as_secs(), phase, error);
         }
     }
     async fn dial(&self, m: &Member, hub: &Shared) {
@@ -354,9 +433,7 @@ impl Mesh {
             let result = timeout(HANDSHAKE, TcpStream::connect(m.address)).await;
             match result {
                 Ok(Ok(socket)) => {
-                    if let Err(e) = self.link(socket, Some(m.slot), Some(&mut delay), hub).await {
-                        self.failed(Some(m.slot), "handshake", &e);
-                    }
+                    self.link(socket, Some(m.slot), Some(&mut delay), hub).await;
                 }
                 Ok(Err(e)) => self.failed(Some(m.slot), "connect", &Error::state_io_from(e)),
                 Err(e) => self.failed(Some(m.slot), "connect_timeout", &invalid().with_source(e)),
@@ -386,6 +463,7 @@ impl Mesh {
             });
         }
         let mut listener = None;
+        let mut failures = ListenerFailures::default();
         let mut retry = tokio::time::Instant::now();
         let mut delay = 250;
         let mut result = loop {
@@ -395,9 +473,9 @@ impl Mesh {
             tokio::select! {
                 ()=tokio::time::sleep_until(retry),if listener.is_none()=>{
                     match self.bind(){
-                        Ok(socket)=>listener=Some(socket),
+                        Ok(socket)=>{failures.recovered();listener=Some(socket);},
                         Err(e)=>{
-                            tracing::warn!(name:"federation.listener_unavailable",code=e.code(),decision="retry");
+                            failures.failed("bind",&e);
                             retry=tokio::time::Instant::now()+Duration::from_millis(delay);
                             delay=(delay*2).min(15_000);
                         }
@@ -410,11 +488,11 @@ impl Mesh {
                             let mesh=self.clone();
                             let Some(hub)=hub.clone() else {continue;};
                             peers.spawn(async move{
-                                if let Err(e)=mesh.link(socket,None,None,&hub).await {mesh.failed(None,"handshake",&e);}
+                                mesh.link(socket,None,None,&hub).await;
                             });
                         }
                         Err(e)=>{
-                            tracing::warn!(name:"federation.accept_failed",error=&e as &(dyn std::error::Error+'static),decision="retry");
+                            failures.failed("accept",&Error::state_io_from(e));
                             listener=None;
                             retry=tokio::time::Instant::now()+Duration::from_millis(delay);
                             delay=(delay*2).min(15_000);
@@ -822,4 +900,15 @@ async fn slow_service_does_not_hold_other_peer_replies() {
     gate.send(()).unwrap();
     assert_eq!(next(&mut calls).await, first);
     assert!(matches!(rx1.await.unwrap(), mail::Answer::Expired));
+}
+
+#[test]
+fn unauthenticated_incidents_restart_sampling_after_quiet_period() {
+    let counter = Unauthenticated::default();
+    for t in 0..20 {
+        counter.failed(t, "tls", &denied());
+    }
+    assert_eq!(counter.failures.0.load(Ordering::Relaxed), 20);
+    counter.failed(79, "tls", &denied());
+    assert_eq!(counter.failures.0.load(Ordering::Relaxed), 1);
 }

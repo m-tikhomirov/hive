@@ -145,17 +145,21 @@ impl Shared {
                     params![agent,request],|row| Ok((row.get::<_,String>(0)?,row.get::<_,bool>(1)?))).optional().runtime()
             }).await
         };
-        let Ok(prior) = tokio::time::timeout(std::time::Duration::from_millis(25), lookup).await
-        else {
-            tracing::debug!(name:"federation.comb_lookup_timeout", decision="retain_uncertainty");
-            return uncertain(Some(key), None);
+        let prior = match tokio::time::timeout(std::time::Duration::from_millis(25), lookup).await {
+            Ok(prior) => prior,
+            Err(cause) => {
+                tracing::warn!(name:"federation.comb_lookup_timeout",
+                    error=&cause as &(dyn std::error::Error+'static),decision="retain_uncertainty");
+                return uncertain(Some(key), None);
+            }
         };
         match prior {
             Ok(Some((op, true))) => uncertain(Some(key), Some(op)),
             Ok(Some((op, false))) => busy.remote(Some(key), Some(op), false),
             Ok(None) => busy.remote(Some(key), None, false),
             Err(e) => {
-                tracing::warn!(name:"federation.comb_lookup_failed",code=e.code());
+                tracing::warn!(name:"federation.comb_lookup_failed",code=e.code(),
+                    error=&e as &(dyn std::error::Error+'static),decision="retain_uncertainty");
                 uncertain(Some(key), None)
             }
         }
@@ -276,6 +280,9 @@ impl Shared {
             Some(Answer::Knowledge(Outcome::Forbidden))
         };
         let mut result = match answer {
+            Some(Answer::Knowledge(Outcome::ResultTooLarge)) if right.writes() => {
+                Outcome::Uncertain
+            }
             Some(Answer::Knowledge(outcome)) => outcome,
             _ if right.writes() => Outcome::Uncertain,
             _ => Outcome::Unavailable,
@@ -461,6 +468,11 @@ impl Outcome {
                 true,
             ),
             Self::Uncertain => return Err(uncertain(key, operation)),
+            Self::ResultTooLarge => (
+                "result_too_large",
+                "The remote Comb result exceeds 1 MiB. Request less content or read it locally.",
+                false,
+            ),
             Self::Unavailable => (
                 "comb_unavailable",
                 "The remote Comb service is unavailable.",

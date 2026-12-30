@@ -19,13 +19,18 @@ fn actor(call: &Call, v: &Value) -> Option<String> {
         && id.federation == call.claim.agent.federation)
         .then(|| id.to_string())
 }
-pub(super) fn present(call: &Call, raw: &Value) -> Outcome {
+pub(super) enum Failure {
+    Malformed,
+    Oversized(usize),
+}
+
+pub(super) fn present(call: &Call, raw: &Value) -> Result<Outcome, Failure> {
     let store = &call.comb_id;
     let mut value = json!({"comb_id":store});
     match call.right {
         Right::Search => {
             let Some(rows) = raw["results"].as_array() else {
-                return Outcome::Unavailable;
+                return Err(Failure::Malformed);
             };
             value["results"] = Value::Array(
                 rows.iter()
@@ -67,7 +72,7 @@ pub(super) fn present(call: &Call, raw: &Value) -> Outcome {
         Right::Get => {
             let page = &raw["page"];
             let Some(entries) = page["timeline"].as_array() else {
-                return Outcome::Unavailable;
+                return Err(Failure::Malformed);
             };
             let timeline:Vec<_>=entries.iter().map(|entry|{
                 let m=&entry["metadata"];
@@ -90,10 +95,11 @@ pub(super) fn present(call: &Call, raw: &Value) -> Outcome {
             value["replayed"] = raw["replayed"].clone();
         }
     }
-    if crate::runtime::api::encoded_len(&value) > 1024 * 1024 {
-        Outcome::Unavailable
+    let bytes = crate::runtime::api::encoded_len(&value);
+    if bytes > 1024 * 1024 {
+        Err(Failure::Oversized(bytes))
     } else {
-        Outcome::Success { value }
+        Ok(Outcome::Success { value })
     }
 }
 
@@ -118,16 +124,22 @@ fn remote_projection_excludes_generated_timeline_content_and_index_excerpts() {
         {"metadata":{}, "text":"Source payload (JSON): private"},
         {"metadata":{"actor":{"role":"private"}}, "text":"Authored"}
     ]},"markdown":"private"});
-    let Outcome::Success { value } = present(&call, &raw) else {
+    let Ok(Outcome::Success { value }) = present(&call, &raw) else {
         panic!()
     };
     assert!(!value.to_string().contains("private"));
     assert_eq!(value["page"]["timeline"][3]["text"], "Authored");
+    assert!(matches!(
+        present(&call, &json!({})),
+        Err(Failure::Malformed)
+    ));
+    let big = json!({"page":{"compiled":"x".repeat(1024 * 1024),"timeline":[]}});
+    assert!(matches!(present(&call, &big), Err(Failure::Oversized(n)) if n > 1024 * 1024));
     call.right = Right::Search;
     let raw = json!({"coverage":{"total":3,"rejected":2,"path":"private"},"fallback":true,
         "results":[{"zone":"timeline","snippet":"private","highlights":["private"],"heading":"private"},
                    {"zone":"compiled","snippet":"Summary"}]});
-    let Outcome::Success { value } = present(&call, &raw) else {
+    let Ok(Outcome::Success { value }) = present(&call, &raw) else {
         panic!()
     };
     assert!(!value.to_string().contains("private"));

@@ -96,6 +96,7 @@ pub(crate) enum Outcome {
     Missing,
     Invalid,
     Unavailable,
+    ResultTooLarge,
     Uncertain,
     Removed,
 }

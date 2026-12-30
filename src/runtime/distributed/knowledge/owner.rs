@@ -171,29 +171,44 @@ impl Shared {
             return Outcome::Busy;
         };
         let writes = call.right.writes();
-        match tokio::time::timeout(Duration::from_secs(11), self.service_knowledge(peer, call))
-            .await
+        let mut phase = "admission";
+        let failure = if writes {
+            Outcome::Uncertain
+        } else {
+            Outcome::Unavailable
+        };
+        match tokio::time::timeout(
+            Duration::from_secs(11),
+            self.service_knowledge(peer, call, &mut phase),
+        )
+        .await
         {
             Ok(Ok(v)) => v,
+            Ok(Err(e))
+                if matches!(e.code(), "invalid_request" | "binding_conflict")
+                    && phase == "admission" =>
+            {
+                Outcome::Forbidden
+            }
             Ok(Err(e)) => {
-                tracing::debug!(name:"federation.comb_failed",code=e.code());
-                match e.code() {
-                    "invalid_request" | "binding_conflict" => Outcome::Forbidden,
-                    _ if writes => Outcome::Uncertain,
-                    _ => Outcome::Unavailable,
-                }
+                tracing::warn!(name:"federation.comb_failed",peer_slot=peer,phase=phase,
+                    code=e.code(),error=&e as &(dyn std::error::Error+'static),
+                    decision=if writes {"uncertain"} else {"unavailable"});
+                failure
             }
             Err(e) => {
-                tracing::warn!(name:"federation.comb_timeout", error=&e as &(dyn std::error::Error+'static),decision="stop_wait");
-                if writes {
-                    Outcome::Uncertain
-                } else {
-                    Outcome::Unavailable
-                }
+                tracing::warn!(name:"federation.comb_timeout",peer_slot=peer,phase=phase,
+                    error=&e as &(dyn std::error::Error+'static),decision="stop_wait");
+                failure
             }
         }
     }
-    async fn service_knowledge(&self, peer: i64, call: Call) -> Result<Outcome> {
+    async fn service_knowledge(
+        &self,
+        peer: i64,
+        call: Call,
+        phase: &mut &'static str,
+    ) -> Result<Outcome> {
         let op = parse(&call)?;
         let _operation = match &call.operation {
             Some(id) => Some(self.comb_operations.lock(id).await),
@@ -210,7 +225,8 @@ impl Shared {
         if let Some(v) = admission.prior {
             return Ok(v);
         }
-        let mut outcome = invoke(&call, &op, admission.binding, admission.record).await?;
+        *phase = "service";
+        let mut outcome = invoke(peer, &call, &op, admission.binding, admission.record).await?;
         if let Some(id) = call.operation {
             // A previous submission without a durable rejection could have
             // succeeded. Only the service receipt may resolve that ambiguity.
@@ -220,6 +236,7 @@ impl Shared {
                 outcome = Outcome::Uncertain;
             }
             if admission.attempt != 0 && !matches!(outcome, Outcome::Uncertain) {
+                *phase = "settlement";
                 let record = if matches!(outcome, Outcome::Success { .. }) {
                     encode(&Outcome::Success { value: Value::Null })?
                 } else {
@@ -229,8 +246,13 @@ impl Shared {
                     core.store().distributed().execute("UPDATE dh_knowledge_writes SET decision=?3,request=NULL WHERE operation=?1 AND attempts=?2",
                         params![id.to_string(),admission.attempt,record]).runtime()
                 }).await?;
-                if settled != 1 && !matches!(outcome, Outcome::Success { .. } | Outcome::Removed) {
-                    return Ok(Outcome::Uncertain);
+                if settled != 1 {
+                    let known = matches!(outcome, Outcome::Success { .. } | Outcome::Removed);
+                    tracing::warn!(name:"federation.comb_settlement_missed",peer_slot=peer,
+                        phase="settlement",count=settled,decision=if known {"keep_receipt"} else {"uncertain"});
+                    if !known {
+                        return Ok(Outcome::Uncertain);
+                    }
                 }
             }
         }
@@ -239,6 +261,7 @@ impl Shared {
 }
 
 async fn invoke(
+    peer: i64,
     call: &Call,
     op: &comb_protocol::service::Operation,
     binding: Binding,
@@ -254,7 +277,7 @@ async fn invoke(
     .map_err(|e| invalid().with_source(e))?;
     Ok(match connection {
         Err(error) => {
-            tracing::warn!(name:"federation.comb_binding_failed",code=error.code.as_str(),error=&error as &(dyn std::error::Error+'static),decision="reject_call");
+            tracing::warn!(name:"federation.comb_binding_failed",peer_slot=peer,code=error.code.as_str(),error=&error as &(dyn std::error::Error+'static),decision="reject_call");
             Outcome::Unavailable
         }
         Ok((connection, binding, path)) => {
@@ -287,9 +310,11 @@ async fn invoke(
             )
             .await;
             match result {
-                Ok(v) => projection::present(call, &v),
+                Ok(v) => project(peer, call, &v),
                 Err(e) if e.code == comb_protocol::ErrorCode::ResultRemoved => Outcome::Removed,
                 Err(e) if e.file_committed || e.code == comb_protocol::ErrorCode::Uncertain => {
+                    tracing::warn!(name:"federation.comb_reply_failed",peer_slot=peer,phase="service_reply",
+                        code=e.code.as_str(),error=&e as &(dyn std::error::Error+'static),decision="uncertain");
                     Outcome::Uncertain
                 }
                 Err(e) if !sent.load(Ordering::Acquire) => {
@@ -298,13 +323,35 @@ async fn invoke(
                         1 => "identity",
                         _ => "encode",
                     };
-                    tracing::warn!(name:"federation.comb_connection_failed",phase=phase, code=e.code.as_str(),error=&e as &(dyn std::error::Error+'static),decision="reject_call");
+                    tracing::warn!(name:"federation.comb_connection_failed",peer_slot=peer,phase=phase, code=e.code.as_str(),error=&e as &(dyn std::error::Error+'static),decision="reject_call");
                     Outcome::Unavailable
                 }
-                Err(e) => refusal(e.code),
+                Err(e) => {
+                    let answer = refusal(e.code);
+                    if matches!(answer, Outcome::Unavailable) {
+                        tracing::warn!(name:"federation.comb_reply_failed",peer_slot=peer,phase="service_reply",
+                            code=e.code.as_str(),error=&e as &(dyn std::error::Error+'static),decision="unavailable");
+                    }
+                    answer
+                }
             }
         }
     })
+}
+fn project(peer: i64, call: &Call, raw: &Value) -> Outcome {
+    let failure = match projection::present(call, raw) {
+        Ok(outcome) => return outcome,
+        Err(error) => error,
+    };
+    let (code, bytes, outcome) = match failure {
+        projection::Failure::Malformed => ("malformed", 0, Outcome::Unavailable),
+        projection::Failure::Oversized(n) => ("result_too_large", n, Outcome::ResultTooLarge),
+    };
+    // A projection failure cannot undo an acknowledged write.
+    let writes = call.right.writes();
+    tracing::warn!(name:"federation.comb_projection_failed",peer_slot=peer,phase="projection",
+        code=code,bytes=bytes,decision=if writes {"uncertain"} else {"reject_result"});
+    if writes { Outcome::Uncertain } else { outcome }
 }
 fn refusal(code: comb_protocol::ErrorCode) -> Outcome {
     use comb_protocol::ErrorCode as Code;

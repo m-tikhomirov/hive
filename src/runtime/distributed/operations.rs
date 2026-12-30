@@ -130,8 +130,13 @@ impl Shared {
                     Err(e) => Some(e),
                 };
                 let reason = if let Some(e) = refusal {
-                    tracing::debug!(name:"federation.operation_refused",code=e.code());
-                    Refusal::from_error(&e)
+                    let refusal = Refusal::from_error(&e);
+                    if matches!(refusal, Refusal::Unavailable) {
+                        tracing::warn!(name:"federation.operation_refused", peer_slot=peer,
+                            phase="owner_apply",code=e.code(),
+                            error=&e as &(dyn std::error::Error+'static),decision="seal_refusal");
+                    }
+                    refusal
                 } else {
                     // A successful commit has already recorded its decision.
                     Refusal::Stale
