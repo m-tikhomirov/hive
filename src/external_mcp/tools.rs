@@ -21,6 +21,8 @@ wire_enum!(ExternalTool {
     Call => "hive_call",
     WaitMessage => "hive_wait_message",
     Output => "hive_output",
+    Agents => "hive_agents",
+    Status => "hive_status",
 });
 
 struct CallArgs {
@@ -44,6 +46,7 @@ enum Operation {
     Call(CallArgs),
     Wait(WaitArgs),
     Output(Output),
+    Discover(Box<Request>),
 }
 pub(super) struct ToolCall {
     operation: Operation,
@@ -83,6 +86,25 @@ impl ToolCall {
             }
             Operation::Wait(args) => {
                 calls::wait(root, &args.message_id, args.timeout, progress).await
+            }
+            Operation::Discover(request) => {
+                return match calls::exchange::<Value>(
+                    root,
+                    "external-discovery",
+                    &request,
+                    tokio::time::Instant::now() + OUTPUT_TIMEOUT,
+                )
+                .await
+                {
+                    Ok(value) => ToolResult {
+                        value,
+                        error: false,
+                    },
+                    Err(error) => ToolResult {
+                        value: wire::tool_error(error),
+                        error: true,
+                    },
+                };
             }
             Operation::Output(args) => {
                 let request = Request::Output(OutputArgs {

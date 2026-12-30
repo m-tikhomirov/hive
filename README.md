@@ -185,6 +185,14 @@ Use `hivectl logs --level warn --follow` to watch daemon diagnostics, or
 This human viewer also works while the daemon is stopped. See the
 [CLI reference](docs/cli-reference.md#daemon) for filters, retention and privacy.
 
+## Distributed Hive
+
+To discover agents on other machines, [enroll each installation](docs/cli-reference.md#distributed-hive-membership)
+and choose which agents to share with each peer. Run `hivectl nodes` to
+check connectivity and `hivectl agents --node linux-03` to see that node’s
+shared agents. Copy the full ID for `hivectl status`. Names can repeat across
+machines. Each agent keeps its own conversation on its home machine.
+
 ## Agent settings
 
 Discover supported options, then change an agent's future turns:

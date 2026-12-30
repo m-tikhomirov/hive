@@ -24,7 +24,7 @@ const ANCHORS: &[guide::Anchor] = &[
         "Google Antigravity capabilities",
     ),
     (
-        "nodes|federation|federation init|federation keygen|federation admit|federation update|federation retire|federation roster|federation join|federation refresh|federation pause|federation resume|federation fence|federation doctor",
+        "nodes|federation|federation export|federation lookup|federation init|federation keygen|federation admit|federation update|federation retire|federation roster|federation join|federation refresh|federation pause|federation resume|federation fence|federation doctor",
         "cli",
         "Distributed Hive membership",
     ),

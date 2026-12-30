@@ -261,6 +261,7 @@ async fn execute(
     let mut rpc = pool
         .acquire(super::provider::SessionRequest {
             agent: id,
+            execution: &execution,
             previous_provider: agent.thread_id.as_ref().and(agent.provider_id()),
             auth: &agent.auth,
             command,

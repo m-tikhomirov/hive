@@ -9,6 +9,7 @@
 )] // Integration fixture helpers panic on failure.
 
 mod api_keys;
+mod distributed;
 mod harness;
 mod native_agents;
 #[path = "../support/mod.rs"]

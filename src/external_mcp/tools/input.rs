@@ -52,23 +52,19 @@ fn wrapper(params: Value) -> Result<(Context, Value)> {
         generic.error(
             Code::MissingArgument,
             "/name",
-            "hive_call, hive_wait_message or hive_output",
+            "an advertised external tool",
         )
     })?;
     let name: ExternalTool = serde_json::from_value(name).map_err(|cause| {
         generic
-            .error(
-                Code::InvalidValue,
-                "/name",
-                "hive_call, hive_wait_message or hive_output",
-            )
+            .error(Code::InvalidValue, "/name", "an advertised external tool")
             .with_source(cause)
     })?;
     if name == ExternalTool::Other {
         return Err(generic.error(
             Code::UnknownArgument,
             "/name",
-            "hive_call, hive_wait_message or hive_output",
+            "an advertised external tool",
         ));
     }
     let mut context = Context {
@@ -134,6 +130,7 @@ impl Context {
             ));
         }
         match self.name {
+            ExternalTool::Agents | ExternalTool::Status => self.discover(),
             ExternalTool::Call => self.call().map(Operation::Call),
             ExternalTool::WaitMessage => Ok(Operation::Wait(WaitArgs {
                 message_id: self.text("message_id")?,
@@ -146,6 +143,37 @@ impl Context {
                 "an advertised external tool",
             )),
         }
+    }
+    fn discover(&self) -> Result<Operation> {
+        use crate::runtime::api::{AgentsArgs, Input, Request, StatusArgs};
+        let request = if self.name == ExternalTool::Status {
+            Request::Status(StatusArgs {
+                target: self.text("target")?.into(),
+                ..Default::default()
+            })
+        } else {
+            let mut args = AgentsArgs::default();
+            if self.args.contains_key("node") {
+                args.node = self.text("node")?.into();
+            }
+            if self.args.contains_key("directory_after") {
+                args.directory_after = self.text("directory_after")?.into();
+            }
+            if self.args.contains_key("after") {
+                args.after = Input::Valid(self.decode("after", None)?);
+            }
+            if let Some(raw) = self.args.get("limit") {
+                let limit = raw
+                    .as_u64()
+                    .filter(|n| (1..=crate::limits::MAX_PAGE_ROWS).contains(n))
+                    .ok_or_else(|| {
+                        self.argument(Code::InvalidValue, "limit", "an integer from 1 to 200")
+                    })?;
+                args.limit = Input::Valid(limit);
+            }
+            Request::Agents(args)
+        };
+        Ok(Operation::Discover(Box::new(request)))
     }
     fn text(&self, key: &str) -> Result<String> {
         let value: String = self.decode(key, None)?;
@@ -215,7 +243,7 @@ impl Context {
     }
     fn output(&self) -> Result<Output> {
         let id: String = self.decode("id", None)?;
-        validate::uuid(&id).map_err(|cause| {
+        crate::federation::id::artifact(&id).map_err(|cause| {
             self.argument(cause.code(), "id", cause.expected())
                 .with_source(cause)
         })?;

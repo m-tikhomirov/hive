@@ -145,7 +145,7 @@ impl Complete {
 
 #[derive(clap::Args)]
 pub(super) struct Output {
-    #[arg(value_parser = hive_input::clap::parsers::uuid)]
+    #[arg(value_parser = crate::federation::id::artifact)]
     /// Artifact UUID returned by a large-output event.
     id: String,
     #[arg(long, default_value_t = 0)]
@@ -171,6 +171,12 @@ impl Output {
 
 #[derive(clap::Args)]
 pub(super) struct Agents {
+    /// Filter the distributed directory by signed node alias.
+    #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new(), conflicts_with_all=["stalled","parent","auth","after"])]
+    node: Option<String>,
+    /// Continue a distributed page from next_directory_after.
+    #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new(), conflicts_with_all=["stalled","parent","auth","after"])]
+    directory_after: Option<String>,
     #[arg(long)]
     /// Continue after this agent sequence cursor (default 0).
     after: Option<u64>,
@@ -209,6 +215,11 @@ impl Agents {
 
     pub(super) fn request(&self) -> Request {
         Request::Agents(AgentsArgs {
+            node: self.node.clone().map_or(Input::Missing, Input::from),
+            directory_after: self
+                .directory_after
+                .clone()
+                .map_or(Input::Missing, Input::from),
             after: self
                 .after
                 .or_else(|| self.stalled.is_none().then_some(0))

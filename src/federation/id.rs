@@ -142,3 +142,40 @@ mod tests {
         assert!(uuid::Uuid::new_v4().to_string().parse::<Id>().is_err());
     }
 }
+
+pub(crate) fn agent_label(s: &str) -> &str {
+    if s.parse::<Id>().is_ok_and(|id| id.kind == Kind::Agent) {
+        return s.splitn(3, '.').nth(2).unwrap_or(s);
+    }
+    s.get(..8).unwrap_or(s)
+}
+pub(crate) fn is_agent(s: &str) -> bool {
+    uuid::Uuid::parse_str(s).is_ok() || s.parse::<Id>().is_ok_and(|id| id.kind == Kind::Agent)
+}
+pub(crate) fn canonical_uuid(s: &str) -> bool {
+    uuid::Uuid::parse_str(s).is_ok_and(|id| id.to_string() == s)
+}
+pub(crate) fn qualified(s: &str, kind: Kind) -> bool {
+    if s.parse::<Id>().is_ok_and(|v| v.kind == kind) {
+        return true;
+    }
+    let mut fields = s.split('.');
+    fields.next() == Some("local")
+        && fields.next().is_some_and(valid_network)
+        && fields.next().is_some_and(|n| number(n).is_ok())
+        && fields.next() == Some(kind.code())
+        && fields.next().is_some_and(canonical_uuid)
+        && fields.next().is_none()
+}
+pub(crate) fn approval(s: &str) -> std::result::Result<String, hive_input::validate::Violation> {
+    if qualified(s, Kind::Approval) {
+        return Ok(s.into());
+    }
+    hive_input::clap::parsers::uuid(s)
+}
+pub(crate) fn artifact(s: &str) -> std::result::Result<String, hive_input::validate::Violation> {
+    if qualified(s, Kind::Artifact) {
+        return Ok(s.into());
+    }
+    hive_input::clap::parsers::uuid(s)
+}

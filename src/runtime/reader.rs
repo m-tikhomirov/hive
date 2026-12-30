@@ -154,7 +154,9 @@ impl Published {
 pub(super) struct Reply {
     pub value: api::Response,
 }
+type DirectoryRead = Box<dyn FnOnce(&Queries, bool) -> Result<()> + Send>;
 enum Job {
+    Directory(DirectoryRead),
     #[cfg(feature = "comb")]
     Collectors(oneshot::Sender<Result<Vec<super::collectors::Destination>>>),
     Control(Box<ControlJob>),
@@ -342,8 +344,10 @@ impl Reader {
                 return Err(stopping());
             }
             let mut ping = self.published.ping();
+            if let Some(version) = args.control_protocol {
+                ping.agent_catalog = version;
+            }
             if args.control_protocol == Some(1) {
-                ping.agent_catalog = 1;
                 ping.provider_selection.antigravity = None;
                 ping.provider_compatibility = &crate::provider_support::REGISTRIES[..2];
                 ping.capabilities
@@ -361,6 +365,36 @@ impl Reader {
             return Ok(Reply { value });
         }
         self.submit(args, None).await
+    }
+    // Use the existing bounded reader and its connection health checks.
+    pub(super) async fn directory<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&Queries) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        if self.shutdown.load(Ordering::Relaxed) {
+            return Err(stopping());
+        }
+        let (reply, response) = oneshot::channel();
+        self.sender
+            .send(Job::Directory(Box::new(move |queries, stopped| {
+                if reply.is_closed() {
+                    return Ok(());
+                }
+                let result = if stopped {
+                    Err(stopping())
+                } else {
+                    queries.snapshot(job)
+                };
+                if let Some(error) = unhealthy_result(queries, &result) {
+                    observe_reply(reply.send(Err(error.clone())), ReplyOwner::Reader);
+                    return Err(error);
+                }
+                observe_reply(reply.send(result), ReplyOwner::Reader);
+                Ok(())
+            })))
+            .await
+            .map_err(|e| stopping().with_send_source(e))?;
+        response.await.map_err(|e| stopping().with_source(e))?
     }
     async fn submit(
         &self,
@@ -397,6 +431,13 @@ fn serve(
     while let Some(job) = receiver.blocking_recv() {
         let job = match job {
             Job::Control(job) => *job,
+            Job::Directory(read) => {
+                if let Err(e) = read(&queries, shutdown.load(Ordering::Relaxed)) {
+                    wake.failed(&e);
+                    return Err(e);
+                }
+                continue;
+            }
             #[cfg(feature = "comb")]
             Job::Collectors(reply) => {
                 if !reply.is_closed() {
@@ -456,7 +497,7 @@ impl ControlJob {
                 published.verification.as_ref(),
                 &published.config,
             )?
-            .for_v1((protocol == Some(1)).then(|| super::legacy::View::for_caller(caller)))?;
+            .for_view(super::legacy::View::for_caller(caller, protocol))?;
             if protocol == Some(1) {
                 super::legacy::page(queries, &reply)?;
             }

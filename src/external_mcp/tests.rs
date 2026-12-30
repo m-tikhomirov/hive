@@ -19,19 +19,21 @@ fn assert_wire(message: Message, expected: Value) {
 
 #[test]
 fn external_tool_catalog_preserves_frozen_wire_bytes() {
+    let tools = tools::catalog();
+    crate::compatibility::contract("v3/external-discovery.json", &&tools[3..]);
     if std::env::var_os("HIVE_UPDATE_TOOL_SCHEMAS").is_some() {
         std::fs::write(
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/src/external_mcp/tool_schemas.json"
             ),
-            format!("{}\n", serde_json::to_string(&tools::catalog()).unwrap()),
+            format!("{}\n", serde_json::to_string(&tools[..3]).unwrap()),
         )
         .unwrap();
         return;
     }
     assert_eq!(
-        serde_json::to_string(&tools::catalog()).unwrap(),
+        serde_json::to_string(&tools[..3]).unwrap(),
         include_str!("tool_schemas.json").trim_end()
     );
 }

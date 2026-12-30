@@ -321,19 +321,25 @@
       "artifacts": [
         {
           "id": "envelope",
-          "path": "src/compatibility/contracts/v2/control-envelope.json",
+          "path": "src/compatibility/contracts/v3/control-envelope.json",
           "encoding": "json",
           "test": "runtime::client::compatibility_control_request_contract"
         },
         {
           "id": "live",
-          "path": "src/compatibility/contracts/v2/control-live.json",
+          "path": "src/compatibility/contracts/v3/control-live.json",
           "encoding": "json",
           "test": "runtime::client::compatibility_live_control_contract"
         },
         {
+          "id": "external_discovery",
+          "path": "src/compatibility/contracts/v3/external-discovery.json",
+          "encoding": "json",
+          "test": "external_mcp::tests::external_tool_catalog_preserves_frozen_wire_bytes"
+        },
+        {
           "id": "synthetic_transcripts",
-          "path": "src/compatibility/contracts/v2/transcripts.json",
+          "path": "src/compatibility/contracts/v3/transcripts.json",
           "encoding": "json",
           "test": "runtime:compatibility::transcripts::synthetic_release_control_transcript_refuses_skew_before_dispatch"
         }
@@ -364,6 +370,29 @@
               "test": "runtime:compatibility::transcripts::synthetic_release_control_transcript_refuses_skew_before_dispatch"
             }
           ]
+        },
+        {
+          "number": 2,
+          "artifacts": [
+            {
+              "id": "envelope",
+              "path": "src/compatibility/contracts/v2/control-envelope.json",
+              "encoding": "json",
+              "test": "runtime::client::compatibility_control_request_contract"
+            },
+            {
+              "id": "live",
+              "path": "src/compatibility/contracts/v2/control-live.json",
+              "encoding": "json",
+              "test": "runtime::client::compatibility_live_control_contract"
+            },
+            {
+              "id": "synthetic_transcripts",
+              "path": "src/compatibility/contracts/v2/transcripts.json",
+              "encoding": "json",
+              "test": "runtime:compatibility::transcripts::synthetic_release_control_transcript_refuses_skew_before_dispatch"
+            }
+          ]
         }
       ]
     },
@@ -388,19 +417,19 @@
       "artifacts": [
         {
           "id": "envelope",
-          "path": "src/compatibility/contracts/v2/agent-catalog.json",
+          "path": "src/compatibility/contracts/v3/agent-catalog.json",
           "encoding": "json",
           "test": "runtime::tool_registry::saved_catalog_is_required_and_unsupported_catalogs_are_not_rebound"
         },
         {
           "id": "tool_schemas",
-          "path": "src/compatibility/contracts/v2/tool_schemas.json",
+          "path": "src/compatibility/contracts/v3/tool_schemas.json",
           "encoding": "json",
           "test": "runtime::api::tests::wire_contracts::tool_schemas_match_current_contract"
         },
         {
           "id": "tool_schemas_core",
-          "path": "src/compatibility/contracts/v2/tool_schemas_core.json",
+          "path": "src/compatibility/contracts/v3/tool_schemas_core.json",
           "encoding": "json",
           "test": "runtime::api::tests::wire_contracts::tool_schemas_match_current_contract"
         }
@@ -417,6 +446,29 @@
               "path": "src/compatibility/contracts/agent-catalog.json",
               "encoding": "json",
               "test": "runtime::tool_registry::saved_catalog_is_required_and_unsupported_catalogs_are_not_rebound"
+            }
+          ]
+        },
+        {
+          "number": 2,
+          "artifacts": [
+            {
+              "id": "envelope",
+              "path": "src/compatibility/contracts/v2/agent-catalog.json",
+              "encoding": "json",
+              "test": "runtime::tool_registry::saved_catalog_is_required_and_unsupported_catalogs_are_not_rebound"
+            },
+            {
+              "id": "tool_schemas",
+              "path": "src/compatibility/contracts/v2/tool_schemas.json",
+              "encoding": "json",
+              "test": "runtime::api::tests::wire_contracts::tool_schemas_match_current_contract"
+            },
+            {
+              "id": "tool_schemas_core",
+              "path": "src/compatibility/contracts/v2/tool_schemas_core.json",
+              "encoding": "json",
+              "test": "runtime::api::tests::wire_contracts::tool_schemas_match_current_contract"
             }
           ]
         }

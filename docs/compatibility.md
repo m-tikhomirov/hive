@@ -60,7 +60,10 @@ replacing an unknown vector-cache format or damaged authoritative root files.
 
 ## Connections and running binaries
 
-Hive accepts control protocols 1 and 2. Comb socket requests use protocol 1.
+This development build introduces control protocol 3 and hosted tool catalog 3
+for Distributed Hive. Protocols 1 and 2 and saved conversations with earlier
+catalogs retain their local namespace. Use protocol 3 to address enrolled agents.
+Hive accepts control protocols 1, 2 and 3. Comb socket requests use protocol 1.
 Before a mutation, the CLI probes the daemon and selects a supported protocol.
 To retrieve a receipt created under protocol 1, use the original request ID and
 arguments with `HIVE_CONTROL_PROTOCOL=1`. A retry under a different protocol

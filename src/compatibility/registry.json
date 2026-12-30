@@ -97,8 +97,8 @@
     ]
   },
   {
-    "current": 2,
-    "maximum": 2,
+    "current": 3,
+    "maximum": 3,
     "minimum": 1,
     "name": "control_protocol",
     "released": [
@@ -120,8 +120,8 @@
     ]
   },
   {
-    "current": 2,
-    "maximum": 2,
+    "current": 3,
+    "maximum": 3,
     "minimum": 1,
     "name": "agent_catalog",
     "released": [

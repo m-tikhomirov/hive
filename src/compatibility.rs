@@ -52,9 +52,9 @@ pub const SHELL: Entry = Entry {
 };
 pub const CONTROL: Entry = Entry {
     name: "control_protocol",
-    current: 2,
+    current: 3,
     minimum: 1,
-    maximum: 2,
+    maximum: 3,
     released: &[
         Released {
             product_version: "0.1.0",
@@ -78,9 +78,10 @@ pub const CONTROL: Entry = Entry {
 pub enum AgentCatalog {
     V1,
     V2,
+    V3,
 }
 impl AgentCatalog {
-    pub const CURRENT: Self = Self::V2;
+    pub const CURRENT: Self = Self::V3;
 
     pub(crate) fn require_v1(self, agent: &str) -> crate::error::Result<()> {
         if self == Self::V1 {
@@ -100,6 +101,7 @@ impl AgentCatalog {
         match self {
             Self::V1 => 1,
             Self::V2 => 2,
+            Self::V3 => 3,
         }
     }
 }
@@ -110,6 +112,7 @@ impl TryFrom<u32> for AgentCatalog {
         match number {
             1 => Ok(Self::V1),
             2 => Ok(Self::V2),
+            3 => Ok(Self::V3),
             _ => Err("Unsupported Hive agent tool catalog"),
         }
     }
@@ -124,7 +127,7 @@ pub const AGENT_CATALOG: Entry = Entry {
     name: "agent_catalog",
     current: AgentCatalog::CURRENT.number(),
     minimum: 1,
-    maximum: 2,
+    maximum: 3,
     released: &[
         Released {
             product_version: "0.1.0",

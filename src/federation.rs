@@ -1,5 +1,6 @@
 //! Opt-in direct federation. Only signed membership can enable a listener.
 mod authority;
+pub(crate) mod directory;
 mod enrollment;
 pub(crate) mod id;
 #[cfg(test)]
@@ -28,12 +29,17 @@ pub(crate) fn require_worker(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn invalid() -> Error {
+pub(crate) fn invalid() -> Error {
     Error::invalid_request("Invalid Distributed Hive identity, membership or operation.")
 }
 fn damaged() -> Error {
     Error::unsafe_state(
         "Distributed Hive enrollment cannot be verified. Keep the original identity and state offline until reconciled.",
+    )
+}
+pub(crate) fn requires_v3() -> Error {
+    Error::incompatible_protocol(
+        "This agent or directory operation requires Hive control protocol 3.",
     )
 }
 pub(crate) fn denied() -> Error {

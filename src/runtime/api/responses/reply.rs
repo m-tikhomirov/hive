@@ -53,11 +53,25 @@ pub(crate) enum Response {
 }
 
 impl Response {
-    pub(crate) fn for_v1(
+    pub(crate) fn for_view(
         mut self,
         view: Option<crate::runtime::legacy::View>,
     ) -> crate::error::Result<Self> {
         if let Some(view) = view {
+            match &self {
+                Self::Agents(page) => {
+                    for row in &page.agents {
+                        row.agent.require_v1(view)?;
+                    }
+                }
+                Self::Agent(reply) => reply.agent.require_v1(view)?,
+                Self::Attach(reply) => reply.agent.require_v1(view)?,
+                _ => {}
+            }
+            if matches!(view, crate::runtime::legacy::View::ControlV2) {
+                return Ok(self);
+            }
+
             if let Self::Catalog(catalog) = &mut self {
                 catalog.released_v1();
             }
@@ -71,16 +85,6 @@ impl Response {
                 {
                     crate::runtime::legacy::provider(choice.provider)?;
                 }
-            }
-            match &self {
-                Self::Agents(page) => {
-                    for row in &page.agents {
-                        row.agent.require_v1(view)?;
-                    }
-                }
-                Self::Agent(reply) => reply.agent.require_v1(view)?,
-                Self::Attach(reply) => reply.agent.require_v1(view)?,
-                _ => {}
             }
             let native = match &self {
                 Self::Approval(reply) => reply.approval.native_permission.is_some(),

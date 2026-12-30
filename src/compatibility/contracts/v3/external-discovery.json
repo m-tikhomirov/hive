@@ -1,0 +1,55 @@
+[
+  {
+    "description": "List local agents and visible peers. Continue with directory_after on enrolled nodes or after on standalone nodes. Example: {\"name\":\"hive_agents\",\"arguments\":{\"limit\":50}}",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "description": "Standalone next_after sequence.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "directory_after": {
+          "description": "The previous next_directory_after ID.",
+          "maxLength": 65536,
+          "minLength": 1,
+          "type": "string"
+        },
+        "limit": {
+          "description": "Maximum rows per page.",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "node": {
+          "description": "Exact active node alias.",
+          "maxLength": 65536,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "hive_agents"
+  },
+  {
+    "description": "Inspect one local agent or the cached summary of a visible peer agent. Example: {\"name\":\"hive_status\",\"arguments\":{\"target\":\"AGENT_ID\"}}",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "description": "Exact agent ID from hive_agents.",
+          "maxLength": 65536,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "name": "hive_status"
+  }
+]

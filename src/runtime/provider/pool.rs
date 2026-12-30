@@ -75,6 +75,7 @@ pub(crate) struct Pool {
     pub(crate) usage: Arc<super::usage::Usages>,
 }
 pub(crate) struct SessionRequest<'a> {
+    pub execution: &'a str,
     pub agent: &'a str,
     pub previous_provider: Option<&'a str>,
     pub auth: &'a str,
@@ -122,6 +123,7 @@ impl Pool {
     }
     pub(crate) async fn acquire(&self, request: SessionRequest<'_>) -> Result<Session> {
         let SessionRequest {
+            execution,
             agent,
             previous_provider,
             auth,
@@ -141,9 +143,9 @@ impl Pool {
             class,
         };
         let shard = acquisition.wait().await?;
-        self.attach(shard, agent).await
+        self.attach(shard, agent, execution).await
     }
-    async fn attach(&self, shard: Arc<Shard>, agent: &str) -> Result<Session> {
+    async fn attach(&self, shard: Arc<Shard>, agent: &str, execution: &str) -> Result<Session> {
         let (tx, rx) = mpsc::channel(SESSION_QUEUE_CAPACITY);
         let (failure, failed) = watch::channel(None);
         let (ack, ready) = oneshot::channel();
@@ -161,6 +163,7 @@ impl Pool {
             &shard,
             agent,
             Route {
+                execution: execution.into(),
                 attach_cancelled: cancelled,
                 tx,
                 bytes: Arc::new(AtomicUsize::new(0)),

@@ -13,15 +13,17 @@ use crate::{
 #[derive(Clone, Copy)]
 pub(crate) enum View {
     Control,
+    ControlV2,
     Hosted,
 }
 
 impl View {
-    pub(super) fn for_caller(caller: &Caller) -> Self {
-        if caller.is_human() {
-            Self::Control
-        } else {
-            Self::Hosted
+    pub(super) fn for_caller(caller: &Caller, version: Option<u32>) -> Option<Self> {
+        match (version, caller.is_human()) {
+            (Some(1), true) => Some(Self::Control),
+            (Some(1), false) => Some(Self::Hosted),
+            (Some(2), true) => Some(Self::ControlV2),
+            _ => None,
         }
     }
     pub(crate) fn agent(
@@ -30,6 +32,13 @@ impl View {
         id: &str,
         catalog: crate::compatibility::AgentCatalog,
     ) -> Result<()> {
+        if matches!(self, Self::ControlV2) {
+            return if catalog.number() > 2 {
+                Err(crate::federation::requires_v3())
+            } else {
+                Ok(())
+            };
+        }
         self::profile(profile, id)?;
         if matches!(self, Self::Control) {
             catalog.require_v1(id)?;

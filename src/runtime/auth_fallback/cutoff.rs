@@ -98,7 +98,10 @@ impl Core {
                 "Check your messages and the login handoff in your instructions, ",
                 "if present, and continue your task. Do not reply to this message."
             ),
-            root = root,
+            root = match self.store().handoff_scope(&agent.id)? {
+                Some(scope) => scope.qualified(root, "m")?,
+                None => root.clone(),
+            },
             attempt = attempt,
         );
         if self

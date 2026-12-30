@@ -283,7 +283,7 @@ impl ShardLoop<'_> {
 
     /// Publish deltas read before the next frame, by native thread, after
     /// resyncing viewers of threads that lost deltas. Unknown threads are dropped.
-    fn publish_deltas(&mut self, before: Option<u64>) {
+    pub(super) fn publish_deltas(&mut self, before: Option<u64>) {
         let crate::runtime::provider::live_tap::Ready {
             deltas,
             gaps,
@@ -302,7 +302,8 @@ impl ShardLoop<'_> {
         }
         for crate::runtime::provider::live_tap::Delta { thread, event } in deltas {
             if let Some(agent) = self.threads.get(&thread) {
-                live.publish(agent, || Some(event));
+                let execution = self.routes.get(agent).map_or("", |r| r.execution.as_str());
+                live.publish_execution(agent, execution, || Some(event));
             }
         }
     }

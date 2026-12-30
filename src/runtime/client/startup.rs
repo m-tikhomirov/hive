@@ -32,10 +32,12 @@ impl Client<'_> {
         let version = pin.unwrap_or(crate::compatibility::CONTROL_PROTOCOL);
         let line = async_frame(stream, version, "startup-ping", &Request::Ping).await?;
         let value = envelope::parse(&line)?;
-        if pin.is_none() && protocol::legacy_refusal(&value) {
+        if pin.is_none()
+            && let Some(previous) = protocol::fallback(&value)
+        {
             // A peer already answered. A second failed connection is an error.
             let line = self
-                .async_exchange(protocol::LEGACY, "startup-ping", &Request::Ping)
+                .async_exchange(previous, "startup-ping", &Request::Ping)
                 .await?;
             return envelope::parse(&line).map(Some);
         }

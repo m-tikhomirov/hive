@@ -261,7 +261,13 @@ impl Core {
                 let preview =
                     self.store
                         .text_preview(Some(parent), None, &full, api::joins::MEMBER_BYTES)?;
-                completion_notice(&preview.text, preview.read_target.as_deref())
+                let mut target = preview.read_target;
+                if let Some(id) = target.as_deref().and_then(|s| s.strip_prefix("artifact:"))
+                    && let Some(scope) = self.store.handoff_scope(parent)?
+                {
+                    target = Some(format!("artifact:{}", scope.qualified(id, "f")?));
+                }
+                completion_notice(&preview.text, target.as_deref())
             };
             self.store
                 .enqueue(&Uuid::new_v4().to_string(), &agent.id, parent, &body)?;

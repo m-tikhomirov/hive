@@ -36,7 +36,7 @@ pub(super) struct Agent {
 impl Agent {}
 
 pub(super) fn short(id: &str) -> &str {
-    id.get(..8).unwrap_or(id)
+    crate::federation::id::agent_label(id)
 }
 
 /// Agent states, strongest first for roll-ups.

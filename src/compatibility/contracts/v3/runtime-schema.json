@@ -252,6 +252,30 @@
     "sql": "CREATE TRIGGER dh_bind_t AFTER UPDATE OF data ON agents\nWHEN EXISTS(SELECT 1 FROM dh_node)\n AND new.execution_id IS NOT NULL\n AND json_extract(new.data,'$.last_attempted_turn.execution')=new.execution_id\n AND json_extract(new.data,'$.last_attempted_turn.message') IS NOT NULL\n AND (json_extract(new.data,'$.last_attempted_turn.execution') IS NOT json_extract(old.data,'$.last_attempted_turn.execution')\n   OR json_extract(new.data,'$.last_attempted_turn.message') IS NOT json_extract(old.data,'$.last_attempted_turn.message'))\nBEGIN\n    UPDATE dh_node SET used=used+1 WHERE id=1;\n    INSERT INTO dh_ids(kind,local,issuer,serial) SELECT 't',json_array(new.id,new.execution_id,json_extract(new.data,'$.last_attempted_turn.message')),slot,used FROM dh_node;\nEND"
   },
   {
+    "name": "dh_by_agent",
+    "sql": "CREATE INDEX dh_by_agent ON dh_exports(agent,audience)"
+  },
+  {
+    "name": "dh_capture_fork",
+    "sql": "CREATE TRIGGER dh_capture_fork AFTER INSERT ON branches WHEN EXISTS(SELECT 1 FROM dh_node)\nBEGIN\n    INSERT INTO dh_fork_points(agent,serial)\n      SELECT new.agent,t.serial\n      FROM agents a JOIN dh_turn_names t ON t.native=new.source_turn\n        AND t.execution=CASE WHEN a.turn_id IS NOT NULL THEN a.execution_id\n             WHEN json_extract(a.data,'$.last_finished_turn.message') IS NOT NULL\n             THEN json_extract(a.data,'$.last_finished_turn.execution') END\n      WHERE a.id=new.source\n      UNION ALL\n      SELECT new.agent,f.serial FROM agents a JOIN dh_fork_points f ON f.agent=a.id\n      WHERE a.id=new.source AND a.turn_id IS NULL\n        AND json_extract(a.data,'$.last_finished_turn.message') IS NULL\n        AND json_extract(a.data,'$.last_finished_turn.turn')=new.source_turn;\nEND"
+  },
+  {
+    "name": "dh_directory",
+    "sql": "CREATE TABLE dh_directory(\n    owner INTEGER NOT NULL,\n    serial INTEGER NOT NULL CHECK(serial>0),\n    name TEXT,\n    role TEXT,\n    state TEXT NOT NULL,\n    PRIMARY KEY(owner,serial)\n) STRICT"
+  },
+  {
+    "name": "dh_exports",
+    "sql": "CREATE TABLE dh_exports(\n    audience INTEGER NOT NULL,\n    agent TEXT NOT NULL,\n    PRIMARY KEY(audience,agent)\n) STRICT"
+  },
+  {
+    "name": "dh_forget",
+    "sql": "CREATE TRIGGER dh_forget AFTER DELETE ON agents\nBEGIN\n    DELETE FROM dh_retained WHERE local=old.id;\nEND"
+  },
+  {
+    "name": "dh_fork_points",
+    "sql": "CREATE TABLE dh_fork_points(agent TEXT PRIMARY KEY, serial INTEGER NOT NULL) STRICT"
+  },
+  {
     "name": "dh_ids",
     "sql": "CREATE TABLE dh_ids(\n    kind TEXT NOT NULL CHECK(kind IN ('a','m','o','p','e','t','f','c')),\n    local TEXT NOT NULL,\n    issuer INTEGER NOT NULL CHECK(issuer>0),\n    serial INTEGER NOT NULL CHECK(serial>0),\n    PRIMARY KEY(kind,local),\n    UNIQUE(issuer,serial)\n) STRICT"
   },
@@ -262,6 +286,38 @@
   {
     "name": "dh_operator_only",
     "sql": "CREATE TRIGGER dh_operator_only BEFORE INSERT ON agents\nWHEN EXISTS(SELECT 1 FROM dh_node WHERE operator=1)\nBEGIN\n    SELECT RAISE(ABORT,'Operator-only node');\nEND"
+  },
+  {
+    "name": "dh_peers",
+    "sql": "CREATE TABLE dh_peers(\n    slot INTEGER PRIMARY KEY CHECK(slot>0),\n    alias TEXT NOT NULL,\n    operator INTEGER NOT NULL CHECK(operator IN (0,1)),\n    revision INTEGER NOT NULL,\n    policy INTEGER NOT NULL DEFAULT 1 CHECK(policy>0),\n    inbound_policy INTEGER NOT NULL DEFAULT 0 CHECK(inbound_policy>=0),\n    seen INTEGER,\n    connected INTEGER NOT NULL DEFAULT 0 CHECK(connected IN (0,1))\n) STRICT"
+  },
+  {
+    "name": "dh_retain",
+    "sql": "CREATE TRIGGER dh_retain AFTER INSERT ON dh_ids WHEN new.kind='a'\nBEGIN\n    INSERT INTO dh_retained VALUES(new.issuer,new.serial,new.local);\nEND"
+  },
+  {
+    "name": "dh_retained",
+    "sql": "CREATE TABLE dh_retained(\n    issuer INTEGER NOT NULL,\n    serial INTEGER NOT NULL,\n    local TEXT NOT NULL UNIQUE,\n    PRIMARY KEY(issuer,serial)\n) STRICT, WITHOUT ROWID"
+  },
+  {
+    "name": "dh_sent_turn",
+    "sql": "CREATE TRIGGER dh_sent_turn AFTER INSERT ON deliveries\nWHEN new.sender_turn IS NOT NULL AND EXISTS(SELECT 1 FROM dh_node)\nBEGIN\n    INSERT INTO dh_sent_turns(message,execution)\n        SELECT m.id,a.execution_id FROM messages m JOIN agents a ON a.id=m.sender\n        WHERE m.id=new.message_id AND a.execution_id IS NOT NULL AND a.turn_id=new.sender_turn;\nEND"
+  },
+  {
+    "name": "dh_sent_turns",
+    "sql": "CREATE TABLE dh_sent_turns(message TEXT PRIMARY KEY, execution TEXT NOT NULL) STRICT"
+  },
+  {
+    "name": "dh_turn_name",
+    "sql": "CREATE TRIGGER dh_turn_name AFTER UPDATE OF recipient_turn,execution ON deliveries\nWHEN new.recipient_turn IS NOT NULL AND new.execution IS NOT NULL AND EXISTS(SELECT 1 FROM dh_node)\nBEGIN\n    INSERT INTO dh_turn_names\n        SELECT new.execution,new.recipient_turn,b.serial\n        FROM messages m JOIN dh_ids b ON b.kind='t' AND b.local=json_array(m.recipient,new.execution,m.id)\n        WHERE m.id=new.message_id\n        ON CONFLICT(execution,native) DO UPDATE SET serial=CASE\n            WHEN dh_turn_names.serial=excluded.serial THEN excluded.serial\n            ELSE RAISE(ABORT,'Conflicting native turn binding') END;\nEND"
+  },
+  {
+    "name": "dh_turn_names",
+    "sql": "CREATE TABLE dh_turn_names(\n    execution TEXT NOT NULL,\n    native TEXT NOT NULL,\n    serial INTEGER NOT NULL,\n    PRIMARY KEY(execution,native)\n) STRICT, WITHOUT ROWID"
+  },
+  {
+    "name": "dh_unexport",
+    "sql": "CREATE TRIGGER dh_unexport AFTER DELETE ON agents\nWHEN EXISTS(SELECT 1 FROM dh_exports WHERE agent=old.id)\nBEGIN\n    DELETE FROM dh_exports WHERE agent=old.id;\nEND"
   },
   {
     "name": "event_retention",

@@ -51,6 +51,7 @@ impl Route {
         let (failure, failed) = watch::channel(None);
         RouteSetup {
             route: Self {
+                execution: "execution".into(),
                 attach_cancelled,
                 tx,
                 bytes: Arc::default(),

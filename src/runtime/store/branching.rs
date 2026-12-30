@@ -78,19 +78,32 @@ impl Queries {
     }
     // Called while the source hold excludes later native submissions. Only receipts
     // for this conversation enter the summary; queued input and other chats do not.
-    fn branch_handoff(&self, intent: &Intent) -> Result<String> {
+    fn branch_handoff(&self, intent: &Intent, child: &str) -> Result<String> {
+        let scope = self.handoff_scope(child)?;
+        let source = match &scope {
+            Some(scope) => scope.qualified(&intent.source, "a")?,
+            None => intent.source.clone(),
+        };
         let mut out = Handoff::new(format!(
             concat!(
                 "Inherited context summary from agent {}, conversation {}, through ",
                 "turn {}. Historical context only.\n",
             ),
-            intent.source, intent.source_thread, intent.source_turn
+            source, intent.source_thread, intent.source_turn
         ));
         for sql in [queries::HANDOFF_INPUTS, queries::HANDOFF_EVENTS] {
             self.sql().cached().with_rows(
                 sql,
                 params![intent.source, intent.source_thread],
-                |rows| out.rows(rows, HANDOFF_SECTION_BYTES, HANDOFF_SECTION_ROWS),
+                |rows| {
+                    out.projected(
+                        rows,
+                        HANDOFF_SECTION_BYTES,
+                        HANDOFF_SECTION_ROWS,
+                        scope.as_ref(),
+                        "event",
+                    )
+                },
             )?;
         }
         Ok(out.finish())
@@ -299,7 +312,7 @@ impl Store {
             self.fail_branch(child, BranchFailure::SourceCleanupUncertain, false)?;
             return Ok(());
         }
-        let handoff = self.branch_handoff(intent)?;
+        let handoff = self.branch_handoff(intent, &child.id)?;
         let phase = if claimed {
             BranchPhase::WaitingForSource
         } else {

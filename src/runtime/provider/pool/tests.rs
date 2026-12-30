@@ -44,7 +44,7 @@ async fn cancelled_attach_retires_empty_owner_but_keeps_its_charged_slot() {
         if peer {
             shard.occupancy().users.insert("peer".into());
         }
-        let mut future = Box::pin(pool.attach(shard.clone(), "agent"));
+        let mut future = Box::pin(pool.attach(shard.clone(), "agent", "execution"));
         let command = tokio::select! {
             _ = &mut future => panic!("Attach unexpectedly finished"),
             command = queues.normal.recv() => command,

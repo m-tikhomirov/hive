@@ -218,7 +218,7 @@ impl Controller<'_> {
             let label = status.name.clone().unwrap_or_else(|| {
                 format!(
                     "{} {}",
-                    status.id.get(..8).unwrap_or(&status.id),
+                    crate::federation::id::agent_label(&status.id),
                     status.role.as_deref().unwrap_or("agent")
                 )
             });

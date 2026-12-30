@@ -161,10 +161,16 @@ fn absent_arguments_and_required_keys_are_tool_errors() {
         super::ExternalTool::Call,
         super::ExternalTool::WaitMessage,
         super::ExternalTool::Output,
+        super::ExternalTool::Agents,
+        super::ExternalTool::Status,
     ] {
         let example: Value = serde_json::from_str(catalog::example(name)).unwrap();
         let mut absent = example.clone();
         absent.as_object_mut().unwrap().remove("arguments");
+        if catalog::required(name).is_empty() {
+            assert!(parse(absent).is_ok());
+            continue;
+        }
         let (protocol, error) = public_failure(absent);
         assert!(!protocol);
         assert_eq!(
@@ -401,6 +407,8 @@ fn defaults_and_examples_match_advertised_fields() {
         super::ExternalTool::Call,
         super::ExternalTool::WaitMessage,
         super::ExternalTool::Output,
+        super::ExternalTool::Agents,
+        super::ExternalTool::Status,
     ] {
         let mut params: Value = serde_json::from_str(catalog::example(name)).unwrap();
         params["extra"] = json!({"opaque":true});
@@ -409,6 +417,10 @@ fn defaults_and_examples_match_advertised_fields() {
         }
         let call = parse(params).ok().unwrap();
         match call.operation {
+            super::Operation::Discover(_) => assert!(matches!(
+                name,
+                super::ExternalTool::Agents | super::ExternalTool::Status
+            )),
             super::Operation::Call(args) => {
                 assert_eq!(args.mode, super::DeliveryMode::NextTurn);
                 assert!(args.attachments.is_empty());

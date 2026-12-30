@@ -733,7 +733,51 @@ agents or run provider setup, auth, discovery or diagnostic probes. Prepare the
 configuration before enrolling the operator. Each peer authenticates the other and verifies membership before
 exchanging application data. The lower slot connects to the higher slot.
 `nodes` and `federation doctor` show membership. Membership alone does not
-establish that a peer is reachable.
+establish that a peer is reachable. For each remote member, check
+`online`, `stale` and the Unix timestamp `observed_at`. A null timestamp means
+no current observation. The local slot has `local: true` and no remote status.
+
+### Find and share agents
+
+Enrollment gives every local agent a qualified ID, including private agents.
+It shares none by default. Run `lookup` on the owner to translate a saved
+local UUID. Stop the owner's daemon for `export` and start it again afterward.
+
+```sh
+hivectl federation lookup --agent 00000000-0000-4000-8000-000000000001
+hivectl federation export --agent "$AGENT_ID" --to linux-03
+hivectl federation export --agent "$AGENT_ID" --to linux-03 --withdraw
+```
+
+Each grant covers one active agent and one peer. A peer can see up to 1,024
+exports. An agent needs a federation-capable tool catalog to participate.
+Previously created agents keep their tools and stay local. A hosted agent
+sees a peer's exports only if its owner has also exported it to that peer.
+External callers see the exports addressed to their installation.
+
+```sh
+hivectl agents --node linux-03 --limit 20
+hivectl agents --node linux-03 --directory-after "$NEXT_DIRECTORY_AFTER" --limit 20
+hivectl status "$AGENT_ID"
+```
+
+On an enrolled installation, `agents` sorts the combined directory by owner
+slot and serial. Copy `next_directory_after` to `--directory-after` with the
+same filters until it is null. The directory includes node, name, role,
+state, federation capability and freshness. Remote `status` returns the
+cached summary and refuses `--instructions`. When disconnected or more than
+15 seconds old a remote listing is stale. It disappears after five minutes.
+Reconnection refreshes the whole authorized listing. Standalone listings
+and local `--parent`, `--auth` or `--stalled` searches retain their usual
+cursors. Local filters cannot be combined with directory options.
+
+Use the entire ID exactly as printed, for example
+`dh1.0723bf3207f7441582cdbb7dcf848cd4.3.a.42`. The fields identify the
+federation, issuing slot, kind and serial. A name or bare UUID cannot replace
+it. Saved local messages, approvals and artifacts that predate enrollment
+and local joins use `local.FEDERATION.SLOT.KIND.UUID` handles. Pass those
+unchanged on the owner, including any `artifact:` or `join:` prefix in a read
+target. These local handles have no meaning on another installation.
 
 Stop the affected daemon before changing its installation. To change an
 address use `hivectl federation update --authority /private/membership --slot 2
@@ -1362,6 +1406,8 @@ conversation.
 ```sh
 hivectl agents --limit 100
 hivectl agents --after 200 --limit 100
+hivectl agents --node linux-03 --limit 50
+hivectl agents --node linux-03 --directory-after AGENT_ID --limit 50
 hivectl agents --parent PARENT_ID
 hivectl agents --auth codex-main
 hivectl status AGENT_ID
@@ -2060,10 +2106,12 @@ binary, using the same state root:
 }
 ```
 
-This server exposes exactly three tools:
+The external MCP server exposes these tools.
 
 | Tool | Arguments |
 | --- | --- |
+| `hive_agents` | List visible agents. Optional `node`, `directory_after`, `after` (standalone) and `limit` (1–200). |
+| `hive_status` | Required `target` from `hive_agents`. Returns local status or a cached remote summary. |
 | `hive_call` | Required `target`, `body`, `request_id`; optional `attachments` (up to ten absolute paths), `mode` (`next-turn` or `redirect`) and `timeout` (default 45, max 600 seconds). Send and wait for that message. |
 | `hive_wait_message` | Required `message_id`; optional `timeout`. Resume the same observation without resending. |
 | `hive_output` | Required artifact `id`; optional byte `offset` (default 0), `limit` (4–65,536 bytes; default 65,536). |
@@ -3006,7 +3054,7 @@ automatically corrected or routed to a different agent.
 | `hive_complete` | Complete the caller's own task; `{"body":"Implemented and validated with ...","request_id":"done-1"}`. Refused with `join_open` while a join the caller requested is collecting before its deadline, or a join result is undelivered. |
 | `hive_terminate` | Permanently cancel a target; `{"target":"AGENT_ID","request_id":"stop-1"}`. |
 | `hive_status` | Inspect state; `{"target":"AGENT_ID"}`. |
-| `hive_agents` | List agents; `{"parent":"PARENT_ID","limit":100}`. Stalled mode uses `stalled_seconds` and object `stalled_after`. Optional `auth` filters by login; `after` continues ordinary pages. |
+| `hive_agents` | List agents; `{"parent":"PARENT_ID","limit":100}`. Stalled mode uses `stalled_seconds` and object `stalled_after`. Optional `auth` filters by login. Use `after` for ordinary pages or `node` and `directory_after` for the enrolled directory. |
 | `hive_read` | Read events; `{"target":"AGENT_ID","after":0,"limit":100}`; also reads an artifact via its `read_target`. |
 | `hive_messages` | Read mailbox history; `{"target":"AGENT_ID","limit":100}`; older pages use `before`. |
 

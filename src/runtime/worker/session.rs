@@ -15,7 +15,7 @@ use crate::runtime::provider::protocol::validate_model;
 use frames::handle;
 #[cfg(test)]
 use frames::{dispatch_tool, finish_turn};
-pub(super) use startup::{SessionInputs, execute_session, identity};
+pub(super) use startup::{SessionInputs, addressed_identity, execute_session};
 #[cfg(test)]
 mod protocol_corpus;
 mod steering;

@@ -418,9 +418,13 @@ impl ShardLoop<'_> {
     // Consume each routed frame here so its allocation is released before the next event.
     fn handle_owner_frame(&mut self, agent: String, frame_value: IncomingFrame) -> Result<()> {
         // Watched agents get a live copy; routing below is unchanged.
-        self.pool.wake.live.publish(&agent, || {
-            crate::runtime::provider::live_tap::event(&frame_value)
-        });
+        let execution = self.routes.get(&agent).map_or("", |r| r.execution.as_str());
+        self.pool
+            .wake
+            .live
+            .publish_execution(&agent, execution, || {
+                crate::runtime::provider::live_tap::event(&frame_value)
+            });
         if let Some(thread) = thread_key(&frame_value).filter(|t| self.rpc.thread_uncertain(t)) {
             self.sink_threads.insert(thread.to_owned());
             self.fail_owner(&agent, self.rpc.thread_failure(thread))?;

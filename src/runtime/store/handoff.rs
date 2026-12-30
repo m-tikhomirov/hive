@@ -1,6 +1,29 @@
 //! Build UTF-8 handoff sections with each caller's byte budget and row cutoff.
 use super::sql::Cursor;
-use crate::error::Result;
+use crate::{error::Result, runtime::distributed::Scope, sqlite::RuntimeResult as _};
+
+impl super::Queries {
+    pub(super) fn enrolled_scope(&self) -> Result<Option<Scope<'_>>> {
+        let db = self.distributed();
+        if db
+            .query_row("SELECT EXISTS(SELECT 1 FROM dh_node)", [], |r| {
+                r.get::<_, bool>(0)
+            })
+            .runtime()?
+        {
+            return Scope::read(db).map(Some);
+        }
+        Ok(None)
+    }
+    pub(in crate::runtime) fn handoff_scope(&self, agent: &str) -> Result<Option<Scope<'_>>> {
+        if let Some(scope) = self.enrolled_scope()?
+            && self.agent_catalog(agent)?.number() >= 3
+        {
+            return Ok(Some(scope));
+        }
+        Ok(None)
+    }
+}
 
 pub(super) struct Handoff(String);
 impl Handoff {
@@ -14,11 +37,17 @@ impl Handoff {
     pub fn remaining(&self, limit: usize) -> usize {
         limit - self.0.len()
     }
-    pub fn rows(
+    #[cfg(test)]
+    pub fn rows(&mut self, rows: &mut Cursor<'_>, remaining: usize, minimum: usize) -> Result<()> {
+        self.projected(rows, remaining, minimum, None, "")
+    }
+    pub fn projected(
         &mut self,
         rows: &mut Cursor<'_>,
         mut remaining: usize,
         minimum: usize,
+        scope: Option<&Scope<'_>>,
+        context: &str,
     ) -> Result<()> {
         // Decode the next row before testing the cutoff, as both callers did:
         // malformed stored context must still fail at that observation boundary.
@@ -26,6 +55,17 @@ impl Handoff {
             if remaining < minimum {
                 break;
             }
+            // The original task is opaque, even if the user's text parses as JSON.
+            let row = if let Some(scope) = scope
+                && !context.is_empty()
+            {
+                let mut fields: serde_json::Value = serde_json::from_str(&row)
+                    .map_err(|e| crate::federation::invalid().with_source(e))?;
+                scope.output(&mut fields, context)?;
+                fields.to_string()
+            } else {
+                row
+            };
             append_bounded(&mut self.0, &row, &mut remaining);
         }
         Ok(())

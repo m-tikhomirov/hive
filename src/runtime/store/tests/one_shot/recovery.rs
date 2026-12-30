@@ -271,3 +271,33 @@ fn one_shot_retains_latest_output_through_compaction_and_owns_overflow_copies() 
         assert!(!c.store().output(id, 0, 1024).unwrap().text.is_empty());
     }
 }
+
+#[test]
+fn enrolled_parent_can_read_the_truncation_target_in_its_child_notice() {
+    let tmp = crate::runtime::test_directory();
+    let mut c = core(tmp.path());
+    c.store().execute_cached("INSERT INTO dh_node VALUES(1,'11112222333344445555666677778888',2,'anchor','key',0,1,NULL,0,1000)",[]).unwrap();
+    setup(&mut c, false);
+    let text = "é".repeat(40_000);
+    c.atomic(|c| {
+        let (mut a, m) = start(c);
+        say(c, &a, &m, &text, "final_answer");
+        finish(c, &mut a, &m, ProviderTurnStatus::Completed)
+    })
+    .unwrap();
+    let body = &notices(&c)[0];
+    let target = body[body.find("artifact:dh1.").unwrap()..].trim_end_matches(']');
+    let mut read = serde_json::json!({"op":"read","target":target});
+    c.store()
+        .handoff_scope("parent")
+        .unwrap()
+        .unwrap()
+        .input(&mut read, true)
+        .unwrap();
+    let id = read["target"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("artifact:")
+        .unwrap();
+    assert!(!c.store().output(id, 0, 1024).unwrap().text.is_empty());
+}

@@ -96,6 +96,24 @@ pub(crate) enum Command {
         #[arg(long)]
         new_key: Option<PathBuf>,
     },
+    /// Share one local agent with a peer or withdraw that grant while stopped.
+    Export {
+        /// Qualified ID of a local agent from the agent directory.
+        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        agent: String,
+        /// Alias of the peer entitled to discover and contact this agent.
+        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        to: String,
+        /// Remove this export and its messaging rights.
+        #[arg(long)]
+        withdraw: bool,
+    },
+    /// Translate one historical local UUID into a qualified local agent ID.
+    Lookup {
+        /// Local agent UUID from this installation.
+        #[arg(long)]
+        agent: uuid::Uuid,
+    },
     /// Disable networking without losing local bindings.
     Pause,
     /// Resume networking on the next daemon start.

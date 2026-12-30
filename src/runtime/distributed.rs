@@ -1,0 +1,252 @@
+//! Federation-aware protocol boundary. Legacy clients retain the local namespace.
+//! Peer input never enters this path as a human or a local execution.
+use super::{
+    Shared,
+    api::{AgentsArgs, InputContext as Op, Request, RequestEnvelope},
+    caller::Caller,
+    reader::Reader,
+};
+use crate::{
+    error::Result,
+    federation::{
+        denied,
+        directory::{FRESH, TTL},
+        id::{Id, Kind},
+        invalid,
+    },
+    sqlite::RuntimeResult as _,
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
+
+mod references;
+#[cfg(test)]
+mod tests;
+pub(super) use references::identity;
+pub(super) enum Route {
+    Reply(Value),
+    Local(RequestEnvelope, bool),
+}
+impl Shared {
+    pub(super) async fn route(
+        &self,
+        caller: &Caller,
+        _request_id: &str,
+        request: RequestEnvelope,
+        reader: Option<&Reader>,
+    ) -> Result<Route> {
+        if !self.enrolled || request.control_protocol.is_some_and(|n| n < 3) {
+            if matches!(&request.request, Request::Agents(a) if !a.node.is_missing() || !a.directory_after.is_missing())
+            {
+                return Err(denied());
+            }
+            return Ok(Route::Local(request, false));
+        }
+        if matches!(
+            request.request,
+            Request::Ping
+                | Request::Shutdown
+                | Request::Usage(_)
+                | Request::Roles
+                | Request::OptionsCatalog(_)
+                | Request::AuthGroups
+                | Request::AuthAvailability(_)
+                | Request::LoginRestored(_)
+                | Request::KeySource(_)
+                | Request::VerifyAntigravity(_)
+                | Request::SandboxProbe
+                | Request::ClaudeSandboxProbe
+        ) {
+            return Ok(Route::Local(request, false));
+        }
+        if let Some(reader) = reader {
+            return reader
+                .directory(move |queries| prepare(queries, None, request))
+                .await;
+        }
+        let caller = caller.clone();
+        self.with(move |core| {
+            caller.check(core)?;
+            prepare(core.store(), caller.agent_id(), request)
+        })
+        .await
+    }
+    pub(super) async fn project(&self, mut value: Value) -> Result<Value> {
+        self.with(move |core| {
+            let scope = Scope::read(core.store().distributed())?;
+            scope.output(&mut value, "")?;
+            Ok(value)
+        })
+        .await
+    }
+}
+
+impl Reader {
+    pub(super) async fn project(&self, mut value: Value) -> Result<Value> {
+        self.directory(move |queries| {
+            Scope::read(queries.distributed())?.output(&mut value, "")?;
+            Ok(value)
+        })
+        .await
+    }
+}
+fn prepare(
+    queries: &super::store::Queries,
+    owner: Option<&str>,
+    request: RequestEnvelope,
+) -> Result<Route> {
+    if let Some(id) = owner
+        && queries.agent_catalog(id)?.number() < 3
+    {
+        super::client::admit_request(2, &request.request)?;
+        return Ok(Route::Local(request, false));
+    }
+    let scope = Scope::read(queries.distributed())?;
+    match &request.request {
+        Request::Agents(a) => {
+            if a.auth.is_missing() && a.parent.is_missing() && !a.stalled_requested() {
+                return scope.list(a, owner).map(Route::Reply);
+            }
+            if !a.node.is_missing() || !a.directory_after.is_missing() {
+                return Err(invalid());
+            }
+        }
+        Request::Status(a) => {
+            if let Some(target) = a.target.as_str()
+                && !target.starts_with('@')
+            {
+                let id = scope.parse(target, Kind::Agent)?;
+                if id.issuer != scope.slot {
+                    if !a.instructions.is_missing() && a.instructions.copied() != Some(false) {
+                        return Err(denied());
+                    }
+                    let row = scope
+                        .rows(owner, Some(id.issuer), 0, id.serial - 1, 1)?
+                        .pop()
+                        .filter(|r| r["id"] == target)
+                        .ok_or_else(denied)?;
+                    return Ok(Route::Reply(json!({"remote":true,"agent":row})));
+                }
+            }
+        }
+        _ => {}
+    }
+    let version = request.control_protocol;
+    let mut raw = request.into_raw();
+    scope.input(&mut raw, owner.is_some())?;
+    Ok(Route::Local(
+        RequestEnvelope::new(raw).with_control_protocol(version),
+        true,
+    ))
+}
+
+pub(super) struct Scope<'a> {
+    db: &'a Connection,
+    slot: i64,
+    network: String,
+}
+impl<'a> Scope<'a> {
+    pub(super) fn read(db: &'a Connection) -> Result<Self> {
+        db.query_row("SELECT federation,slot FROM dh_node WHERE id=1", [], |r| {
+            Ok(Self {
+                db,
+                slot: r.get(1)?,
+                network: r.get(0)?,
+            })
+        })
+        .runtime()
+    }
+    fn parse(&self, text: &str, kind: Kind) -> Result<Id> {
+        let id: Id = text.parse()?;
+        if id.federation != self.network || id.kind != kind {
+            return Err(invalid());
+        }
+        Ok(id)
+    }
+    fn list(&self, args: &AgentsArgs, owner: Option<&str>) -> Result<Value> {
+        use super::api::pagination::{number, rows};
+        if number(&args.after, 0, "/after").map_err(|_| invalid())? != 0 {
+            return Err(invalid());
+        }
+        let n = rows(number(&args.limit, 200, "/limit").map_err(|_| invalid())?)
+            .map_err(|_| invalid())?;
+        let limit = i64::try_from(n).map_err(|e| invalid().with_source(e))?;
+        let alias = args
+            .node
+            .optional(Op::Agents, "/node", "an enrolled node alias")?;
+        let filter = alias
+            .map(|name| {
+                self.db
+                    .query_row("SELECT slot FROM dh_peers WHERE alias=?1", [name], |r| {
+                        r.get::<_, i64>(0)
+                    })
+                    .optional()
+                    .runtime()?
+                    .ok_or_else(invalid)
+            })
+            .transpose()?;
+        let cursor = args
+            .directory_after
+            .optional(
+                Op::Agents,
+                "/directory_after",
+                "the last ID in the previous directory page",
+            )?
+            .map(|s| self.parse(s, Kind::Agent))
+            .transpose()?;
+        if let (Some(filter), Some(cursor)) = (filter, cursor.as_ref())
+            && cursor.issuer != filter
+        {
+            return Err(invalid());
+        }
+        let (slot, serial) = cursor.map_or((0, 0), |id| (id.issuer, id.serial));
+        let mut agents = self.rows(owner, filter, slot, serial, limit + 1)?;
+        let mut next = None;
+        if u64::try_from(agents.len()).map_err(|e| invalid().with_source(e))? > n {
+            agents.pop();
+            next = agents.last().map(|a| a["id"].clone());
+        }
+        Ok(json!({"agents":agents,"next_directory_after":next,"next_after":null}))
+    }
+
+    fn rows(
+        &self,
+        owner: Option<&str>,
+        filter: Option<i64>,
+        mut slot: i64,
+        serial: i64,
+        limit: i64,
+    ) -> Result<Vec<Value>> {
+        if let Some(f) = filter
+            && slot == 0
+        {
+            slot = f;
+        }
+        let now = i64::try_from(crate::state::now()).map_err(|e| invalid().with_source(e))?;
+        let mut statement=self.db.prepare_cached("
+           SELECT b.issuer,b.serial,p.alias,json_extract(a.data,'$.name'),json_extract(a.data,'$.role'),a.state,?1,1,
+                    coalesce(json_extract(a.data,'$.tool_catalog')=3,0),a.ended_at IS NOT NULL,
+                    EXISTS(SELECT 1 FROM dh_exports e WHERE e.agent=a.id)
+             FROM dh_retained b CROSS JOIN dh_ids original ON original.kind='a' AND original.local=b.local
+                AND original.issuer=b.issuer AND original.serial=b.serial
+             CROSS JOIN dh_peers p ON p.slot=b.issuer CROSS JOIN agents a ON a.id=b.local
+             WHERE b.issuer=?8 AND (?2 IS NULL OR b.issuer=?2) AND b.serial > CASE WHEN ?3=?8 THEN ?4 WHEN ?3<?8 THEN 0 ELSE 9223372036854775807 END
+           UNION ALL
+           SELECT d.owner,d.serial,p.alias,d.name,d.role,d.state,p.seen,p.connected,1,0,1
+             FROM dh_directory d JOIN dh_peers p ON p.slot=d.owner
+             WHERE p.seen BETWEEN ?1-?5 AND ?1 AND (?2 IS NULL OR p.slot=?2) AND (d.owner,d.serial)>(?3,?4)
+             AND (?6 IS NULL OR EXISTS(SELECT 1 FROM dh_exports e WHERE e.audience=p.slot AND e.agent=?6))
+           ORDER BY 1,2 LIMIT ?7").runtime()?;
+        let page=statement.query_map(params![now,filter,slot,serial,TTL,owner,limit,self.slot],|r|{
+            let issuer=r.get::<_,i64>(0)?;
+            let id=Id{federation:self.network.clone(),issuer,kind:Kind::Agent,serial:r.get(1)?};
+            let seen=r.get::<_,i64>(6)?;
+            let online=r.get::<_,bool>(7)? && now-seen<=FRESH;
+            Ok(json!({"id":id,"node":r.get::<_,String>(2)?,"name":r.get::<_,Option<String>>(3)?,
+                "role":r.get::<_,Option<String>>(4)?,"state":r.get::<_,String>(5)?,"remote":issuer!=self.slot,
+                "observed_at":seen,"online":online,"stale":!online,"federation_capable":r.get::<_,bool>(8)?,
+                "ended":r.get::<_,bool>(9)?,"exported":r.get::<_,bool>(10)?}))
+        }).runtime()?.collect::<rusqlite::Result<Vec<_>>>().runtime()?;
+        Ok(page)
+    }
+}

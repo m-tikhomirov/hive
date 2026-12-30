@@ -82,6 +82,9 @@ impl Event {
     reason = "`item_id` is the wire key shared with durable assistant_message events."
 )]
 pub(crate) struct Item {
+    // Internal only. Released clients must retain their exact live wire shape.
+    #[serde(skip)]
+    pub execution: String,
     pub seq: u64,
     /// Milliseconds since the daemon started; ordering only, not wall time.
     pub at_ms: u64,
@@ -112,6 +115,7 @@ impl Item {
         .flatten()
         .map(String::len)
         .sum::<usize>()
+            + self.execution.len()
             + ITEM_OVERHEAD_BYTES
     }
 }
@@ -227,6 +231,7 @@ fn merge(items: Vec<Item>) -> Vec<Item> {
             && item.kind.mergeable()
             && last.item_id.is_some()
             && last.item_id == item.item_id
+            && last.execution == item.execution
             && last.turn_id == item.turn_id
         {
             last.seq = item.seq;
@@ -288,7 +293,16 @@ impl LiveHub {
         self.viewers.load(Ordering::Acquire) > 0
     }
     /// Publish one observation for a watched agent; otherwise build nothing.
+    #[cfg(test)]
     pub(crate) fn publish(&self, agent: &str, event: impl FnOnce() -> Option<Event>) {
+        self.publish_execution(agent, "", event);
+    }
+    pub(crate) fn publish_execution(
+        &self,
+        agent: &str,
+        execution: &str,
+        event: impl FnOnce() -> Option<Event>,
+    ) {
         if !self.watched() {
             return;
         }
@@ -313,6 +327,7 @@ impl LiveHub {
         };
         let at_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
         channel.push(Item {
+            execution: execution.into(),
             seq: channel.next,
             at_ms,
             kind,

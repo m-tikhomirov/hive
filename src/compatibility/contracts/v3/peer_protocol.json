@@ -10,5 +10,22 @@
   },
   {
     "type": "heartbeat"
+  },
+  {
+    "type": "directory",
+    "policy": 1,
+    "sequence": 1,
+    "offset": 0,
+    "last": true,
+    "changes": [
+      {
+        "id": "dh1.00000000000000000000000000000000.1.a.7",
+        "value": {
+          "name": "reviewer",
+          "role": null,
+          "state": "idle"
+        }
+      }
+    ]
   }
 ]

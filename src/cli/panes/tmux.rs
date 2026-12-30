@@ -295,7 +295,7 @@ pub(super) fn parse_listing(text: &str, root: &str) -> Vec<Listed> {
                 // its start command identifies it without waiting for a title.
                 agent: title
                     .strip_prefix("hive:")
-                    .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+                    .filter(|id| crate::federation::id::is_agent(id))
                     .map(str::to_owned)
                     .or(started),
                 owned,
@@ -313,7 +313,7 @@ pub(super) fn attached(words: &[String]) -> Option<String> {
         .flat_map(|word| word.split_whitespace())
         .collect();
     flat.windows(2)
-        .find(|pair| pair[0] == "attach" && uuid::Uuid::parse_str(pair[1]).is_ok())
+        .find(|pair| pair[0] == "attach" && crate::federation::id::is_agent(pair[1]))
         .map(|pair| pair[1].to_owned())
 }
 

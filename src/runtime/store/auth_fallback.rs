@@ -218,23 +218,29 @@ impl Queries {
             ),
             reason = reason,
         ));
+        let scope = self.handoff_scope(agent)?;
         let queries = [
-            ("Recent output/events", queries::HANDOFF_EVENTS),
-            ("Recent inputs", queries::HANDOFF_INPUTS),
-            ("Original task", queries::HANDOFF_ORIGINAL_TASK),
-            ("Children", queries::HANDOFF_CHILDREN),
+            ("Recent output/events", queries::HANDOFF_EVENTS, "event"),
+            ("Recent inputs", queries::HANDOFF_INPUTS, "messages"),
+            ("Original task", queries::HANDOFF_ORIGINAL_TASK, ""),
+            ("Children", queries::HANDOFF_CHILDREN, "agents"),
             (
                 "Unanswered outgoing messages",
                 queries::HANDOFF_OUTGOING_MESSAGES,
+                "messages",
             ),
-            ("Pending human approval", queries::HANDOFF_PENDING_APPROVAL),
+            (
+                "Pending human approval",
+                queries::HANDOFF_PENDING_APPROVAL,
+                "approvals",
+            ),
         ];
         // Reserve a share for open state/original task; newest rows win within each share.
-        for (title, sql) in queries {
+        for (title, sql, context) in queries {
             out.section(title);
             self.sql().cached().with_rows(sql, [agent], |rows| {
                 let remaining = out.remaining(LIMIT).min(SECTION_BYTES);
-                out.rows(rows, remaining, SECTION_ROWS)
+                out.projected(rows, remaining, SECTION_ROWS, scope.as_ref(), context)
             })?;
         }
         Ok(out.finish())

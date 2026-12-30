@@ -272,7 +272,10 @@ fn rebind(
                 "the following is only a bounded summary.\n{}",
             ),
             agent.handoff.as_deref().unwrap_or_default(),
-            branch.source,
+            match core.store().handoff_scope(&agent.id)? {
+                Some(scope) => scope.qualified(&branch.source, "a")?,
+                None => branch.source.clone(),
+            },
             branch.source_turn,
             branch.source_handoff.as_deref().unwrap_or_default()
         ));

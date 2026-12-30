@@ -20,6 +20,29 @@ impl Hub {
         id: String,
         args: RequestEnvelope,
     ) -> Result<Response> {
+        use crate::runtime::distributed::Route;
+        if !matches!(caller, Caller::Agent { .. }) {
+            return self.dispatch_local(caller, id, args).await;
+        }
+        match self.route(&caller, &id, args, None).await? {
+            Route::Reply(value) => Ok(Response::Recorded(value)),
+            Route::Local(args, project) => {
+                let reply = self.dispatch_local(caller, id, args).await?;
+                if !project {
+                    return Ok(reply);
+                }
+                self.project(reply.into_value())
+                    .await
+                    .map(Response::Recorded)
+            }
+        }
+    }
+    pub(in crate::runtime) async fn dispatch_local(
+        &self,
+        caller: Caller,
+        id: String,
+        args: RequestEnvelope,
+    ) -> Result<Response> {
         #[cfg(not(feature = "comb"))]
         let acceptance = matches!(
             &args.request,

@@ -273,7 +273,14 @@ impl Core {
                 self.verification.as_ref(),
                 &self.config,
             )?
-            .for_v1(legacy.then(|| super::legacy::View::for_caller(caller)))?;
+            .for_view(super::legacy::View::for_caller(
+                caller,
+                if legacy {
+                    Some(1)
+                } else {
+                    envelope.control_protocol
+                },
+            ))?;
             if legacy {
                 super::legacy::page(&self.store, &reply)?;
             }

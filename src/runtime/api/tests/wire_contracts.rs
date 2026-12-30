@@ -91,9 +91,9 @@ fn antigravity_requires_v2_for_explicit_and_resolved_selections() {
 #[test]
 fn tool_schemas_match_current_contract() {
     let path = if cfg!(feature = "comb") {
-        "v2/tool_schemas.json"
+        "v3/tool_schemas.json"
     } else {
-        "v2/tool_schemas_core.json"
+        "v3/tool_schemas_core.json"
     };
     crate::compatibility::contract(path, tools());
 }
@@ -202,5 +202,32 @@ fn tool_validation_accepts_current_per_operation_inputs() {
         ),
     ] {
         validate_tool(name, &args).unwrap();
+    }
+}
+
+#[test]
+fn protocol_two_cannot_expose_a_newer_catalog_through_status_or_a_mixed_list() {
+    use crate::runtime::{core::preflight::Facts, hub::Caller};
+    let tmp = crate::runtime::test_directory();
+    let mut core = core(tmp.path());
+    let mut old = agent("old");
+    old.tool_catalog = crate::compatibility::AgentCatalog::V2;
+    core.store().save(&old).unwrap();
+    core.store().save(&agent("new")).unwrap();
+    let mut read = |raw| {
+        core.dispatch(
+            &Caller::Human,
+            "read",
+            &RequestEnvelope::new(raw).with_control_protocol(Some(2)),
+            &Facts::default(),
+        )
+        .map(crate::api::value)
+    };
+    assert!(read(json!({"op":"status","target":"old"})).is_ok());
+    for raw in [
+        json!({"op":"status","target":"new"}),
+        json!({"op":"agents"}),
+    ] {
+        assert_eq!(read(raw).unwrap_err().code(), "incompatible_protocol");
     }
 }

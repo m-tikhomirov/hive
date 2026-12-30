@@ -95,7 +95,7 @@ pub struct Intent {
     pub error: Option<String>,
 }
 impl Intent {
-    pub(super) fn initial_body(&self, child: &str, body: &str) -> String {
+    pub(super) fn initial_body(&self, child: &str, source: &str, body: &str) -> String {
         format!(
             concat!(
                 "Hive branch identity: You are agent {child}, a new conversation ",
@@ -105,7 +105,7 @@ impl Intent {
                 "new task explicitly requests them. Use your new identity for all ",
                 "Hive coordination.\n\nNew task:\n{body}",
             ),
-            self.source,
+            source,
             self.source_turn,
             child = child,
             body = body

@@ -127,7 +127,44 @@ impl Definition {
 }
 
 pub(super) fn catalog() -> Vec<Definition> {
-    vec![call(), wait_message(), output()]
+    vec![
+        call(),
+        wait_message(),
+        output(),
+        Definition::new(
+            "hive_agents",
+            "List local agents and visible peers. Continue with directory_after on enrolled nodes or after on standalone nodes.",
+            required(ExternalTool::Agents),
+            [
+                (
+                    "node",
+                    Property::string(65536).described("Exact active node alias."),
+                ),
+                (
+                    "directory_after",
+                    Property::string(65536).described("The previous next_directory_after ID."),
+                ),
+                (
+                    "after",
+                    Property::integer(0, None, None).described("Standalone next_after sequence."),
+                ),
+                (
+                    "limit",
+                    Property::integer(1, Some(crate::limits::MAX_PAGE_ROWS), None)
+                        .described("Maximum rows per page."),
+                ),
+            ],
+        ),
+        Definition::new(
+            "hive_status",
+            "Inspect one local agent or the cached summary of a visible peer agent.",
+            required(ExternalTool::Status),
+            [(
+                "target",
+                Property::string(65536).described("Exact agent ID from hive_agents."),
+            )],
+        ),
+    ]
 }
 
 fn call() -> Definition {
@@ -245,6 +282,8 @@ pub(super) fn required(name: ExternalTool) -> &'static [&'static str] {
         ExternalTool::Call => &["target", "body", "request_id"],
         ExternalTool::WaitMessage => &["message_id"],
         ExternalTool::Output => &["id"],
+        ExternalTool::Agents => &[],
+        ExternalTool::Status => &["target"],
         ExternalTool::Other => &[],
     }
 }
@@ -253,11 +292,15 @@ pub(super) fn optional(name: ExternalTool) -> &'static [&'static str] {
         ExternalTool::Call => &["attachments", "mode", "timeout"],
         ExternalTool::WaitMessage => &["timeout"],
         ExternalTool::Output => &["offset", "limit"],
+        ExternalTool::Agents => &["node", "directory_after", "after", "limit"],
+        ExternalTool::Status => &[],
         ExternalTool::Other => &[],
     }
 }
 pub(super) fn example(name: ExternalTool) -> &'static str {
     match name {
+        ExternalTool::Agents => r#"{"name":"hive_agents","arguments":{"limit":50}}"#,
+        ExternalTool::Status => r#"{"name":"hive_status","arguments":{"target":"AGENT_ID"}}"#,
         ExternalTool::WaitMessage => {
             r#"{"name":"hive_wait_message","arguments":{"message_id":"MESSAGE_ID","timeout":45}}"#
         }
@@ -273,12 +316,15 @@ pub(super) fn example(name: ExternalTool) -> &'static str {
 }
 pub(super) fn expected(key: &str) -> &'static str {
     match key {
-        "target" | "body" | "message_id" => "a string within 1..65536 UTF-8 bytes",
+        "target" | "body" | "message_id" | "node" | "directory_after" => {
+            "a string within 1..65536 UTF-8 bytes"
+        }
         "request_id" => "1..128 UTF-8 bytes without control characters",
         "attachments" => "an array of up to 10 absolute path strings",
         "mode" => "next-turn or redirect",
         "timeout" => "an integer from 1 to 600 seconds",
         "id" => "a UUID string",
+        "after" => "a nonnegative sequence",
         "offset" => "an integer from 0 to 18446744073709551615 bytes",
         "limit" => "an integer from 4 to 65536 bytes",
         _ => "an advertised argument",

@@ -1,5 +1,6 @@
 //! TLS 1.3 peer streams. The authenticated certificate and the signed slot
 //! must agree before either side can deliver an application frame.
+use super::directory;
 use super::{
     Error, Result,
     authority::{Member, Roster},
@@ -7,6 +8,7 @@ use super::{
     enrollment::Key,
     invalid,
 };
+use crate::runtime::Shared;
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{
@@ -210,8 +212,9 @@ impl Mesh {
         socket: TcpStream,
         outbound: Option<i64>,
         mut delay: Option<&mut u64>,
+        hub: &Shared,
     ) -> Result<()> {
-        let (mut stream, peer) = timeout(HANDSHAKE, self.handshake(socket, outbound))
+        let (stream, peer) = timeout(HANDSHAKE, self.handshake(socket, outbound))
             .await
             .map_err(|e| invalid().with_source(e))??;
         let i = usize::try_from(peer - 1).map_err(|e| invalid().with_source(e))?;
@@ -221,33 +224,75 @@ impl Mesh {
             .ok_or_else(invalid)?
             .try_acquire()
             .map_err(|e| denied().with_source(e))?;
-        loop {
-            timeout(Duration::from_secs(15), async {
-                send(&mut stream, &Frame::Heartbeat).await?;
-                let Frame::Heartbeat = receive(&mut stream, MAX_FRAME).await?;
-                Ok::<(), Error>(())
-            })
-            .await
-            .map_err(|e| invalid().with_source(e))??;
-            if let Some(delay) = delay.take() {
-                *delay = 250;
+        let (mut read, mut write) = tokio::io::split(stream);
+        let mut outbound = directory::Publisher::default();
+        let mut inbound = directory::Receiver::default();
+        let mut refresh = tokio::time::Instant::now();
+        let result = async {
+            loop {
+                let (policy, visible) = hub.export_projection(peer).await?;
+                let pages =
+                    outbound.pages(&self.roster.federation, self.me.slot, policy, visible)?;
+                // An authenticated revocation becomes effective even if the
+                // other direction fails to send its own concurrent snapshot.
+                let (sent, received) = tokio::join!(
+                    timeout(Duration::from_secs(15), async {
+                        for page in pages {
+                            send(&mut write, &Frame::Directory(page)).await?;
+                        }
+                        Ok::<_, Error>(())
+                    }),
+                    timeout(Duration::from_secs(15), async {
+                        loop {
+                            let Frame::Directory(page) = receive(&mut read, MAX_FRAME).await?
+                            else {
+                                return Err(denied());
+                            };
+                            let policy = page.snapshot_start();
+                            let cut = inbound.accept(&self.roster.federation, peer, page)?;
+                            if let Some(cut) = cut {
+                                if cut.changed() || refresh <= tokio::time::Instant::now() {
+                                    hub.apply_directory(peer, cut).await?;
+                                    refresh = tokio::time::Instant::now() + Duration::from_secs(5);
+                                }
+                                return Ok(());
+                            }
+                            if let Some(policy) = policy {
+                                hub.begin_snapshot(peer, policy).await?;
+                            }
+                        }
+                    })
+                );
+                received.map_err(|e| invalid().with_source(e))??;
+                sent.map_err(|e| invalid().with_source(e))??;
+                if let Some(delay) = delay.take() {
+                    *delay = 250;
+                }
+                sleep(Duration::from_secs(1)).await;
             }
-            sleep(Duration::from_secs(3)).await;
         }
+        .await;
+        // Release the connection permit only after publishing disconnection.
+        hub.disconnect_peer(peer).await?;
+        result
     }
-    async fn dial(&self, m: &Member) {
+    async fn dial(&self, m: &Member, hub: &Shared) {
         let mut delay = 250;
         loop {
             let result = timeout(HANDSHAKE, TcpStream::connect(m.address)).await;
             if let Ok(Ok(socket)) = result {
-                observe(self.link(socket, Some(m.slot), Some(&mut delay)).await);
+                observe(self.link(socket, Some(m.slot), Some(&mut delay), hub).await);
             }
             let jitter = u64::from(uuid::Uuid::new_v4().as_bytes()[0]);
             sleep(Duration::from_millis(delay + jitter)).await;
             delay = (delay * 2).min(15000);
         }
     }
-    pub(crate) async fn serve(self: Arc<Self>, shutdown: Arc<AtomicBool>) -> Result<()> {
+    pub(crate) async fn serve(
+        self: Arc<Self>,
+        shutdown: Arc<AtomicBool>,
+        hub: Option<Shared>,
+    ) -> Result<()> {
         let mut peers = JoinSet::new();
         for m in self
             .roster
@@ -257,8 +302,9 @@ impl Mesh {
             .cloned()
         {
             let mesh = self.clone();
+            let hub = hub.clone().ok_or_else(invalid)?;
             peers.spawn(async move {
-                mesh.dial(&m).await;
+                mesh.dial(&m, &hub).await;
             });
         }
         let mut listener = None;
@@ -284,8 +330,9 @@ impl Mesh {
                         Ok((socket,_))=>{
                             delay=250;
                             let mesh=self.clone();
+                            let Some(hub)=hub.clone() else {continue;};
                             peers.spawn(async move{
-                                observe(mesh.link(socket,None,None).await);
+                                observe(mesh.link(socket,None,None,&hub).await);
                             });
                         }
                         Err(e)=>{
@@ -333,8 +380,12 @@ fn damaged_transport(e: tokio::task::JoinError) -> Error {
 #[serde(deny_unknown_fields, tag = "type", rename_all = "snake_case")]
 enum Frame {
     Heartbeat,
+    Directory(directory::Page),
 }
-async fn send(stream: &mut Stream, value: &impl Serialize) -> Result<()> {
+async fn send(
+    stream: &mut (impl tokio::io::AsyncWrite + Unpin),
+    value: &impl Serialize,
+) -> Result<()> {
     let bytes = encode(value)?;
     if bytes.len() > MAX_FRAME {
         return Err(invalid());
@@ -347,7 +398,10 @@ async fn send(stream: &mut Stream, value: &impl Serialize) -> Result<()> {
         .map_err(Error::state_io_from)?;
     stream.flush().await.map_err(Error::state_io_from)
 }
-async fn receive<T: serde::de::DeserializeOwned>(stream: &mut Stream, limit: usize) -> Result<T> {
+async fn receive<T: serde::de::DeserializeOwned>(
+    stream: &mut (impl tokio::io::AsyncRead + Unpin),
+    limit: usize,
+) -> Result<T> {
     let n = usize::try_from(stream.read_u32().await.map_err(Error::state_io_from)?)
         .map_err(|e| invalid().with_source(e))?;
     if n == 0 || n > limit {
@@ -373,5 +427,26 @@ fn peer_protocol_contract() {
         peer: "2".into(),
         nonce: uuid::Uuid::nil().to_string(),
     };
-    crate::compatibility::contract("v3/peer_protocol.json", &(v, Frame::Heartbeat));
+    let page = directory::Publisher::default()
+        .pages(
+            &v.federation,
+            1,
+            1,
+            [(
+                7,
+                directory::Summary {
+                    name: Some("reviewer".into()),
+                    role: None,
+                    state: "idle".into(),
+                },
+            )]
+            .into(),
+        )
+        .unwrap()
+        .pop()
+        .unwrap();
+    crate::compatibility::contract(
+        "v3/peer_protocol.json",
+        &(v, Frame::Heartbeat, Frame::Directory(page)),
+    );
 }

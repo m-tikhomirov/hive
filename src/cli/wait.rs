@@ -31,6 +31,11 @@ impl Waiter<'_> {
             if reply.has_error() {
                 return wait_error(response, &request);
             }
+            if response["remote"] == true {
+                return Err(Error::invalid_request(
+                    "Agent waits are local. For a remote call, wait by message ID.",
+                ));
+            }
             let agent = reply.agent()?;
             if self.until == WaitUntil::TurnFinished
                 && let Some(result) = self.poll_events(agent.raw())?

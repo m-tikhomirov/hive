@@ -8,13 +8,16 @@ pub fn check() -> Vec<String> {
         (
             "Hosted agent tools",
             vec![
-                include_str!("../../../src/runtime/api/tool_schemas.json"),
-                include_str!("../../../src/runtime/api/tool_schemas_core.json"),
+                include_str!("../../../src/compatibility/contracts/v3/tool_schemas.json"),
+                include_str!("../../../src/compatibility/contracts/v3/tool_schemas_core.json"),
             ],
         ),
         (
             "Use from an outside MCP client",
-            vec![include_str!("../../../src/external_mcp/tool_schemas.json")],
+            vec![
+                include_str!("../../../src/external_mcp/tool_schemas.json"),
+                include_str!("../../../src/compatibility/contracts/v3/external-discovery.json"),
+            ],
         ),
     ] {
         let text = markdown::section(GUIDES[0].text, heading);

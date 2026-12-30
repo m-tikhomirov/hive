@@ -288,6 +288,26 @@ impl Store {
             // Large output JSON is only decoded when publishing an actual joined input.
             let mut snapshot = self.join_snapshot(id)?;
             snapshot.state = event.state;
+            if let Some(scope) = self.handoff_scope(&requester)? {
+                snapshot.join_id = scope.qualified(&snapshot.join_id, "j")?;
+                for member in &mut snapshot.members {
+                    member.message_id = scope.qualified(&member.message_id, "m")?;
+                    member.target = scope.qualified(&member.target, "a")?;
+                    for output in [&mut member.output, &mut member.task_completed]
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let Some(id) = output
+                            .read_target
+                            .as_deref()
+                            .and_then(|s| s.strip_prefix("artifact:"))
+                        {
+                            output.read_target =
+                                Some(format!("artifact:{}", scope.qualified(id, "f")?));
+                        }
+                    }
+                }
+            }
             let body = render(&snapshot);
             let message = uuid::Uuid::new_v4().to_string();
             self.enqueue(&message, &format!("join:{id}"), &requester, &body)?;

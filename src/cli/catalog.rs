@@ -22,6 +22,16 @@ pub(super) const COMMANDS: &[(&str, &[&str])] = &[
     ("service status", &["hivectl service status"]),
     ("service uninstall", &["hivectl service uninstall"]),
     ("nodes", &["hivectl nodes"]),
+    (
+        "federation lookup",
+        &["hivectl federation lookup --agent 00000000-0000-4000-8000-000000000001"],
+    ),
+    (
+        "federation export",
+        &[
+            "hivectl federation export --agent dh1.0723bf3207f7441582cdbb7dcf848cd4.3.a.42 --to master",
+        ],
+    ),
     ("federation", &["hivectl federation doctor"]),
     (
         "federation init",

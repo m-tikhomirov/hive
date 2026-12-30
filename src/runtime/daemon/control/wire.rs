@@ -25,6 +25,35 @@ pub(super) struct Output {
     metadata: api::ControlReply,
 }
 impl Output {
+    pub(super) async fn project(self, reader: &crate::runtime::reader::Reader) -> Result<Self> {
+        if let Payload::Live(mut page) = self.payload {
+            if page.items.iter().any(|item| item.turn_id.is_some()) {
+                page = reader
+                    .directory(move |queries| {
+                        let scope =
+                            crate::runtime::distributed::Scope::read(queries.distributed())?;
+                        for item in &mut page.items {
+                            if let Some(native) = item.turn_id.take() {
+                                // A preview may beat the durable turn-start binding. The
+                                // viewer closes unattributed live entries on turn finish.
+                                item.turn_id = scope.turn(&item.execution, &native)?;
+                            }
+                        }
+                        Ok(page)
+                    })
+                    .await?;
+            }
+            return Ok(Self::core(
+                api::Response::Recorded(api::value(page)),
+                self.metadata,
+            ));
+        }
+        let value = reader.project(encode(Ok(self), None)).await?;
+        Ok(Self::core(
+            api::Response::Recorded(value),
+            api::ControlReply::default(),
+        ))
+    }
     pub(super) fn plain(payload: impl Into<Payload>) -> Self {
         Self {
             payload: payload.into(),

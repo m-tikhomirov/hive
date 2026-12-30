@@ -211,7 +211,7 @@ pub(super) fn parse_panes(json: &str) -> Result<Vec<Pane>, InvalidListing> {
             let agent = pane
                 .title
                 .and_then(|title| title.strip_prefix("hive:"))
-                .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+                .filter(|id| crate::federation::id::is_agent(id))
                 .map(str::to_owned)
                 .or_else(|| attached(pane.terminal_command?))?;
             Some(Pane {
@@ -241,7 +241,7 @@ fn attached(command: &str) -> Option<String> {
     words.find(|word| *word == "attach")?;
     words
         .next()
-        .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+        .filter(|id| crate::federation::id::is_agent(id))
         .map(str::to_owned)
 }
 

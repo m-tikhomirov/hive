@@ -222,3 +222,46 @@ fn attach(
         .unwrap();
     rx
 }
+
+#[tokio::test]
+async fn draining_owner_still_delivers_previews_and_completion_after_route_removal() {
+    use crate::runtime::{
+        live::{Event, Kind},
+        provider::live_tap::Delta,
+    };
+    let fixture = RuntimeFixture::new();
+    let mut rpc = RpcHarness::active(crate::launch::test_cache().unwrap());
+    let completed = rpc
+        .ingest(
+            &json!({"method":"turn/completed","params":{"threadId":"thread",
+                "turn":{"id":"turn","status":"completed"}}}),
+        )
+        .unwrap();
+    let live = &fixture.hub.wake.live;
+    let (cursor, _) = live.open("agent").unwrap();
+    with_driver(&fixture, &mut rpc, |driver, _| {
+        driver.routes.remove("agent");
+        driver.rpc.deltas.push(
+            1,
+            Delta {
+                thread: "thread".into(),
+                event: Event {
+                    turn_id: Some("turn".into()),
+                    item_id: Some("last".into()),
+                    text: Some("tail".into()),
+                    ..Event::new(Kind::Text)
+                },
+            },
+        );
+        driver.publish_deltas(None);
+        route(driver, IncomingFrame::parse(completed)).unwrap();
+    });
+    let page = live
+        .next("agent", cursor, std::time::Duration::ZERO, 10)
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.items[0].text.as_deref(), Some("tail"));
+    assert_eq!(page.items[1].kind, Kind::TurnCompleted);
+    assert!(page.items.iter().all(|item| item.execution.is_empty()));
+}

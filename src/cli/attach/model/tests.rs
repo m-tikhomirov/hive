@@ -445,3 +445,23 @@ fn a_child_spawn_notice_names_the_child_when_it_has_a_name() {
         ]
     );
 }
+
+#[test]
+fn enrolled_turn_closes_early_and_addressed_previews() {
+    let mut model = Model::from_snapshot(&snapshot("codex", &[]));
+    let first = "dh1.11112222333344445555666677778888.1.t.12";
+    let second = "dh1.11112222333344445555666677778888.1.t.13";
+    model.apply_live(&[
+        json!({"kind":"reasoning","text":"early","item_id":"i"}),
+        json!({"kind":"tool_started","turn_id":first,"item_id":"c","text":"pwd"}),
+        json!({"kind":"reasoning","turn_id":second,"item_id":"d","text":"next"}),
+    ]);
+    for (seq, turn, streaming) in [(1, first, true), (2, second, false)] {
+        model.apply_page(&page(&[event(
+            seq,
+            "turn_finished",
+            json!({"turn_id":turn,"status":"completed"}),
+        )]));
+        assert_eq!(model.streaming, streaming);
+    }
+}

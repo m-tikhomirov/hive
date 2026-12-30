@@ -199,24 +199,35 @@ impl ToolDefinition {
 }
 
 static TOOLS: LazyLock<ToolCatalog> = LazyLock::new(build_tools);
+static RELEASED_V2: LazyLock<ToolCatalog> = LazyLock::new(|| {
+    #[cfg(feature = "comb")]
+    let bytes = include_str!("../../compatibility/contracts/v2/tool_schemas.json");
+    #[cfg(not(feature = "comb"))]
+    let bytes = include_str!("../../compatibility/contracts/v2/tool_schemas_core.json");
+    shipped(bytes)
+});
 static RELEASED_V1: LazyLock<ToolCatalog> = LazyLock::new(released_v1);
 
 fn catalog_for(version: AgentCatalog) -> &'static ToolCatalog {
     match version {
         AgentCatalog::V1 => &RELEASED_V1,
-        AgentCatalog::V2 => &TOOLS,
+        AgentCatalog::V2 => &RELEASED_V2,
+        AgentCatalog::V3 => &TOOLS,
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "The shipped version 1 catalog is pinned and contract-tested."
-)]
 fn released_v1() -> ToolCatalog {
     #[cfg(feature = "comb")]
     let bytes = include_str!("tool_schemas.json");
     #[cfg(not(feature = "comb"))]
     let bytes = include_str!("tool_schemas_core.json");
+    shipped(bytes)
+}
+#[expect(
+    clippy::expect_used,
+    reason = "Released catalogs are pinned and contract-tested."
+)]
+fn shipped(bytes: &str) -> ToolCatalog {
     let raw: Value = serde_json::from_str(bytes).expect("released tool catalog JSON");
     let arguments = raw
         .as_array()

@@ -123,7 +123,8 @@
     "Requested event history was compacted."
   ],
   "incompatible_protocol": [
-    "HIVE_CONTROL_PROTOCOL must select a supported Hive control protocol (1 or 2).",
+    "This agent or directory operation requires Hive control protocol 3.",
+    "HIVE_CONTROL_PROTOCOL must select a supported Hive control protocol (1, 2 or 3).",
     "Native provider permissions require Hive control protocol 2.",
     "Unsupported control protocol; this build supports protocol 1.",
     "Antigravity requires Hive control protocol and agent catalog 2.",
@@ -189,6 +190,7 @@
   ],
   "invalid_request": [
     "Distributed Hive operation is not permitted by this node.",
+    "Agent waits are local. For a remote call, wait by message ID.",
     "Invalid Distributed Hive identity, membership or operation.",
     "A bounded model and effort are required.",
     "A metadata namespace permits exactly one native probe.",

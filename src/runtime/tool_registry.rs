@@ -93,7 +93,7 @@ fn core_native_catalog_omits_comb_even_with_a_saved_binding() {
 fn saved_catalog_is_required_and_unsupported_catalogs_are_not_rebound() {
     let agent = crate::runtime::test_support::AgentBuilder::new("catalog").build();
     let original = serde_json::to_value(&agent).unwrap();
-    assert_eq!(original["tool_catalog"], 2);
+    assert_eq!(original["tool_catalog"], 3);
     let mut legacy = original.clone();
     legacy["tool_catalog"] = serde_json::json!(1);
     let legacy: crate::runtime::domain::Agent = serde_json::from_value(legacy).unwrap();
@@ -103,11 +103,15 @@ fn saved_catalog_is_required_and_unsupported_catalogs_are_not_rebound() {
     );
     crate::compatibility::contract(
         "v2/agent-catalog.json",
+        &serde_json::json!({"tool_catalog": crate::compatibility::AgentCatalog::V2}),
+    );
+    crate::compatibility::contract(
+        "v3/agent-catalog.json",
         &serde_json::json!({"tool_catalog": agent.tool_catalog}),
     );
     for replacement in [
         None,
-        Some(serde_json::json!(3)),
+        Some(serde_json::json!(4)),
         Some(serde_json::json!(null)),
     ] {
         let mut raw = original.clone();

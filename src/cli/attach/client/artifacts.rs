@@ -34,7 +34,10 @@ pub(super) fn expand(
             continue;
         }
         let reference = &projected.data.artifact;
-        let Some(id) = reference.id.filter(|id| uuid::Uuid::parse_str(id).is_ok()) else {
+        let Some(id) = reference
+            .id
+            .filter(|id| crate::federation::id::artifact(id).is_ok())
+        else {
             continue;
         };
         let Some(bytes) = reference

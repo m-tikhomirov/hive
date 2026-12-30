@@ -197,7 +197,7 @@ impl History {
 }
 
 fn short(id: &str) -> &str {
-    id.get(..8).unwrap_or(id)
+    crate::federation::id::agent_label(id)
 }
 
 /// Run one reconciliation pass.

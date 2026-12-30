@@ -395,6 +395,31 @@ impl ClientRequest<'_> {
         args: RequestEnvelope,
         cleanup_request_id: Option<&str>,
     ) -> Result<wire::Output> {
+        use crate::runtime::distributed::Route;
+        match self
+            .shared
+            .route(&hub::Caller::Human, &id, args, Some(self.reader))
+            .await?
+        {
+            Route::Reply(value) => Ok(wire::Output::core(
+                api::Response::Recorded(value),
+                api::ControlReply::default(),
+            )),
+            Route::Local(args, project) => {
+                let response = self.execute_local(id, args, cleanup_request_id).await?;
+                if project {
+                    return response.project(self.reader).await;
+                }
+                Ok(response)
+            }
+        }
+    }
+    async fn execute_local(
+        &self,
+        id: String,
+        args: RequestEnvelope,
+        cleanup_request_id: Option<&str>,
+    ) -> Result<wire::Output> {
         let Self {
             shared,
             reader,
@@ -509,7 +534,7 @@ impl ClientRequest<'_> {
             reader.request(&hub::Caller::Human, args).await?
         } else {
             shared
-                .dispatch(hub::Caller::Human, id, args)
+                .dispatch_local(hub::Caller::Human, id, args)
                 .await
                 .map(|value| crate::runtime::reader::Reply { value })?
         };

@@ -74,7 +74,7 @@ pub(super) struct Attach {
 /// The terminal title for a view a pane controller opened: only for an agent
 /// ID, never for free text.
 fn title(enabled: bool, target: &str) -> Option<String> {
-    (enabled && uuid::Uuid::parse_str(target).is_ok()).then(|| format!("hive:{target}"))
+    (enabled && crate::federation::id::is_agent(target)).then(|| format!("hive:{target}"))
 }
 
 pub(super) fn run(cli: &Cli, args: &Attach) -> i32 {

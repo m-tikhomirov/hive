@@ -96,7 +96,7 @@ impl Terminal {
     fn agent(&self) -> Option<&str> {
         self.name
             .strip_prefix("hive:")
-            .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+            .filter(|id| crate::federation::id::is_agent(id))
     }
 }
 

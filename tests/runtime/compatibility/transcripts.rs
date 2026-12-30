@@ -9,7 +9,7 @@ fn synthetic_release_control_transcript_refuses_skew_before_dispatch() {
     let fixture: Value =
         serde_json::from_str(include_str!("../../../compat/synthetic-0/transcripts.json")).unwrap();
     let current: Value = serde_json::from_str(include_str!(
-        "../../../src/compatibility/contracts/v2/transcripts.json"
+        "../../../src/compatibility/contracts/v3/transcripts.json"
     ))
     .unwrap();
     let mut f = Harness::new();

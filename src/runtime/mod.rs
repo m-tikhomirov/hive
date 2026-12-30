@@ -15,6 +15,7 @@ mod comb;
 mod control_frame;
 mod core;
 mod daemon;
+mod distributed;
 pub(crate) mod domain;
 pub(crate) mod features;
 mod hub;
@@ -56,7 +57,7 @@ pub(crate) use store::{check_existing_format, decode_agent};
 use client::invalid_request;
 pub use client::{client, response, socket_path};
 pub(crate) use daemon::{maintenance_lock, purge_lock};
-use hub::Hub as Shared;
+pub(crate) use hub::Hub as Shared;
 pub(super) use models::ModelDiscovery;
 pub(crate) use models::models;
 #[cfg(test)]

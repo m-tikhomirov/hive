@@ -14,6 +14,17 @@ pub(super) fn remote_response(
     let ok = !reply.has_error();
     if ok {
         match &request {
+            Request::Status(args)
+                if value.get("remote") == Some(&serde_json::Value::Bool(true)) =>
+            {
+                if value["agent"]["id"].as_str().is_none_or(|id| {
+                    args.target.as_str() != Some(id)
+                        || value["agent"]["remote"] != true
+                        || !crate::federation::id::qualified(id, crate::federation::id::Kind::Agent)
+                }) {
+                    return Err(runtime::client::envelope::invalid());
+                }
+            }
             Request::Status(_) => {
                 reply.agent()?;
             }

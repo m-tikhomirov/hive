@@ -12,6 +12,15 @@ use std::{
 };
 pub(crate) mod envelope;
 mod protocol;
+
+pub(in crate::runtime) fn admit_request(version: u32, request: &api::Request) -> Result<()> {
+    if version < 3
+        && matches!(request,api::Request::Agents(a) if !a.node.is_missing() || !a.directory_after.is_missing())
+    {
+        return Err(crate::federation::requires_v3());
+    }
+    Ok(())
+}
 mod startup;
 use crate::compatibility::CONTROL_PROTOCOL;
 
@@ -59,14 +68,16 @@ impl<'a> Client<'a> {
     /// validation to their operation-specific response reader.
     pub fn request(&self, id: &str, args: impl Serialize) -> Result<Value> {
         let raw = api::value(args);
+        let request = serde::Deserialize::deserialize(&raw).unwrap_or(api::Request::Invalid);
         if let Some(version) = protocol::pinned()? {
+            admit_request(version, &request)?;
             return self.exchange(version, id, &raw);
         }
-        let request = serde::Deserialize::deserialize(&raw).unwrap_or(api::Request::Invalid);
         if protocol::read_only(&request) {
             let reply = self.exchange(CONTROL_PROTOCOL, id, &raw)?;
-            if protocol::legacy_refusal(&reply) {
-                return self.exchange(protocol::LEGACY, id, &raw);
+            if let Some(previous) = protocol::fallback(&reply) {
+                admit_request(previous, &request)?;
+                return self.exchange(previous, id, &raw);
             }
             return Ok(reply);
         }
@@ -79,8 +90,8 @@ impl<'a> Client<'a> {
     fn negotiate(&self) -> Result<protocol::Selection> {
         let mut version = CONTROL_PROTOCOL;
         let mut reply = self.exchange(version, protocol::PROBE_ID, api::Request::Ping)?;
-        if protocol::legacy_refusal(&reply) {
-            version = protocol::LEGACY;
+        if let Some(previous) = protocol::fallback(&reply) {
+            version = previous;
             reply = self.exchange(version, protocol::PROBE_ID, api::Request::Ping)?;
         }
         protocol::selected(reply, version)
@@ -151,8 +162,8 @@ impl<'a> Client<'a> {
                     .async_exchange(version, protocol::PROBE_ID, &ping)
                     .await?;
                 let mut reply = envelope::parse(&line)?;
-                if protocol::legacy_refusal(&reply) {
-                    version = protocol::LEGACY;
+                if let Some(previous) = protocol::fallback(&reply) {
+                    version = previous;
                     let line = self
                         .async_exchange(version, protocol::PROBE_ID, &ping)
                         .await?;
@@ -162,12 +173,14 @@ impl<'a> Client<'a> {
                     return decode(&raw.to_string());
                 }
             }
+            admit_request(version, args)?;
             let mut line = self.async_exchange(version, id, args).await?;
             if pinned.is_none()
                 && protocol::read_only(args)
-                && protocol::legacy_refusal(&envelope::parse(&line)?)
+                && let Some(previous) = protocol::fallback(&envelope::parse(&line)?)
             {
-                line = self.async_exchange(protocol::LEGACY, id, args).await?;
+                admit_request(previous, args)?;
+                line = self.async_exchange(previous, id, args).await?;
             }
             decode(&line)
         };
@@ -226,6 +239,7 @@ fn compatibility_control_request_contract() {
     for (version, path) in [
         (1, "control-envelope.json"),
         (2, "v2/control-envelope.json"),
+        (3, "v3/control-envelope.json"),
     ] {
         crate::compatibility::contract(path, &request(version, "request-1", api::Request::Ping));
     }
@@ -290,6 +304,7 @@ fn roles_config() -> crate::config::Config {
 fn compatibility_live_control_contract() {
     live_contract(1, "control-live.json");
     live_contract(2, "v2/control-live.json");
+    live_contract(3, "v3/control-live.json");
 }
 
 #[cfg(test)]

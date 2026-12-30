@@ -7,7 +7,7 @@ use super::{
 use super::{encode, files};
 use crate::sqlite::RuntimeResult as _;
 use base64::Engine as _;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::{cell::RefCell, os::unix::fs::MetadataExt, sync::Arc};
 
 const RANGE: i64 = 1 << 30;
@@ -305,7 +305,40 @@ pub(crate) fn identity_directory(root: &Path) -> Result<Option<PathBuf>> {
 pub(super) fn nodes(root: &Path) -> Result<Value> {
     match inspect(root)? {
         None => Ok(json!({"nodes":[],"enrolled":false})),
-        Some(anchor) => view(&anchor),
+        Some(anchor) if anchor.fenced => view(&anchor),
+        Some(_) => {
+            let _admission = state::State::new(root.to_owned())?.admission()?;
+            let path = root.join("runtime/runtime.sqlite");
+            if !state::database::check_files(&path)? {
+                return Err(damaged());
+            }
+            let db = state::database::read_connection(&path)?;
+            let tx = db.unchecked_transaction().runtime()?;
+            let anchor = read(root)?;
+            if anchor.fenced {
+                return view(&anchor);
+            }
+            anchor.validate(root, &tx)?;
+            let mut result = view(&anchor)?;
+            let revision = anchor.roster()?.revision;
+            let now = i64::try_from(state::now()).map_err(|e| invalid().with_source(e))?;
+            for node in result["nodes"].as_array_mut().ok_or_else(damaged)? {
+                let slot = node["slot"].as_i64().ok_or_else(damaged)?;
+                let local = slot == anchor.binding.slot;
+                let observation=tx.query_row("SELECT seen,connected FROM dh_peers WHERE slot=?1 AND revision=?2 AND seen IS NOT NULL",
+                    params![slot,revision], |r|Ok((r.get::<_,i64>(0)?,r.get::<_,bool>(1)?))).optional().runtime()?;
+                let online = !anchor.paused
+                    && observation.is_some_and(|(seen, connected)| {
+                        connected && (now - super::directory::FRESH..=now).contains(&seen)
+                    });
+                node["local"] = json!(local);
+                node["online"] = json!(if local { None } else { Some(online) });
+                node["observed_at"] = json!(observation.map(|(t, _)| t));
+                node["stale"] = json!(!local && !online);
+            }
+            tx.commit().runtime()?;
+            Ok(result)
+        }
     }
 }
 
@@ -454,6 +487,16 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
     if matches!(cmd, Command::Doctor) {
         return nodes(root);
     }
+    if let Command::Lookup { agent } = cmd {
+        let _admission = state::State::new(root.to_owned())?.admission()?;
+        let anchor = inspect(root)?.ok_or_else(denied)?;
+        if anchor.fenced {
+            return Err(denied());
+        }
+        let db = state::database::read_connection(&root.join("runtime/runtime.sqlite"))?;
+        let id = super::directory::agent_id(&db, &agent.to_string())?;
+        return Ok(json!({"agent_id":id}));
+    }
     let _guard = crate::runtime::maintenance_lock(root)?;
     let enrolled = enrollment_present(root)?;
     if !enrolled && !matches!(cmd, Command::Join { .. }) {
@@ -486,6 +529,23 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
     let mut anchor = read(root)?;
     anchor.validate(root, &db)?;
     match cmd {
+        Command::Export {
+            agent,
+            to,
+            withdraw,
+        } => {
+            let list = anchor.roster()?;
+            let peer = list
+                .members
+                .iter()
+                .find(|m| !m.retired && m.alias == *to && m.slot != binding.slot)
+                .ok_or_else(denied)?;
+            let tx = db.unchecked_transaction().runtime()?;
+            super::directory::reconcile(&tx, &list, binding.slot)?;
+            super::directory::export(&tx, agent, peer.slot, *withdraw)?;
+            tx.commit().runtime()?;
+            return Ok(json!({"agent_id":agent,"node":to,"exported":!withdraw}));
+        }
         Command::Pause => anchor.paused = true,
         Command::Resume => anchor.paused = false,
 
@@ -576,8 +636,23 @@ impl Installation {
             VALUES(1,?1,?2,?3,?4,?5,?6,?7,?8)
             ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,used=excluded.used,ceiling=excluded.ceiling",
             params![binding.federation,binding.slot,dir,binding.authority,roster.revision,used,ceiling,member.operator]).runtime()?;
+        super::directory::reconcile(&tx, &roster, binding.slot)?;
+        tx.execute("UPDATE dh_peers SET connected=0 WHERE connected!=0", [])
+            .runtime()?;
         tx.commit().runtime()?;
         backfill(db, &member)?;
+        // A derivative must never direct a listing to the wrong binding.
+        // Check both directions before allowing any reads or network startup.
+        let inconsistent=db.query_row("
+            SELECT EXISTS(SELECT 1 FROM agents a
+               LEFT JOIN dh_retained r ON r.local=a.id
+               LEFT JOIN dh_ids b ON b.local=a.id AND b.kind='a'
+               WHERE b.issuer IS NOT ?1 OR r.issuer IS NOT ?1 OR r.serial IS NOT b.serial)
+            OR EXISTS(SELECT 1 FROM dh_retained r LEFT JOIN agents a ON a.id=r.local WHERE a.id IS NULL)",
+            [member.slot],|r|r.get::<_,bool>(0)).runtime()?;
+        if inconsistent {
+            return Err(damaged());
+        }
         Ok(Some(Self {
             _lock: guard,
             operator: member.operator,

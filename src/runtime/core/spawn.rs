@@ -43,12 +43,20 @@ impl Core {
         let caller_catalog = match identity.parent.as_ref() {
             Some(parent) => parent.tool_catalog,
             None if envelope.control_protocol == Some(1) => crate::compatibility::AgentCatalog::V1,
+            None if envelope.control_protocol == Some(2) => crate::compatibility::AgentCatalog::V2,
             None => crate::compatibility::AgentCatalog::CURRENT,
         };
         if caller_catalog == crate::compatibility::AgentCatalog::V1
             && let Some(source) = choice.source
         {
             source.agent.tool_catalog.require_v1(&source.agent.id)?;
+        }
+        if caller_catalog.number() == 2
+            && choice
+                .source
+                .is_some_and(|s| s.agent.tool_catalog.number() > 2)
+        {
+            return Err(crate::federation::requires_v3());
         }
         let catalog = choice
             .source
@@ -264,7 +272,19 @@ impl Core {
         self.store.skipped_members(&agent, &selected.skipped)?;
         let message_id = Uuid::new_v4().to_string();
         let body = args.body.required(Op::Spawn, "/body")?;
-        let branch_body = intent.as_ref().map(|intent| intent.initial_body(&id, body));
+        let branch_body = if let Some(intent) = intent.as_ref() {
+            let scope = self.store.handoff_scope(&id)?;
+            let (child, source) = match scope {
+                Some(scope) => (
+                    scope.qualified(&id, "a")?,
+                    scope.qualified(&intent.source, "a")?,
+                ),
+                None => (id.clone(), intent.source.clone()),
+            };
+            Some(intent.initial_body(&child, &source, body))
+        } else {
+            None
+        };
         let body = branch_body.as_deref().unwrap_or(body);
         self.store.enqueue_input(
             crate::runtime::store::Input::new(&message_id, caller.name(), &id, body),

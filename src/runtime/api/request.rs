@@ -105,6 +105,9 @@ impl RequestEnvelope {
         self.control_protocol = protocol;
         self
     }
+    pub(in crate::runtime) fn into_raw(self) -> Value {
+        self.raw
+    }
     pub fn fingerprint(&self) -> String {
         self.raw.to_string()
     }
@@ -158,6 +161,12 @@ pub(crate) enum BatchKind {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct AgentsArgs {
+    /// On an enrolled installation, filter the directory by signed node alias.
+    #[serde(default, skip_serializing_if = "Input::is_missing")]
+    pub node: Input<String>,
+    /// Full ID returned as next_directory_after by the preceding directory page.
+    #[serde(default, skip_serializing_if = "Input::is_missing")]
+    pub directory_after: Input<String>,
     #[serde(default, skip_serializing_if = "Input::is_missing")]
     #[schemars(range(min = 1))]
     /// List quiet live groups after this many seconds; cannot combine with after, parent or auth.

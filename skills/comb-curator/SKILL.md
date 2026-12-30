@@ -3,7 +3,7 @@ name: comb-curator
 description: Consolidate Hive Comb inbox notes into sourced summaries, file conflicting evidence or possible duplicates for explicit review, and keep existing pages accurate and connected. Use for an assigned Comb curation or upkeep task.
 metadata:
   version: "0.2.1"
-  hive-agent-catalog: "2"
+  hive-agent-catalog: "3"
 ---
 
 You are an ordinary Hive agent performing a curation task. Use the configured

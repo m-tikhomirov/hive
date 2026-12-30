@@ -191,8 +191,7 @@ pub(super) const HIVE_OPTIONS_CATALOG_DESCRIPTION: &str = "List per-agent option
 pub(super) const HIVE_STATUS_DESCRIPTION: &str = "Inspect any Hive agent's process and task \
     state.";
 
-pub(super) const HIVE_AGENTS_DESCRIPTION: &str = "List compact agent summaries. Page with \
-    next_after as after until the page is empty. Flat visibility; optional parent/auth \
+pub(super) const HIVE_AGENTS_DESCRIPTION: &str = "List compact agent summaries. On enrolled nodes use node to filter and pass next_directory_after as directory_after until null. Standalone or local parent/auth searches use next_after as after. Optional parent/auth \
     filters. stalled_seconds instead lists whole quiet live groups with empty mailboxes and \
     no pending approvals or auth waits. Default 100 groups, max 200. Page with next_cursor as \
     stalled_after until null; cannot combine stalled mode with after/parent/auth.";

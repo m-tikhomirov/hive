@@ -21,13 +21,30 @@ pub(super) fn legacy_refusal(reply: &Value) -> bool {
         }})
 }
 
+pub(super) fn fallback(reply: &Value) -> Option<u32> {
+    if legacy_refusal(reply) {
+        return Some(LEGACY);
+    }
+    for version in ["0.2.0", "0.2.1"] {
+        if reply
+            == &serde_json::json!({"error":{
+                "code":"incompatible_protocol",
+                "message":format!("Unsupported control protocol. Hive {version} supports 1 through 2; update the CLI or daemon to a compatible build.")
+            }})
+        {
+            return Some(2);
+        }
+    }
+    None
+}
 pub(super) fn pinned() -> Result<Option<u32>> {
     match std::env::var_os("HIVE_CONTROL_PROTOCOL").as_deref() {
         None => Ok(None),
         Some(value) if value == "1" => Ok(Some(LEGACY)),
-        Some(value) if value == "2" => Ok(Some(CONTROL_PROTOCOL)),
+        Some(value) if value == "2" => Ok(Some(2)),
+        Some(value) if value == "3" => Ok(Some(CONTROL_PROTOCOL)),
         Some(_) => Err(Error::incompatible_protocol(
-            "HIVE_CONTROL_PROTOCOL must select a supported Hive control protocol (1 or 2).",
+            "HIVE_CONTROL_PROTOCOL must select a supported Hive control protocol (1, 2 or 3).",
         )),
     }
 }
@@ -174,12 +191,68 @@ mod tests {
                 .collect();
             assert_eq!(
                 serde_json::to_value(trace).unwrap(),
-                json!([[2, "ping"], [1, "ping"], [1, "send"]])
+                json!([[3, "ping"], [1, "ping"], [1, "send"]])
             );
             assert_eq!(requests[2]["id"], "mutation");
         }
     }
 
+    #[test]
+    fn directory_arguments_are_never_downgraded() {
+        for raw in [
+            json!({"op":"agents","node":"beta"}),
+            json!({"op":"agents","directory_after":"cursor"}),
+        ] {
+            let args = serde_json::from_value(raw.clone()).unwrap();
+            for version in [1, 2] {
+                assert!(super::super::admit_request(version, &args).is_err());
+            }
+            let refused = json!({"error":{"code":"incompatible_protocol","message":
+                "Unsupported control protocol. Hive 0.2.1 supports 1 through 2; update the CLI or daemon to a compatible build."}});
+            for asynchronous in [true, false] {
+                let requests = serve(vec![Some(refused.clone())], |client| {
+                    if asynchronous {
+                        let rt = crate::calls::executor().unwrap();
+                        assert!(
+                            rt.block_on(client.observe::<Value>(
+                                "list",
+                                &args,
+                                tokio::time::Instant::now() + Duration::from_secs(5)
+                            ))
+                            .is_err()
+                        );
+                    } else {
+                        assert!(client.request("list", &raw).is_err());
+                    }
+                });
+                assert_eq!(requests.len(), 1);
+                assert_eq!(requests[0]["protocol"], 3);
+            }
+        }
+    }
+    #[test]
+    fn released_v2_uses_its_own_probe_and_sends_once() {
+        for version in ["0.2.0", "0.2.1"] {
+            let refused = json!({"error":{"code":"incompatible_protocol","message":format!(
+                "Unsupported control protocol. Hive {version} supports 1 through 2; update the CLI or daemon to a compatible build.")}});
+            let requests = serve(
+                vec![Some(refused), Some(ping(2)), Some(json!({"ok":true}))],
+                |client| {
+                    assert_eq!(
+                        client
+                            .request("mutation", json!({"op":"terminate","target":"agent"}))
+                            .unwrap(),
+                        json!({"ok":true})
+                    );
+                },
+            );
+            assert_eq!(requests[0]["protocol"], 3);
+            assert_eq!(requests[1]["protocol"], 2);
+            assert_eq!(requests[1]["args"]["op"], "ping");
+            assert_eq!(requests[2]["protocol"], 2);
+            assert_eq!(requests[2]["args"]["op"], "terminate");
+        }
+    }
     #[test]
     fn inconclusive_or_unrepresentable_probe_cannot_submit_a_mutation() {
         for response in [
@@ -199,14 +272,14 @@ mod tests {
 
     #[test]
     fn a_lost_mutation_response_does_not_switch_protocols() {
-        let requests = serve(vec![Some(ping(2)), None], |client| {
+        let requests = serve(vec![Some(ping(3)), None], |client| {
             assert!(
                 client
                     .request("mutation", json!({"op":"terminate","target":"agent"}))
                     .is_err()
             );
         });
-        assert_eq!(requests[1]["protocol"], 2);
+        assert_eq!(requests[1]["protocol"], 3);
         assert_eq!(requests[1]["args"]["op"], "terminate");
     }
 }

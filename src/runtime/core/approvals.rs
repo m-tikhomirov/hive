@@ -133,7 +133,11 @@ impl Core {
                 recipient: agent.id,
             });
         }
-        let body = answer_body(&approval, action, content, reason)?;
+        let shown = match self.store.handoff_scope(&approval.agent_id)? {
+            Some(scope) => scope.qualified(&approval.id, "p")?,
+            None => approval.id.clone(),
+        };
+        let body = answer_body(&approval, &shown, action, content, reason)?;
         let mut agent = self.store.agent(&approval.agent_id)?;
         eligible(&agent)?;
         let message_id = Uuid::new_v4().to_string();
@@ -291,6 +295,7 @@ fn response_content<'a>(
 
 fn answer_body(
     approval: &Approval,
+    shown: &str,
     action: ApprovalAction,
     content: Option<&Value>,
     reason: Option<&str>,
@@ -298,7 +303,7 @@ fn answer_body(
     let label = approval.title.as_ref().map_or_else(String::new, |title| {
         format!(" ({})", crate::api::json_text(title))
     });
-    let mut body = format!("Approval {}{label}: {}", approval.id, action.as_str());
+    let mut body = format!("Approval {shown}{label}: {}", action.as_str());
     if let Some(content) = content {
         body.push('\n');
         body.push_str(&content.to_string());

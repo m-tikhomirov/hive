@@ -85,8 +85,9 @@ impl ServiceInput<'_> {
                 stop.clone(),
                 cleanup_uncertain.clone(),
             );
+            let peer_hub = shared.clone();
             tokio::spawn(async move {
-                let result = mesh.serve(stop).await;
+                let result = mesh.serve(stop, Some(peer_hub)).await;
                 boundary.finish(&result);
                 result
             })

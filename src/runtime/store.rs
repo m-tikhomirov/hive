@@ -28,6 +28,7 @@ pub(in crate::runtime) use checkpointer::Checkpointer;
 #[cfg(feature = "comb")]
 mod collectors;
 mod convert;
+mod distributed;
 mod events;
 mod features;
 pub(crate) mod files;

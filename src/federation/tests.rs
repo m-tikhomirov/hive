@@ -388,7 +388,7 @@ async fn unavailable_address_retries_without_ending_local_service() {
     let n = Network::using(1, false, Some(address));
     let (_db, node) = n.open(0).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
-    let running = tokio::spawn(node.mesh.unwrap().serve(stop.clone()));
+    let running = tokio::spawn(node.mesh.unwrap().serve(stop.clone(), None));
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(!running.is_finished());
     drop(busy);
@@ -494,5 +494,218 @@ fn displacing_a_reservation_does_not_create_a_turn() {
             .get::<_, i64>(0))
             .unwrap(),
         2
+    );
+}
+
+#[test]
+fn audience_changes_resync_and_withdrawal_are_isolated() {
+    use super::directory::*;
+    let net = Network::new(3);
+    let (a, _a) = net.open(0).unwrap();
+    let (b, _b) = net.open(1).unwrap();
+    let (c, _c) = net.open(2).unwrap();
+    for db in [&a, &b] {
+        for k in 0..65 {
+            db.execute("INSERT INTO agents(id,data,process_options,auth_checked_revision,task_outcome,expired,auth,state)
+            VALUES(?1,json_object('tool_catalog',3,'name','duplicate','role','reviewer'),'{}',0,'open',0,'demo','idle')",[k.to_string()]).unwrap();
+        }
+    }
+    let original = agent_id(&a, "0").unwrap();
+    let network = &original.federation;
+    assert_ne!(original, agent_id(&b, "0").unwrap());
+    let mut published = Publisher::default();
+    let mut other = Publisher::default();
+    let mut receive = Receiver::default();
+    let mut third = Receiver::default();
+    let pages = |p: &mut Publisher, slot| {
+        let (policy, view) = projection(&a, slot).unwrap();
+        p.pages(network, 1, policy, view).unwrap()
+    };
+    let count = |db: &rusqlite::Connection| {
+        db.query_row("SELECT count(*) FROM dh_directory", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    for k in 0..65 {
+        export(
+            &a,
+            &agent_id(&a, &k.to_string()).unwrap().to_string(),
+            2,
+            false,
+        )
+        .unwrap();
+    }
+    export(&a, &original.to_string(), 3, false).unwrap();
+    let mut first = pages(&mut published, 2).into_iter();
+    assert!(
+        receive
+            .accept(network, 1, first.next().unwrap())
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(count(&b), 0);
+    receive
+        .accept(network, 1, first.next().unwrap())
+        .unwrap()
+        .unwrap()
+        .install(&b, 1)
+        .unwrap();
+    assert_eq!(count(&b), 65);
+    third
+        .accept(network, 1, pages(&mut other, 3).pop().unwrap())
+        .unwrap()
+        .unwrap()
+        .install(&c, 1)
+        .unwrap();
+    assert_eq!(count(&c), 1);
+    a.execute("UPDATE agents SET state='stopped' WHERE id='1'", [])
+        .unwrap();
+    let delta = pages(&mut published, 2).pop().unwrap();
+    let heartbeat = pages(&mut other, 3).pop().unwrap();
+    assert_eq!(serde_json::to_value(&delta).unwrap()["sequence"], 2);
+    assert_eq!(serde_json::to_value(&heartbeat).unwrap()["sequence"], 1);
+    assert!(
+        !third
+            .accept(network, 1, heartbeat)
+            .unwrap()
+            .unwrap()
+            .changed()
+    );
+    receive
+        .accept(network, 1, delta)
+        .unwrap()
+        .unwrap()
+        .install(&b, 1)
+        .unwrap();
+    assert_eq!(nodes(&net.roots[1]).unwrap()["nodes"][0]["online"], true);
+    a.execute("DELETE FROM agents WHERE id='1'", []).unwrap();
+    let _missed = pages(&mut published, 2);
+    let mut fresh = Receiver::default();
+    for page in pages(&mut Publisher::default(), 2) {
+        if let Some(cut) = fresh.accept(network, 1, page).unwrap() {
+            cut.install(&b, 1).unwrap();
+        }
+    }
+    assert_eq!(count(&b), 64);
+    export(&a, &original.to_string(), 3, true).unwrap();
+    third
+        .accept(network, 1, pages(&mut other, 3).pop().unwrap())
+        .unwrap()
+        .unwrap()
+        .install(&c, 1)
+        .unwrap();
+    assert_eq!(count(&c), 0);
+    assert!(
+        Receiver::default()
+            .accept(network, 3, pages(&mut Publisher::default(), 2).remove(0))
+            .is_err()
+    );
+    assert!(
+        Receiver::default()
+            .accept(network, 1, pages(&mut published, 2).pop().unwrap())
+            .is_err()
+    );
+}
+
+#[test]
+fn lost_second_snapshot_page_does_not_restore_old_visibility() {
+    use super::directory::*;
+    let net = Network::new(2);
+    let (db, _) = net.open(0).unwrap();
+    let network = "12341234123412341234123412341234";
+    let summary = Summary {
+        name: None,
+        role: None,
+        state: "idle".into(),
+    };
+    let mut publisher = Publisher::default();
+    let mut receiver = Receiver::default();
+    let first = publisher
+        .pages(network, 2, 1, [(1, summary.clone())].into())
+        .unwrap()
+        .pop()
+        .unwrap();
+    receiver
+        .accept(network, 2, first)
+        .unwrap()
+        .unwrap()
+        .install(&db, 2)
+        .unwrap();
+    let replacement = (2..67).map(|i| (i, summary.clone())).collect();
+    let page = publisher
+        .pages(network, 2, 2, replacement)
+        .unwrap()
+        .remove(0);
+    let policy = page.snapshot_start().unwrap();
+    assert!(receiver.accept(network, 2, page).unwrap().is_none());
+    begin_snapshot(&db, 2, policy).unwrap();
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM dh_directory", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert!(begin_snapshot(&db, 2, 1).is_err());
+}
+
+#[test]
+fn admission_refuses_a_missing_or_swapped_directory_binding() {
+    for missing in [true, false] {
+        let net = Network::new(1);
+        {
+            let (db, _node) = net.open(0).unwrap();
+            for id in ["a", "b"] {
+                db.execute("INSERT INTO agents(id,data,process_options,auth_checked_revision,task_outcome,expired,auth,state)
+                    VALUES(?1,'{}','{}',0,'open',0,'demo','idle')",[id]).unwrap();
+            }
+            if missing {
+                db.execute("DELETE FROM dh_retained WHERE local='a'", [])
+                    .unwrap();
+            } else {
+                db.execute_batch(
+                    "UPDATE dh_retained SET local='tmp' WHERE local='a';
+                  UPDATE dh_retained SET local='a' WHERE local='b';
+                  UPDATE dh_retained SET local='b' WHERE local='tmp';",
+                )
+                .unwrap();
+            }
+        }
+        assert!(net.open(0).is_err());
+    }
+}
+
+#[test]
+fn native_turn_alias_can_only_repeat_for_the_same_claim() {
+    let net = Network::new(1);
+    let (db, _node) = net.open(0).unwrap();
+    db.execute("INSERT INTO agents(id,data,process_options,auth_checked_revision,task_outcome,expired,auth,state)
+        VALUES('agent','{}','{}',0,'open',0,'demo','running')",[]).unwrap();
+    for m in ["one", "two"] {
+        db.execute("INSERT INTO messages(id,sender,recipient,body,state) VALUES(?1,'human','agent','text','accepted')",[m]).unwrap();
+        db.execute("INSERT INTO deliveries(message_id) VALUES(?1)", [m])
+            .unwrap();
+        db.execute("UPDATE agents SET execution_id='exec',data=json_object('last_attempted_turn',json_object('message',?1,'execution','exec'))",[m]).unwrap();
+        let bind = || {
+            db.execute(
+                "UPDATE deliveries SET execution='exec',recipient_turn='same' WHERE message_id=?1",
+                [m],
+            )
+        };
+        if m == "one" {
+            bind().unwrap();
+            bind().unwrap();
+        } else {
+            assert!(bind().is_err());
+        }
+    }
+    assert_eq!(
+        db.query_row(
+            "SELECT local FROM dh_turn_names n JOIN dh_ids b ON b.serial=n.serial WHERE b.kind='t'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        r#"["agent","exec","one"]"#
     );
 }

@@ -60,7 +60,10 @@ pub(super) fn execution_backend(
                 core,
                 agent,
                 &selection,
-                session::identity(agent),
+                session::addressed_identity(
+                    agent,
+                    &crate::runtime::distributed::identity(core, agent)?,
+                ),
             )?,
         ))
     } else if agent.profile.provider == Provider::Claude {
@@ -96,7 +99,10 @@ pub(super) fn execution_backend(
             effort: selection.effort,
             options: selection.options,
             cwd: agent.cwd.clone(),
-            instructions: session::identity(agent),
+            instructions: session::addressed_identity(
+                agent,
+                &crate::runtime::distributed::identity(core, agent)?,
+            ),
             sandbox: agent.sandbox,
             steering: None,
             capability: steering,

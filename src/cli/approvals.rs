@@ -53,7 +53,7 @@ pub(super) struct ListArgs {
 enum ShowCommand {
     /// Inspect one pending or closed approval question.
     Show {
-        #[arg(value_parser = hive_input::clap::parsers::uuid)]
+        #[arg(value_parser = crate::federation::id::approval)]
         /// Approval question UUID.
         approval_id: String,
     },
@@ -67,7 +67,7 @@ enum ShowCommand {
         .args(["accept", "decline", "cancel"])
 ))]
 pub(super) struct RespondArgs {
-    #[arg(value_parser = hive_input::clap::parsers::uuid)]
+    #[arg(value_parser = crate::federation::id::approval)]
     /// Approval question UUID.
     approval_id: String,
     #[arg(long)]
