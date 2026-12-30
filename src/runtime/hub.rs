@@ -1,6 +1,10 @@
 //! Own the database writer and commit each batch before its acknowledgements or wakeups.
 mod attachments;
 mod requests;
+#[cfg(feature = "comb")]
+mod reservations;
+#[cfg(feature = "comb")]
+pub(super) use reservations::Reservation;
 mod timing;
 mod writer;
 pub(super) use super::caller::Caller;
@@ -32,6 +36,13 @@ impl Job {
         f: impl FnOnce(&mut Core) -> Result<T> + Send + 'static,
         evidence: G,
     ) -> (Self, oneshot::Receiver<Result<T>>) {
+        Self::mapped(f, evidence, std::convert::identity)
+    }
+    fn mapped<T: Send + 'static, G: Send + 'static, U: Send + 'static>(
+        f: impl FnOnce(&mut Core) -> Result<T> + Send + 'static,
+        evidence: G,
+        on_commit: impl FnOnce(T) -> U + Send + 'static,
+    ) -> (Self, oneshot::Receiver<Result<U>>) {
         let (tx, rx) = oneshot::channel();
         let job = Self {
             queued: crate::observability::timing::Timer::start(),
@@ -47,7 +58,7 @@ impl Job {
                              decision = "preserve_job_error");
                     }
                     crate::observability::reply(
-                        tx.send(result.and_then(|value| commit.map(|()| value))),
+                        tx.send(result.and_then(|value| commit.map(|()| on_commit(value)))),
                         crate::observability::ReplyOwner::Writer,
                     );
                     drop(evidence);

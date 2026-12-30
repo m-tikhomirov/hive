@@ -8,11 +8,7 @@ use comb_protocol::service::{
 };
 use serde::Serialize;
 use serde_json::Value;
-use std::{
-    borrow::Cow,
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
-};
+use std::{borrow::Cow, time::Duration};
 
 /// Hosted replies combine Comb failures with daemon admission and lifecycle errors.
 #[derive(Debug, Serialize)]
@@ -122,7 +118,7 @@ impl Hub {
             .map(str::to_owned);
         let input = explicit.as_ref().map(|_| args.clone());
         let op = mcp::operation(&name, args, Some(&id))?;
-        let submitted = AtomicBool::new(false);
+        let mut submitted = false;
         let mut reservation = None;
         let result = tokio::time::timeout(CALL_TIMEOUT, async {
             let attestation = self.comb_attestation(caller.clone()).await?;
@@ -148,31 +144,26 @@ impl Hub {
                 None
             };
             let current = self.comb_attestation(caller).await?;
-            submit(&name, &connection, &op, current.claim, &submitted).await
+            submit(&name, &connection, &op, current.claim, || {
+                submitted = true;
+                if let Some(guard) = &mut reservation {
+                    guard.submitted();
+                }
+            })
+            .await
         })
         .await
-        .unwrap_or_else(|cause| {
-            Err(timeout_error(
-                &op,
-                &cause,
-                submitted.load(Ordering::Acquire),
-            ))
-        });
-        // A failed final attestation or a deadline before the first write
-        // releases only this attempt. Never mask the original refusal.
-        if let (Some(reservation), Err(primary)) = (reservation, &result)
-            && (!submitted.load(Ordering::Acquire)
-                || matches!(primary, Error::Comb(err)
-                if !err.file_committed && err.code.as_str() != "uncertain"))
-            && let Err(secondary) = self.release_local_knowledge(reservation).await
-        {
-            let code = match primary {
-                Error::Comb(e) => e.code.as_str(),
-                Error::Native(e) => e.code,
-            };
-            tracing::warn!(name: "federation.local_comb_release_failed",
-                code=code, error=&secondary as &(dyn std::error::Error+'static),
-                decision="retain_reservation");
+        .unwrap_or_else(|cause| Err(timeout_error(&op, &cause, submitted)));
+        if let (Some(guard), Err(primary)) = (&mut reservation, &result) {
+            match primary {
+                Error::Comb(error)
+                    if !error.file_committed && error.code.as_str() != "uncertain" =>
+                {
+                    guard.refused(error.code.as_str());
+                }
+                Error::Native(error) if !submitted => guard.refused(error.code),
+                _ => {}
+            }
         }
         bounded_reply(result, &op)
     }
@@ -214,13 +205,11 @@ async fn submit(
     connection: &Connection,
     op: &Operation,
     claim: Claim,
-    submitted: &AtomicBool,
+    on_submit: impl FnOnce(),
 ) -> Result<Value> {
-    client::call_observed(connection, op, Some(claim), CALL_TIMEOUT, || {
-        submitted.store(true, Ordering::Release);
-    })
-    .await
-    .map_err(|error| Error::from(mcp::tool_error(name, error)))
+    client::call_observed(connection, op, Some(claim), CALL_TIMEOUT, on_submit)
+        .await
+        .map_err(|error| Error::from(mcp::tool_error(name, error)))
 }
 fn timeout_error(op: &Operation, cause: &tokio::time::error::Elapsed, submitted: bool) -> Error {
     crate::observability::observation_failed("hosted_comb_deadline", cause);

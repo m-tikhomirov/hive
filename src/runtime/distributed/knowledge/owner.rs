@@ -5,7 +5,7 @@ use comb_protocol::service::{auth::Claim as LocalClaim, client, export::Binding}
 use std::{
     os::fd::AsFd,
     path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
     time::Duration,
 };
 
@@ -265,7 +265,7 @@ async fn invoke(
                 turn: call.claim.turn.to_string(),
             };
             let sent = AtomicBool::new(false);
-            let checked = AtomicBool::new(false);
+            let stage = AtomicU8::new(0);
             let result = client::call_checked(
                 &connection,
                 op,
@@ -273,12 +273,13 @@ async fn invoke(
                 Duration::from_secs(8),
                 (
                     |stream| {
+                        stage.store(1, Ordering::Release);
                         let socket = std::os::unix::net::UnixStream::from(
                             stream.as_fd().try_clone_to_owned()?,
                         );
                         let pid = crate::os::peer_pid(&socket)?;
                         binding.check_peer(&path, pid)?;
-                        checked.store(true, Ordering::Release);
+                        stage.store(2, Ordering::Release);
                         Ok(())
                     },
                     || sent.store(true, Ordering::Release),
@@ -292,12 +293,10 @@ async fn invoke(
                     Outcome::Uncertain
                 }
                 Err(e) if !sent.load(Ordering::Acquire) => {
-                    let phase = if checked.load(Ordering::Acquire) {
-                        "encode"
-                    } else if e.code == comb_protocol::ErrorCode::Forbidden {
-                        "identity"
-                    } else {
-                        "connect"
+                    let phase = match stage.load(Ordering::Acquire) {
+                        0 => "connect",
+                        1 => "identity",
+                        _ => "encode",
                     };
                     tracing::warn!(name:"federation.comb_connection_failed",phase=phase, code=e.code.as_str(),error=&e as &(dyn std::error::Error+'static),decision="reject_call");
                     Outcome::Unavailable

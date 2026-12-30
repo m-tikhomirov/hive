@@ -221,7 +221,7 @@ impl Shared {
         &self,
         peer: i64,
         env: Envelope,
-        deferred: &mut u64,
+        deferred: &mut Option<(i64, u64)>,
     ) -> Result<Receipt> {
         // Check a duplicate before touching the filesystem. A full receiver
         // can still acknowledge an earlier commit.
@@ -309,7 +309,12 @@ impl Shared {
     }
 }
 
-fn defer(peer: i64, key: Key, error: &Error, attempt: &mut u64) -> Receipt {
+fn defer(peer: i64, key: Key, error: &Error, deferred: &mut Option<(i64, u64)>) -> Receipt {
+    let (sequence, attempt) = deferred.get_or_insert((key.seq, 0));
+    if *sequence != key.seq {
+        *sequence = key.seq;
+        *attempt = 0;
+    }
     *attempt = attempt.saturating_add(1);
     if attempt.is_power_of_two() {
         tracing::warn!(name:"federation.transfer_deferred",peer_slot=peer, sequence=key.seq,attempt=*attempt,error=error as &(dyn std::error::Error+'static),decision="retry");

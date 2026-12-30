@@ -37,7 +37,15 @@ pub(super) const ROWS: &[Row] = &[
         Reject("bad"),
     ),
     ("federation update|federation retire", "slot", Reject("0")),
-    ("federation admit", "alias", Reject("")),
+    ("federation admit|federation update", "alias", Reject("")),
+    ("federation skip", "message", Reject("")),
+    ("federation retire-comb", "comb_id", Reject("")),
+    #[cfg(feature = "comb")]
+    (
+        "federation export-comb",
+        "knowledge_root credential_file",
+        Deferred(PATH),
+    ),
     (
         "federation admit|federation update",
         "certificate",

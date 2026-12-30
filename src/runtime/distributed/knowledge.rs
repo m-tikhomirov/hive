@@ -90,7 +90,7 @@ fn provenance(s: &Scope<'_>, a: &Agent) -> Result<Claim> {
         role: a.role.clone().ok_or_else(denied)?,
     })
 }
-pub(in crate::runtime) struct LocalKey {
+struct LocalKey {
     agent: String,
     key: String,
     hash: String,
@@ -178,12 +178,12 @@ impl Shared {
         key: &str,
         (name, args): (&str, Value),
         b: &Bridge,
-    ) -> Result<LocalKey> {
+    ) -> Result<crate::runtime::hub::Reservation> {
         let destination = digest(&(&b.socket, &b.credential.comb_id, &b.credential.id))?;
         let hash = digest(&(name, args))?;
         let key = key.to_owned();
         let caller = caller.clone();
-        self.with(move|core|core.atomic(|core|{
+        self.reserving(move|core|{
             let agent=active(core,&caller)?.id;
             let changed=core.store().distributed().execute(
                 "INSERT INTO dh_knowledge_keys(agent,request,destination,digest,attempts) VALUES(?1,?2,?3,?4,1)
@@ -192,11 +192,7 @@ impl Shared {
                 params![agent,key,destination,hash]).runtime()?;
             if changed!=1{return Err(conflict())}
             Ok(LocalKey{agent,key,hash})
-        })).await
-    }
-    pub(in crate::runtime) async fn release_local_knowledge(&self, r: LocalKey) -> Result<()> {
-        self.with(move |core| r.release(core.store().distributed()))
-            .await
+        }, |core,key| key.release(core.store().distributed())).await
     }
     pub(in crate::runtime) async fn remote_knowledge(
         &self,

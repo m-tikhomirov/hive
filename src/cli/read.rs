@@ -135,7 +135,6 @@ fn follow(root: &Path, args: &Read, output: &mut impl Write) -> Result<Option<Fa
             }));
         }
         let page = reply.events()?;
-        outage.recovered()?;
         page.validate_follow(
             &args.target,
             after,
@@ -153,6 +152,7 @@ fn follow(root: &Path, args: &Read, output: &mut impl Write) -> Result<Option<Fa
         }
         // Never advance or request another page before successful output flush.
         after = page.cursor();
+        outage.recovered()?;
         // Byte-budget truncation can produce a short page while more events remain.
         if page.is_empty() {
             std::thread::sleep(FOLLOW_POLL_INTERVAL);

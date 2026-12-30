@@ -82,7 +82,7 @@ impl Stub {
                 if request["id"] == "hive-control-protocol-probe" && request["args"]["op"] == "ping"
                 {
                     let hash = "a".repeat(64);
-                    let ping = json!({"status":"running","binary_sha256":hash,"provider_selection":{"codex":hash,"claude":hash,"antigravity":hash},"protocols":{"minimum":1,"maximum":2}});
+                    let ping = json!({"status":"running","binary_sha256":hash,"provider_selection":{"codex":hash,"claude":hash,"antigravity":hash},"protocols":crate::compatibility::CONTROL_RANGE});
                     writeln!(stream, "{ping}").unwrap();
                     continue;
                 }

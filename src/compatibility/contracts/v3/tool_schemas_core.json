@@ -567,7 +567,7 @@
           "type": "string"
         },
         "directory_after": {
-          "description": "Full ID returned as next_directory_after by the preceding directory page.",
+          "description": "Full ID returned as `next_directory_after` by the preceding directory page.",
           "type": "string"
         },
         "limit": {

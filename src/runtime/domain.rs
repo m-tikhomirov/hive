@@ -858,6 +858,8 @@ mod tests {
         "integer",
         // Invalid stored flags project JSON null, not an agent state.
         "null",
+        // Distributed approval IDs in store/approvals/queries.rs.
+        crate::federation::id::Kind::Approval.code(),
         "invalid_delivery_proof",
         "Artifact identity is pending deletion",
         "Join artifact ownership mismatch",

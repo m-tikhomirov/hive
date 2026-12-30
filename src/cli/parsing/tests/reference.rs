@@ -24,7 +24,13 @@ const ANCHORS: &[guide::Anchor] = &[
         "Google Antigravity capabilities",
     ),
     (
-        "nodes|federation|federation export|federation lookup|federation init|federation keygen|federation admit|federation update|federation retire|federation roster|federation join|federation refresh|federation pause|federation resume|federation fence|federation doctor",
+        "nodes|federation|federation skip|federation retire-comb|federation export|federation lookup|federation init|federation keygen|federation admit|federation update|federation retire|federation roster|federation join|federation refresh|federation pause|federation resume|federation fence|federation doctor",
+        "cli",
+        "Distributed Hive membership",
+    ),
+    #[cfg(feature = "comb")]
+    (
+        "federation export-comb",
         "cli",
         "Distributed Hive membership",
     ),
@@ -143,7 +149,10 @@ fn cli_reference_command_examples_parse() {
     let mut errors = Vec::new();
     for (executable, daemon) in [("hivectl", false), ("hive-daemon", true)] {
         let absent: Vec<_> = if !cfg!(feature = "comb") && !daemon {
-            COMB_COMMANDS.split('|').collect()
+            COMB_COMMANDS
+                .split('|')
+                .chain(["federation export-comb"])
+                .collect()
         } else {
             Vec::new()
         };
@@ -167,10 +176,11 @@ fn parse_example(args: &[OsString], daemon: bool) -> Result<(), String> {
     // of them; the core suite additionally proves its absent feature is refused.
     if !cfg!(feature = "comb")
         && !daemon
-        && matches!(
+        && (matches!(
             args.get(1).and_then(|arg| arg.to_str()),
             Some("evidence" | "collectors")
-        )
+        ) || (args.get(1).is_some_and(|arg| arg == "federation")
+            && args.get(2).is_some_and(|arg| arg == "export-comb")))
     {
         let error = schema(false).try_get_matches_from(args).unwrap_err();
         assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);

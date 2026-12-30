@@ -102,14 +102,17 @@ pub(crate) enum Command {
     /// Register one local Comb and its dedicated non-reviewer bridge while stopped.
     #[cfg(feature = "comb")]
     ExportComb {
+        /// Absolute canonical path to the local Comb root.
         #[arg(long)]
         knowledge_root: PathBuf,
+        /// Absolute path to the dedicated non-reviewer bridge credential.
         #[arg(long)]
         credential_file: PathBuf,
     },
     /// Permanently retire an exported Comb ID.
     RetireComb {
-        #[arg(long)]
+        /// Qualified Comb ID issued by this installation.
+        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
         comb_id: String,
     },
     /// Share one local agent with a peer or withdraw that grant while stopped.
@@ -127,7 +130,7 @@ pub(crate) enum Command {
     /// Skip an outstanding stream head by its qualified message ID while stopped.
     Skip {
         /// Origin-issued ID of the oldest pending message on this stream.
-        #[arg(long)]
+        #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
         message: String,
     },
     /// Translate one historical local UUID into a qualified local agent ID.

@@ -32,6 +32,23 @@ pub(super) const COMMANDS: &[(&str, &[&str])] = &[
             "hivectl federation export --agent dh1.0723bf3207f7441582cdbb7dcf848cd4.3.a.42 --to master",
         ],
     ),
+    (
+        "federation skip",
+        &["hivectl federation skip --message dh1.0723bf3207f7441582cdbb7dcf848cd4.3.m.37"],
+    ),
+    #[cfg(feature = "comb")]
+    (
+        "federation export-comb",
+        &[
+            "hivectl federation export-comb --knowledge-root /private/knowledge --credential-file /private/remote.json",
+        ],
+    ),
+    (
+        "federation retire-comb",
+        &[
+            "hivectl federation retire-comb --comb-id dh1.0723bf3207f7441582cdbb7dcf848cd4.2.c.1073741825",
+        ],
+    ),
     ("federation", &["hivectl federation doctor"]),
     (
         "federation init",
@@ -44,7 +61,7 @@ pub(super) const COMMANDS: &[(&str, &[&str])] = &[
     (
         "federation admit",
         &[
-            "hivectl federation admit --authority /private/membership --alias linux-03 --address 10.20.0.3:7447 --certificate CERTIFICATE",
+            "hivectl federation admit --authority /private/membership --alias linux-03 --address 10.20.0.3:7447 --certificate $CERTIFICATE",
         ],
     ),
     (
@@ -64,7 +81,7 @@ pub(super) const COMMANDS: &[(&str, &[&str])] = &[
     (
         "federation join",
         &[
-            "hivectl federation join --identity /private/hive-identity --roster /private/roster.json --authority-key KEY",
+            "hivectl federation join --identity /private/hive-identity --roster /private/roster.json --authority-key $AUTHORITY_KEY",
         ],
     ),
     (

@@ -714,15 +714,13 @@ hivectl federation init --authority /private/membership
 hivectl federation keygen --identity /private/hive-identity
 
 # On the authority, once for each machine, using its own certificate.
-hivectl federation admit --authority /private/membership --alias linux-03 \
-  --address 10.20.0.3:7447 --certificate "$CERTIFICATE"
+hivectl federation admit --authority /private/membership --alias linux-03 --address 10.20.0.3:7447 --certificate $CERTIFICATE
 hivectl federation admit --authority /private/membership --alias master \
   --address 10.20.0.1:7447 --certificate "$MASTER_CERTIFICATE" --operator
 hivectl federation roster --authority /private/membership --out /private/roster.json
 
 # On each stopped installation, after verifying the key independently.
-hivectl federation join --identity /private/hive-identity \
-  --roster /private/roster.json --authority-key "$AUTHORITY_KEY"
+hivectl federation join --identity /private/hive-identity --roster /private/roster.json --authority-key $AUTHORITY_KEY
 hivectl federation doctor
 hivectl nodes
 hivectl daemon start
@@ -745,8 +743,8 @@ local UUID. Stop the owner's daemon for `export` and start it again afterward.
 
 ```sh
 hivectl federation lookup --agent 00000000-0000-4000-8000-000000000001
-hivectl federation export --agent "$AGENT_ID" --to linux-03
-hivectl federation export --agent "$AGENT_ID" --to linux-03 --withdraw
+hivectl federation export --agent dh1.0723bf3207f7441582cdbb7dcf848cd4.3.a.42 --to master
+hivectl federation export --agent dh1.0723bf3207f7441582cdbb7dcf848cd4.3.a.42 --to master --withdraw
 ```
 
 Each grant covers one active agent and one peer. A peer can see up to 1,024
@@ -791,7 +789,7 @@ hivectl send "$REMOTE_ID" --body "Check the deployment" --request-id check-17
 hivectl messages "$REMOTE_ID" --limit 20
 hivectl wait --message "$MESSAGE_ID" --timeout 45
 hivectl send "$REMOTE_ID" --body "Report the branch" --wait --timeout 30
-hivectl output "$ARTIFACT_ID" --offset 0 --limit 65536
+hivectl output dh1.0723bf3207f7441582cdbb7dcf848cd4.3.f.9 --offset 0 --limit 65536
 ```
 
 - `queued_remote` means the sender's installation saved the message. A
@@ -826,7 +824,7 @@ sender-owned queued work to settle.
 If a grant disappears, Hive sends the message identity and digest without
 the prompt. The owner either repeats a prior receipt or rejects the input
 and advances. To request this explicitly for a blocked head, stop the
-origin daemon, run `hivectl federation skip --message "$MESSAGE_ID"`, and
+origin daemon, run `hivectl federation skip --message dh1.0723bf3207f7441582cdbb7dcf848cd4.3.m.37`, and
 restart it. A skip cannot undo admission. On permanent retirement,
 never-attempted messages become undeliverable and unconfirmed attempts
 become uncertain. Keep damaged records offline for reconciliation.
@@ -927,8 +925,8 @@ hivectl spawn reviewer --node linux-03 --project api --body "Review the current 
 hivectl status "$AGENT_ID"
 hivectl read "$AGENT_ID" --after 0 --limit 25
 hivectl approvals --agent "$AGENT_ID"
-hivectl approvals show "$APPROVAL_ID"
-hivectl respond "$APPROVAL_ID" --accept --request-id decision-17
+hivectl approvals show dh1.0723bf3207f7441582cdbb7dcf848cd4.3.p.6
+hivectl respond dh1.0723bf3207f7441582cdbb7dcf848cd4.3.p.6 --accept --request-id decision-17
 hivectl interrupt "$AGENT_ID" --request-id interrupt-17
 hivectl stop "$AGENT_ID" --request-id stop-17
 hivectl resume "$AGENT_ID" --request-id resume-17
@@ -983,8 +981,8 @@ On slot 2, create a dedicated bridge with no reviewer roles. Use absolute
 canonical paths. Stop the Hive daemon before exporting.
 
 ```sh
-comb --root "$COMB" credential create remote-hive --bridge --out /private/remote.json
-hivectl federation export-comb --knowledge-root "$COMB" --credential-file /private/remote.json
+comb --root /private/knowledge credential create remote-hive --bridge --out /private/remote.json
+hivectl federation export-comb --knowledge-root /private/knowledge --credential-file /private/remote.json
 ```
 
 Save the returned `comb_id` and `registration`. Restart the supervised Comb
@@ -1066,7 +1064,7 @@ Established keys can still recover at this limit. Once a result is known
 Hive drops the request payload and keeps a compact record of the decision.
 
 Before replacing or restoring a root, stop the services and permanently retire
-its ID with `hivectl federation retire-comb --comb-id "$COMB_ID"`. This is also
+its ID with `hivectl federation retire-comb --comb-id dh1.0723bf3207f7441582cdbb7dcf848cd4.2.c.1073741825`. This is also
 required for in-place restores, which can retain the directory identity.
 Register a new bridge and export and update both configurations. Never reuse
 a registration file for a copy or for a rotated bridge.
@@ -1077,13 +1075,10 @@ Stop the affected daemon before changing its installation. To rename a node
 use `hivectl federation update --authority /private/membership --slot 2
 --alias linux-02`. The slot, grants and pending requests stay bound to that
 installation. To change an
-address use `hivectl federation update --authority /private/membership --slot 2
---address 10.20.0.4:7447`. To rotate a key, run `keygen` with a fresh subdirectory
+address use `hivectl federation update --authority /private/membership --slot 2 --address 10.20.0.4:7447`. To rotate a key, run `keygen` with a fresh subdirectory
 inside the current identity directory on the affected machine and supply `--certificate "$NEW_CERTIFICATE"` to
-`update`. For permanent revocation use `hivectl federation retire --authority
-/private/membership --slot 2` and block that peer on the private network.
-Export the new roster to a fresh file and run `hivectl federation refresh
---roster /private/roster-next.json` on all remaining installations. Add
+`update`. For permanent revocation use `hivectl federation retire --authority /private/membership --slot 2` and block that peer on the private network.
+Export the new roster to a fresh file and run `hivectl federation refresh --roster /private/roster-next.json` on all remaining installations. Add
 `--new-key /private/hive-identity/next` on the rotating node. Restart the daemons.
 Peers on different revisions suspend exchanges until they agree.
 
@@ -1458,6 +1453,10 @@ Keep executables unchanged during commands.
 Recovery does not require a reboot.
 
 ## Spawn and branch agents
+
+To run on another machine, specify both `--node` and `--project` with a role.
+The worker resolves the project directory and checks its grants. See
+[Remote projects and controls](#remote-projects-and-controls).
 
 ```sh
 hivectl spawn reviewer --cwd /absolute/repo --body-file task.md
@@ -3341,7 +3340,7 @@ automatically corrected or routed to a different agent.
 
 | Tool | Purpose and example arguments |
 | --- | --- |
-| `hive_spawn` | Create a child; `{"role":"reviewer","body":"Review and send findings to PARENT_ID.","lifetime":"with_parent","request_id":"reviewer-1"}`. Use `one_shot: true` to complete after pending work settles, or `from_agent` for a branch. Hosted ordinary spawns inherit the caller's directory unless overridden. Optional `provider`, `auth`, `model`, `effort`, `preset`, `options`, `config`, `instructions`, `cwd`, `sandbox`, `name`, `api_fallback` and `attachments` follow the [spawn settings](#spawn-and-branch-agents). `instructions` and `config` are inline text, not file paths. |
+| `hive_spawn` | Create a child; `{"role":"reviewer","body":"Review and send findings to PARENT_ID.","lifetime":"with_parent","request_id":"reviewer-1"}`. Use `one_shot: true` to complete after pending work settles, or `from_agent` for a branch. Hosted ordinary spawns inherit the caller's directory unless overridden. For a remote worker, supply both `node` and `project`. Optional `provider`, `auth`, `model`, `effort`, `preset`, `options`, `config`, `instructions`, `cwd`, `sandbox`, `name`, `api_fallback` and `attachments` follow the [spawn settings](#spawn-and-branch-agents). `instructions` and `config` are inline text, not file paths. |
 | `hive_send` | Async input; `{"target":"AGENT_ID","body":"Review the fix.","request_id":"review-2"}`. Optional `mode` and `delay_seconds`. Optional `attachments` snapshots up to ten absolute paths. |
 | `hive_batch` | Atomic acceptance; `{"operations":[...],"request_id":"batch-1"}`. Add `"join":{}` to collect replies, then end your turn; see [joins](#collect-replies-with-a-join). |
 | `hive_set_options` | Change future settings; `{"target":"AGENT_ID","options":{"model":"sonnet","effort":"low"},"request_id":"options-1"}`. Optional `config` contains native overlay text. |

@@ -508,24 +508,34 @@ impl Shared {
         &self,
         peer: i64,
         env: Envelope,
-        deferred: &mut u64,
+        deferred: &mut Option<(i64, u64)>,
     ) -> Result<Receipt> {
-        if env
+        let receipt = if env
             .letter
             .as_ref()
             .is_some_and(|letter| !letter.files.is_empty())
         {
-            let receipt = self.receive_parcel(peer, env, deferred).await?;
-            if *deferred > 0 && receipt.decision != Decision::Busy {
-                tracing::info!(name:"federation.transfer_resolved",peer_slot=peer,sequence=receipt.key.seq,count=*deferred);
-                *deferred = 0;
-            }
-            return Ok(receipt);
+            self.receive_parcel(peer, env, deferred).await?
+        } else {
+            self.with(move |core| {
+                core.atomic(|core| Scope::read(core.store().distributed())?.decide(core, peer, env))
+            })
+            .await?
+        };
+        // Revocation may resolve a busy transfer with a fileless skip.
+        if let Some((seq, count)) = *deferred
+            && seq == receipt.key.seq
+            && receipt.decision != Decision::Busy
+        {
+            let decision = if receipt.decision == Decision::Accepted {
+                "accepted"
+            } else {
+                "rejected"
+            };
+            tracing::info!(name:"federation.transfer_resolved",peer_slot=peer,sequence=seq,count=count,decision=decision);
+            *deferred = None;
         }
-        self.with(move |core| {
-            core.atomic(|core| Scope::read(core.store().distributed())?.decide(core, peer, env))
-        })
-        .await
+        Ok(receipt)
     }
     pub(crate) async fn settle_mail(&self, peer: i64, ack: Receipt) -> Result<()> {
         self.with(move |core| {

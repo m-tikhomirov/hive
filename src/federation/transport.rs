@@ -83,7 +83,7 @@ impl Calls {
             .first_key_value()
             .is_some_and(|(_, (at, _))| at.elapsed() > Duration::from_secs(20))
         {
-            return Err(denied());
+            return Err(Error::state_io_from(std::io::ErrorKind::TimedOut.into()));
         }
         self.answering
             .try_join_next()
@@ -163,7 +163,7 @@ struct Session<'a> {
     hub: &'a Shared,
     phase: &'static str,
     health: &'a Outage,
-    deferred: u64,
+    deferred: Option<(i64, u64)>,
 }
 struct Snapshots {
     outbound: directory::Publisher,
@@ -324,7 +324,7 @@ impl Mesh {
             hub,
             health,
             phase: "directory",
-            deferred: 0,
+            deferred: None,
         };
         let result = session.run(stream, delay).await;
         // The active permit stays held until disconnection is committed.
@@ -563,6 +563,7 @@ impl Session<'_> {
             // connection stack, never in a shared reconnect queue.
             self.phase = "outbox";
             let (envelope, outcome) = hub.next_mail(peer, true, true).await?;
+            self.phase = "rpc";
             let answer = calls.ready()?;
             let lookup = if calls.waiting.len() < CALLS {
                 queries

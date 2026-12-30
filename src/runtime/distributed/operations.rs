@@ -87,17 +87,24 @@ impl Shared {
             Ok(Err(error)) if error.code() == "approval_closed" => {
                 Ok(Answer::Operation(Box::new(Reply::ClosedApproval)))
             }
-            Ok(Err(error)) => {
-                tracing::debug!(name:"federation.operation_failed",code=error.code());
-                Ok(match error.code() {
-                    "invalid_request" | "unknown_approval" | "unknown_agent"
-                    | "unknown_artifact" | "agent_purged" => Answer::Denied,
-                    "invalid_artifact_offset" => Answer::InvalidOffset,
-                    "artifact_unavailable" => Answer::ArtifactUnavailable,
-                    _ => Answer::Unavailable,
-                })
+            Ok(Err(error)) => Ok(match error.code() {
+                "invalid_request" | "unknown_approval" | "unknown_agent" | "unknown_artifact"
+                | "agent_purged" => Answer::Denied,
+                "invalid_artifact_offset" => Answer::InvalidOffset,
+                "artifact_unavailable" => Answer::ArtifactUnavailable,
+                _ => {
+                    tracing::warn!(name:"federation.operation_failed",peer_slot=peer,
+                        phase="owner_operation",code=error.code(),
+                        error=&error as &(dyn std::error::Error+'static),decision="unavailable");
+                    Answer::Unavailable
+                }
+            }),
+            Err(cause) => {
+                tracing::warn!(name:"federation.operation_failed",peer_slot=peer,
+                    phase="owner_operation",code="timeout",
+                    error=&cause as &(dyn std::error::Error+'static),decision="unavailable");
+                Ok(Answer::Unavailable)
             }
-            Err(_) => Ok(Answer::Unavailable),
         }
     }
     async fn handle(&self, peer: i64, op: Operation) -> Result<Reply> {
