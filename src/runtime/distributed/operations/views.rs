@@ -3,6 +3,12 @@ use super::*;
 impl Scope<'_> {
     pub(super) fn project_view(&self, q: &Queries, peer: i64, op: Operation) -> Result<Reply> {
         let value = match op {
+            Operation::Agents {
+                network,
+                owner,
+                after,
+                limit,
+            } => self.owner_listing(peer, network, owner, (after, limit))?,
             Operation::Status { target } => {
                 let agent = self.target(q, peer, &target)?;
                 let alias: String = self
@@ -13,7 +19,13 @@ impl Scope<'_> {
                         |r| r.get(0),
                     )
                     .runtime()?;
-                json!({"remote":true,"agent":{"id":target,"remote":true,"node":alias,"online":true,"stale":false,
+                let active_turn = match (agent.execution_id.as_deref(), agent.turn_id.as_deref()) {
+                    (Some(e), Some(t)) => self.turn(e, t)?,
+                    _ => None,
+                };
+                json!({"remote":true,"agent":{"id":target,"observed_at":crate::state::now(),"cached":false,
+                    "task_outcome":agent.task_outcome,"active_turn":active_turn,"queued":q.counts(&agent.id)?.queued,
+                    "held_for_build":q.agent_hold(&agent.id)?,"steering_supported":agent.steering.supported(),"remote":true,"node":alias,"online":true,"stale":false,
                     "name":agent.name,"role":agent.role,"state":agent.state,"paused":agent.paused,"ended":agent.terminal(),"sandbox":agent.sandbox}})
             }
             Operation::History {

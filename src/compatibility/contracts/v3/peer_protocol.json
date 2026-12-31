@@ -10,6 +10,21 @@
     "nonce": "00000000-0000-0000-0000-000000000000"
   },
   {
+    "projects": {},
+    "operations": [
+      "agents",
+      "status"
+    ],
+    "combs": []
+  },
+  {
+    "op": "agents",
+    "network": "00000000000000000000000000000000",
+    "owner": 1,
+    "after": 0,
+    "limit": 200
+  },
+  {
     "type": "heartbeat"
   },
   {

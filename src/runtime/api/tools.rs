@@ -52,6 +52,9 @@ struct StatusToolArgs {
 }
 
 #[derive(JsonSchema)]
+struct NodeToolArgs {}
+
+#[derive(JsonSchema)]
 struct CompleteToolArgs {
     #[schemars(rename = "body")]
     /// Final result and validation evidence, 1..65536 UTF-8 bytes.
@@ -83,6 +86,9 @@ fn generated<T: JsonSchema>() -> Value {
         .expect("tool argument structs generate object schemas")
         .entry("required")
         .or_insert_with(|| Value::Array(Vec::new()));
+    if schema.get("properties").is_none() {
+        schema["properties"] = serde_json::json!({});
+    }
     strip_metadata(&mut schema);
     schema
 }
@@ -341,7 +347,7 @@ fn mutation_tools() -> Vec<ToolDefinition> {
     ]
 }
 
-fn observation_tools() -> [ToolDefinition; 5] {
+fn observation_tools() -> [ToolDefinition; 6] {
     [
         ToolDefinition::new::<super::OptionsCatalogArgs>(
             Tool::OptionsCatalog,
@@ -350,6 +356,10 @@ fn observation_tools() -> [ToolDefinition; 5] {
         ToolDefinition::new::<StatusToolArgs>(Tool::Status, catalog::HIVE_STATUS_DESCRIPTION),
         ToolDefinition::new::<AgentsArgs>(Tool::Agents, catalog::HIVE_AGENTS_DESCRIPTION)
             .native_parallel_read(),
+        ToolDefinition::new::<NodeToolArgs>(
+            Tool::Nodes,
+            "List the machines in this mesh, their reachability, projects, available roles and registered Combs. Offline results are cached.",
+        ),
         ToolDefinition::new::<ReadArgs>(Tool::Read, catalog::HIVE_READ_DESCRIPTION),
         ToolDefinition::new::<MessagesArgs>(Tool::Messages, catalog::HIVE_MESSAGES_DESCRIPTION),
     ]

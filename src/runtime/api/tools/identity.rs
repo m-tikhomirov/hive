@@ -15,6 +15,7 @@ domain_enum!(
         Complete => "hive_complete",
         Terminate => "hive_terminate",
         Agents => "hive_agents",
+        Nodes => "hive_nodes",
         Read => "hive_read",
         Messages => "hive_messages",
         Status => "hive_status",

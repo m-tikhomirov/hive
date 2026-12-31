@@ -401,6 +401,14 @@ impl Shared {
         id: &str,
         args: &RequestEnvelope,
     ) -> Result<Option<Route>> {
+        if let Request::Agents(a) = &args.request
+            && !a.node.is_missing()
+            && a.auth.is_missing()
+            && a.parent.is_missing()
+            && !a.stalled_requested()
+        {
+            return self.route_listing(caller.clone(), a.clone()).await;
+        }
         if address(&args.request).is_none()
             && !matches!(&args.request,Request::Spawn(a) if !a.node.is_missing()||!a.project.is_missing())
         {

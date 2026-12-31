@@ -38,18 +38,17 @@ struct Admission {
     prior: Option<Outcome>,
 }
 impl Scope<'_> {
-    fn admit_knowledge(&self, core: &Core, peer: i64, call: &Call) -> Result<Admission> {
+    fn admit_knowledge(&self, peer: i64, call: &Call) -> Result<Admission> {
         self.verify(&call.comb_id, self.slot, Kind::Comb)?;
         self.verify(&call.claim.agent, peer, Kind::Agent)?;
         self.verify(&call.claim.execution, peer, Kind::Execution)?;
         self.verify(&call.claim.turn, peer, Kind::Turn)?;
         if call.operation.is_some() != call.right.writes()
-            || !core.config().distributed.comb_exports.iter().any(|g| {
-                g.peer == peer
-                    && g.access.comb_id == call.comb_id
-                    && g.access.role == call.claim.role
-                    && g.access.allow.contains(&call.right)
-            })
+            || call
+                .claim
+                .role
+                .as_ref()
+                .is_some_and(|role| role.is_empty() || role.len() > 128)
             || !self
                 .db
                 .query_row(
@@ -218,7 +217,7 @@ impl Shared {
         let admission = self
             .with(move |core| {
                 core.atomic(|core| {
-                    Scope::read(core.store().distributed())?.admit_knowledge(core, peer, &request)
+                    Scope::read(core.store().distributed())?.admit_knowledge(peer, &request)
                 })
             })
             .await?;
@@ -290,7 +289,7 @@ async fn invoke(
         Ok((connection, binding, path)) => {
             let claim = LocalClaim::Agent {
                 id: call.claim.agent.to_string(),
-                role: Some(call.claim.role.clone()),
+                role: call.claim.role.clone(),
                 execution: call.claim.execution.to_string(),
                 turn: call.claim.turn.to_string(),
             };

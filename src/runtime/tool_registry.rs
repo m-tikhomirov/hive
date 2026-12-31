@@ -1,6 +1,5 @@
 //! Compiled provider-facing tools and stable native request identities.
 use super::api;
-use crate::federation::knowledge::Access;
 #[cfg(feature = "comb")]
 use comb_protocol::service::mcp;
 use serde_json::Value;
@@ -9,7 +8,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 /// Both the worker and provider callback queue retire these on interrupt.
 pub(super) fn deferred(name: &str, args: &Value) -> bool {
-    (name == "hive_spawn" && args.get("node").is_some())
+    (matches!(name, "hive_spawn" | "hive_agents") && args.get("node").is_some())
         || (matches!(name, "hive_read" | "hive_status" | "hive_terminate")
             && args["target"]
                 .as_str()
@@ -18,21 +17,17 @@ pub(super) fn deferred(name: &str, args: &Value) -> bool {
 }
 #[cfg(test)]
 pub(super) fn tools(catalog: crate::compatibility::AgentCatalog, reviewer: Option<bool>) -> Value {
-    tools_for(catalog, reviewer, &[])
+    tools_for(catalog, reviewer, false)
 }
 #[cfg(feature = "comb")]
-fn remote_tool(name: &str, remote: &[Access]) -> bool {
-    if name == "hive_combs" {
-        return !remote.is_empty();
-    }
+fn remote_tool(name: &str, remote: bool) -> bool {
     remote
-        .iter()
-        .any(|g| g.allow.iter().any(|r| r.tool() == name))
+        && (name == "hive_combs" || crate::federation::knowledge::Right::from_tool(name).is_some())
 }
 pub(super) fn tools_for(
     catalog: crate::compatibility::AgentCatalog,
     reviewer: Option<bool>,
-    remote: &[Access],
+    remote: bool,
 ) -> Value {
     let base = api::catalog_tools(catalog);
     #[cfg(not(feature = "comb"))]
@@ -43,10 +38,10 @@ pub(super) fn tools_for(
     #[cfg(feature = "comb")]
     {
         let mut all = base.as_array().cloned().unwrap_or_default();
-        if !remote.is_empty() {
+        if remote {
             all.push(json!({"type":"function","name":"hive_combs","description":"List the remote Comb IDs and operations currently allowed for this agent. Service availability is checked on use.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}));
         }
-        if reviewer.is_some() || !remote.is_empty() {
+        if reviewer.is_some() || remote {
             for tool in mcp::tools(reviewer.unwrap_or(false)) {
                 let shared = remote_tool(&tool.name, remote);
                 if !shared && reviewer.is_none() {
@@ -93,7 +88,7 @@ pub(super) fn advertised_for(
     catalog: crate::compatibility::AgentCatalog,
     name: &str,
     reviewer: Option<bool>,
-    remote: &[Access],
+    remote: bool,
 ) -> bool {
     #[cfg(feature = "comb")]
     if remote_tool(name, remote) {
@@ -206,10 +201,7 @@ fn saved_catalog_is_required_and_unsupported_catalogs_are_not_rebound() {
 #[cfg(all(test, feature = "comb"))]
 #[test]
 fn remote_only_tools_are_pinned_and_require_a_selector() {
-    let grants:Vec<Access>=serde_json::from_value(json!([{
-        "comb_id":"dh1.11223344556677881122334455667788.2.c.5","role":"worker","allow":["get","append"]
-    }])).unwrap();
-    let tools = tools_for(crate::compatibility::AgentCatalog::CURRENT, None, &grants);
+    let tools = tools_for(crate::compatibility::AgentCatalog::CURRENT, None, true);
     let tools = tools.as_array().unwrap();
     for name in ["hive_combs", "comb_get", "comb_append"] {
         let t = tools.iter().find(|t| t["name"] == name).unwrap();
@@ -223,8 +215,5 @@ fn remote_only_tools_are_pinned_and_require_a_selector() {
             );
         }
     }
-    assert!(!tools.iter().any(|t| matches!(
-        t["name"].as_str(),
-        Some("comb_promote" | "comb_search" | "comb_capture")
-    )));
+    assert!(tools.iter().any(|t| t["name"] == "comb_search"));
 }

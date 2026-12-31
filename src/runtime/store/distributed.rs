@@ -26,10 +26,19 @@ impl Shared {
                     .ok_or_else(crate::federation::invalid)?
                     .install_update(&store.connection, signed)
             })?;
+            directory::Inventory::publish(core.store().distributed(), &core.config().distributed)?;
             core.retirement_notices()?;
             Ok(mesh)
         })
         .await
+    }
+    pub(crate) async fn accept_inventory(
+        &self,
+        peer: i64,
+        info: directory::Inventory,
+    ) -> Result<()> {
+        self.with(move |core| info.install(core.store().distributed(), peer))
+            .await
     }
     pub(crate) async fn export_projection(&self, peer: i64) -> Result<(i64, Projection)> {
         self.with(move |core| {

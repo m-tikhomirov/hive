@@ -18,6 +18,31 @@ fn db() -> (tempfile::TempDir, Connection) {
 }
 
 #[test]
+fn live_listing_pages_beyond_the_snapshot_without_duplicates() {
+    let (_tmp, db) = db();
+    db.execute("UPDATE dh_node SET ceiling=4096", []).unwrap();
+    db.execute("WITH RECURSIVE nums(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM nums WHERE i<1150)
+        INSERT INTO agents(id,data,process_options,auth_checked_revision,task_outcome,expired,auth,state)
+        SELECT printf('worker-%d',i),json_object('tool_catalog',3,'role','worker'),'{}',0,'open',0,'demo','idle' FROM nums",[]).unwrap();
+    let scope = Scope::read(&db).unwrap();
+    let mut after = 0;
+    let mut total = 0;
+    loop {
+        let page = scope
+            .owner_listing(1, NETWORK.into(), 2, (after, 200))
+            .unwrap();
+        assert!(listing::valid_page(&page, NETWORK, 2, after, 200));
+        total += page["agents"].as_array().unwrap().len();
+        let Some(last) = page["next_directory_after"].as_str() else {
+            break;
+        };
+        after = last.parse::<Id>().unwrap().serial;
+        assert!(!listing::valid_page(&page, NETWORK, 2, after, 200));
+    }
+    assert_eq!(total, 1151);
+}
+
+#[test]
 fn directory_cursor_uses_issuer_and_serial_not_names_or_availability() {
     let (_tmp, db) = db();
     let scope = Scope::read(&db).unwrap();

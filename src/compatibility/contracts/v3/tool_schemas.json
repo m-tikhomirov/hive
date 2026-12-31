@@ -667,6 +667,17 @@
     "type": "function"
   },
   {
+    "description": "List the machines in this mesh, their reachability, projects, available roles and registered Combs. Offline results are cached. Example: {\"name\":\"hive_nodes\",\"arguments\":{}}",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "name": "hive_nodes",
+    "type": "function"
+  },
+  {
     "description": "Read events by cursor (limit 1..200 rows, default 100), or a retained join snapshot with target=join:ID and no after/limit. For a large event artifact, use its read_target with after=byte offset and limit 4..65536 bytes (default 65536); follow next_offset until eof. Example: {\"name\":\"hive_read\",\"arguments\":{\"target\":\"AGENT_ID\",\"after\":0,\"limit\":100}}",
     "inputSchema": {
       "additionalProperties": false,

@@ -160,6 +160,42 @@ fn signatures_and_retirement_are_enforced() {
     assert!(run(root, &Command::Resume).is_err());
 }
 #[test]
+fn a_new_signed_membership_keeps_offline_inventory_only_for_surviving_slots() {
+    let net = Network::new(3);
+    let (db, _node) = net.open(0).unwrap();
+    let signed: Signed = load(&net.roster).unwrap();
+    let mut roster = signed.verify(&net.key).unwrap();
+    for slot in [2, 3] {
+        let record = json!({"projects":{"api":{"sandbox":"read-only","roles":["reviewer"]}},
+            "operations":["spawn","comb"],"combs":[{"id":format!("dh1.{}.{slot}.c.4",roster.federation),
+                "binding":uuid::Uuid::new_v4(),"name":"design"}]});
+        let inv: directory::Inventory = serde_json::from_value(record).unwrap();
+        inv.install(&db, slot).unwrap();
+    }
+    db.execute("UPDATE dh_peers SET seen=100,connected=1", [])
+        .unwrap();
+    roster.members[2].retired = true;
+    roster.members[1].alias = "renamed".to_owned();
+    roster.revision += 1;
+    db.execute("UPDATE dh_node SET revision=?1", [roster.revision])
+        .unwrap();
+    directory::reconcile(&db, &roster).unwrap();
+    let rows = directory::members(&db, false).unwrap();
+    assert_eq!(rows.len(), 2);
+    let kept = &rows[1];
+    assert_eq!(kept["alias"], "renamed");
+    assert_eq!(kept["online"], false);
+    assert_eq!(kept["observed_at"], 100);
+    assert_eq!(kept["projects"]["api"]["roles"][0], "reviewer");
+    assert_eq!(kept["combs"][0]["name"], "design");
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM dh_peers WHERE slot=3", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+#[test]
 fn roster_relay_rejects_forgery_and_recovers_after_anchor_publication() {
     use sha2::{Digest as _, Sha256};
     let net = Network::new(3);
@@ -912,6 +948,7 @@ fn export_comb_checks_selected_bridge_before_entering_state() {
     let state = cwd.join("absent");
     let path = cwd.join("bridge.json");
     let cmd = Command::ExportComb {
+        name: None,
         knowledge_root: cwd.clone(),
         credential_file: path.clone(),
     };

@@ -8,6 +8,7 @@ impl Console<'_> {
     pub(super) fn feed(&mut self, update: Feed) {
         match update {
             Feed::Tree(reply) => {
+                self.nodes = super::nodes::lines(&reply);
                 let views = &self.views;
                 self.sidebar.update(
                     sidebar::rows(&reply),

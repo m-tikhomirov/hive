@@ -633,3 +633,26 @@ fn the_button_bar_runs_the_prefix_actions() {
     assert!(click(&mut console, quit));
     assert!(console.quit);
 }
+
+#[test]
+fn directory_panel_shows_home_and_cached_projects_and_closes() {
+    let cfg = args(8);
+    let mut ui = console(&cfg);
+    let Feed::Tree(mut data) = tree(None) else {
+        unreachable!()
+    };
+    data["nodes"] = json!([{"alias":"here","local":true},{"alias":"away","operations":["spawn"],"projects":{"api":{"roles":["reviewer"],"sandbox":"read-only"}},"combs":[{"name":"design","id":"dh1.test"}]}]);
+    ui.feed(Feed::Tree(data));
+    prefixed(&mut ui, 'd');
+    let screen = render(&mut ui).0.join("\n");
+    for expected in [
+        "here  local",
+        "away  offline (cached)",
+        "api  [read-only]  reviewer",
+        "design  dh1.test",
+    ] {
+        assert!(screen.contains(expected), "{screen}");
+    }
+    key(&mut ui, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(matches!(ui.overlay, Overlay::None));
+}

@@ -249,7 +249,7 @@ macro_rules! agent_record {
             }
         }
     };
-    (@public $this:ident, remote_combs) => {Vec::new()};
+    (@public $this:ident, mesh_comb_role) => {None};
     (@listed instructions) => { false };
     (@listed profile) => { false };
     (@listed completion_pending) => { false };
@@ -322,9 +322,18 @@ pub struct CombCapability {
     pub reviewer: bool,
 }
 
+/// Presence pins the mesh toolset, including for a profile-only spawn.
+/// A missing role never acquires reviewer privileges.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeshComb {
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub role: Option<String>,
+}
+
 agent_record! {
     #[serde(default)]
-    remote_combs:Vec<crate::federation::knowledge::Access> => Vec::is_empty,
+    mesh_comb_role:Option<MeshComb> => Option::is_none,
     id: String,
     tool_catalog: crate::compatibility::AgentCatalog,
     #[serde(deserialize_with = "serde::Deserialize::deserialize")]

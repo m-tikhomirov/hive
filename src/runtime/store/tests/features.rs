@@ -16,10 +16,9 @@ fn with_comb(id: &str, n: usize) -> Agent {
     let mut held = bound(id);
     if n.is_multiple_of(2) {
         held.comb = None;
-        held.remote_combs = serde_json::from_value(serde_json::json!([{
-            "comb_id":"dh1.11223344556677881122334455667788.2.c.5","role":"worker","allow":["get"]
-        }]))
-        .unwrap();
+        held.mesh_comb_role = Some(crate::runtime::domain::MeshComb {
+            role: Some("worker".into()),
+        });
         assert!(!crate::runtime::features::available(&held));
     }
     held

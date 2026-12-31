@@ -144,6 +144,12 @@ impl Console<'_> {
                 }
                 true
             }
+            Overlay::Nodes(_) => {
+                if !self.hits.overlay.contains(point) {
+                    self.overlay = Overlay::None;
+                }
+                true
+            }
             Overlay::None => false,
         }
     }
@@ -159,6 +165,14 @@ impl Console<'_> {
     /// A wheel step scrolls what is under the pointer; views keep their focus.
     fn wheel(&mut self, point: Position, up: bool, event: MouseEvent) -> bool {
         match self.overlay {
+            Overlay::Nodes(ref mut offset) if self.hits.overlay.contains(point) => {
+                *offset = if up {
+                    offset.saturating_sub(1)
+                } else {
+                    offset.saturating_add(1)
+                };
+                return true;
+            }
             Overlay::Attention if self.hits.overlay.contains(point) => {
                 self.attention.step(up);
                 return true;

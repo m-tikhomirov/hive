@@ -23,6 +23,23 @@ async fn poisoned_registry_cannot_strand_admission_or_idle_waits_or_spin_interru
     let mut permit = None;
     let mut hub = fixture.hub.clone();
     hub.local_slot = Some(1);
+    hub.enrolled = true;
+    let db = crate::runtime::open_for_enrollment(&fixture.temp.path().join("mesh.sqlite")).unwrap();
+    db.execute("INSERT INTO dh_node VALUES(1,'11112222333344445555666677778888',1,'a','b',0,1,NULL,0,1000)",[]).unwrap();
+    db.execute(
+        "INSERT INTO dh_peers(slot,alias,operator,revision) VALUES(1,'alpha',0,1),(2,'beta',0,1)",
+        [],
+    )
+    .unwrap();
+    let reader = crate::runtime::reader::Reader::start(
+        crate::runtime::store::Queries::open_read_only(&fixture.temp.path().join("mesh.sqlite"))
+            .unwrap(),
+        hub.published.clone(),
+        Arc::default(),
+        Arc::default(),
+        hub.wake.clone(),
+    );
+    assert!(hub.reader.set(reader.reader.downgrade()).is_ok());
     {
         let mut driver = SessionLoop {
             applied_turn_selection: agent.desired_selection(),
@@ -123,6 +140,18 @@ async fn poisoned_registry_cannot_strand_admission_or_idle_waits_or_spin_interru
             assert!(!driver.start_tool(&local).await.unwrap());
         }
 
+        let listing = |id, node| {
+            IncomingFrame::parse(
+                serde_json::json!({"id":id,"method":"item/tool/call","params":{
+                    "threadId":"thread","turnId":"turn","tool":"hive_agents","callId":format!("call-{id}"),
+                    "arguments":{"node":node}
+                }}),
+            )
+        };
+        assert!(!driver.start_tool(&listing(21, "alpha")).await.unwrap());
+        assert!(driver.start_tool(&listing(22, "beta")).await.unwrap());
+        assert_eq!(driver.pending_tools.len(), 8);
+
         driver.interrupt_sent = true;
         let retired = IncomingFrame::parse(
             serde_json::json!({"id":20,"method":"item/tool/call","params":{
@@ -134,7 +163,10 @@ async fn poisoned_registry_cannot_strand_admission_or_idle_waits_or_spin_interru
         driver.abandon_tools().await.unwrap();
         assert!(driver.pending_tools.is_empty());
     }
-    let calls = transport.callback_log();
+    drop(reader.reader);
+    reader.thread.join().unwrap().unwrap();
+    let mut calls = transport.callback_log();
+    assert!(calls.remove(0).to_string().contains("agent_busy"));
     assert_eq!(calls[0], serde_json::json!({"forgotten":20}));
     assert_eq!(calls.len(), 9);
     assert!(calls.iter().all(|c| c["forgotten"].is_number()));

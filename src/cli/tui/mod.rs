@@ -2,6 +2,7 @@
 //! tabs and splits hold `hivectl attach` views; an attention queue collects
 //! pending questions; a dialog spawns agents.
 mod interaction;
+mod nodes;
 mod render;
 mod roles_failure;
 mod updates;
@@ -204,6 +205,7 @@ enum Focus {
 
 enum Overlay {
     None,
+    Nodes(usize),
     Attention,
     Spawn(Box<spawn::Dialog>),
 }
@@ -227,6 +229,7 @@ struct Console<'a> {
     closed: Vec<Instant>,
     focus: Focus,
     overlay: Overlay,
+    nodes: Vec<String>,
     /// Where the next agent picked in the sidebar opens; by default its own tab.
     place: Option<Place>,
     status: String,
@@ -264,6 +267,7 @@ impl<'a> Console<'a> {
             closed: Vec::new(),
             focus: Focus::Sidebar,
             overlay: Overlay::None,
+            nodes: Vec::new(),
             place: None,
             status: String::new(),
             connected: false,

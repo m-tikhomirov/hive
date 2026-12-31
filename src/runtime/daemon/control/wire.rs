@@ -28,7 +28,7 @@ impl Output {
     pub(super) async fn project(
         self,
         reader: &crate::runtime::reader::Reader,
-        combined: bool,
+        tree: Option<bool>,
     ) -> Result<Self> {
         if let Payload::Live(mut page) = self.payload {
             if page.items.iter().any(|item| item.turn_id.is_some()) {
@@ -53,10 +53,11 @@ impl Output {
             ));
         }
         let mut value = reader.project(encode(Ok(self), None)).await?;
-        if combined {
+        if let Some(combined) = tree {
             value = reader
                 .directory(move |q| {
-                    crate::runtime::distributed::Scope::read(q.distributed())?.combined_tree(value)
+                    crate::runtime::distributed::Scope::read(q.distributed())?
+                        .combined_tree(value, combined)
                 })
                 .await?;
         }

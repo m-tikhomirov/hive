@@ -569,7 +569,7 @@ fn comb_identity(
             "Comb tool belongs to an ended or interrupted turn.",
         ));
     }
-    if agent.comb.is_none() && agent.remote_combs.is_empty() {
+    if agent.comb.is_none() && agent.mesh_comb_role.is_none() {
         return Err(Error::unsupported_operation(
             "No Comb is configured for this agent.",
         ));
@@ -588,7 +588,7 @@ fn comb_identity(
     Ok(super::comb::Attestation {
         tool_catalog: agent.tool_catalog,
         binding,
-        remote: !agent.remote_combs.is_empty(),
+        remote: agent.mesh_comb_role.is_some(),
         claim: comb_protocol::service::auth::Claim::Agent {
             id: agent.id,
             role: agent.role,

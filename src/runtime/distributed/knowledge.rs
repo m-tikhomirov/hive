@@ -1,4 +1,4 @@
-//! Pinned remote knowledge grants and the origin's durable key namespace.
+//! Live Comb discovery and the origin's durable key namespace.
 use super::*;
 use crate::{
     federation::{
@@ -34,51 +34,27 @@ fn active(core: &Core, caller: &Caller) -> Result<Agent> {
         || agent.redirect_pending
         || agent.terminal()
         || agent.turn_id.is_none()
-        || agent.remote_combs.is_empty()
+        || agent.mesh_comb_role.is_none()
         || agent.tool_catalog.number() < 3
     {
         return Err(denied());
     }
     Ok(agent)
 }
-fn effective(core: &Core, agent: &Agent, scope: &Scope<'_>) -> Result<Vec<Access>> {
-    let mut grants = Vec::new();
-    for saved in &agent.remote_combs {
-        let id = &saved.comb_id;
-        if id.federation != scope.network
-            || id.issuer == scope.slot
-            || id.kind != Kind::Comb
-            || Some(&saved.role) != agent.role.as_ref()
-        {
-            continue;
-        }
-        let Some(current) = core
-            .config()
-            .distributed
-            .comb_targets
-            .iter()
-            .find(|g| g.comb_id == *id && g.role == saved.role)
-        else {
-            continue;
-        };
-        if !scope
-            .db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM dh_peers WHERE slot=?1 AND operator=0)",
-                [id.issuer],
-                |r| r.get::<_, bool>(0),
-            )
-            .runtime()?
-        {
-            continue;
-        }
-        let mut grant = saved.clone();
-        grant.allow.retain(|r| current.allow.contains(r));
-        if !grant.allow.is_empty() {
-            grants.push(grant);
+fn effective(agent: &Agent, scope: &Scope<'_>) -> Result<Vec<Access>> {
+    let role = agent.mesh_comb_role.as_ref().ok_or_else(denied)?;
+    let mut roots = Vec::new();
+    for (_, info) in crate::federation::directory::discovered(scope.db, scope.slot)? {
+        for store in info.combs {
+            roots.push(Access {
+                name: store.name,
+                comb_id: store.id,
+                role: role.role.clone(),
+                allow: Right::ALL.to_vec(),
+            });
         }
     }
-    Ok(grants)
+    Ok(roots)
 }
 fn provenance(s: &Scope<'_>, a: &Agent) -> Result<Claim> {
     let execution = a.execution_id.as_deref().ok_or_else(denied)?;
@@ -87,7 +63,7 @@ fn provenance(s: &Scope<'_>, a: &Agent) -> Result<Claim> {
         agent: s.qualified(&a.id, "a")?.parse()?,
         execution: s.qualified(execution, "e")?.parse()?,
         turn: s.turn(execution, turn)?.ok_or_else(denied)?.parse()?,
-        role: a.role.clone().ok_or_else(denied)?,
+        role: a.mesh_comb_role.clone().ok_or_else(denied)?.role,
     })
 }
 struct LocalKey {
@@ -215,7 +191,7 @@ impl Shared {
                 .with(move |core| {
                     let a = active(core, &caller)?;
                     let s = Scope::read(core.store().distributed())?;
-                    Ok(json!({"combs":effective(core,&a,&s)?}))
+                    Ok(json!({"combs":effective(&a,&s)?}))
                 })
                 .await
                 .map_err(comb::runtime_error);
@@ -227,9 +203,7 @@ impl Shared {
                 core.atomic(|core| {
                     let agent = active(core, &caller)?;
                     let s = Scope::read(core.store().distributed())?;
-                    let allowed = effective(core, &agent, &s)?
-                        .iter()
-                        .any(|a| a.comb_id == id && a.allow.contains(&right));
+                    let allowed = id.federation==s.network && id.kind==Kind::Comb && id.issuer!=s.slot && s.member(id.issuer)?;
                     let claim = provenance(&s, &agent)?;
                     let mut call = Call {
                         comb_id: id,

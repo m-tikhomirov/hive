@@ -277,7 +277,12 @@ builds omit these tools and `hive_evidence`; do not try to invoke them. A saved
 agent reported as `held_for_build: "comb"` needs the capable build restored; its
 queued messages remain durable. A call or wait can return `held` immediately.
 
-If `hive_combs` is available, call it with `{}` to see permitted remote
+Use `hive_nodes` with `{}` to discover machines, project roles, sandbox
+ceilings and registered Combs. Use `hive_agents` with `node` to page a live
+owner beyond its cached entries. Check `cached` and `stale` before relying
+on availability. An existing agent can discover new peers and roots.
+
+If `hive_combs` is available, call it with `{}` to see remote
 knowledge roots. Pass the chosen `comb_id` on every remote operation. Omitting
 it selects the local binding. Reuse the same request ID when retrying a write.
 Do not copy credentials or retry a failed remote write against another root.

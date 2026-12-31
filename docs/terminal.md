@@ -109,6 +109,7 @@ key (or click the button bar):
 | `1`–`9` | Go to tab N |
 | `n`, `p` | Next or previous tab |
 | `a` | Questions waiting for you |
+| `d` | Show mesh nodes, projects, roles and Comb IDs. Scroll with ↑ or ↓ and close with Esc. |
 | `c` | Spawn an agent |
 | `q` | Quit |
 | Ctrl-A | Send Ctrl-A itself to the view |

@@ -105,6 +105,9 @@ pub(crate) enum Command {
     /// Register one local Comb and its dedicated non-reviewer bridge while stopped.
     #[cfg(feature = "comb")]
     ExportComb {
+        /// Display name in the mesh directory (defaults to comb-SERIAL).
+        #[arg(long,value_parser=id::alias)]
+        name: Option<String>,
         /// Absolute canonical path to the local Comb root.
         #[arg(long)]
         knowledge_root: PathBuf,
@@ -451,6 +454,7 @@ impl Command {
             Self::ExportComb {
                 knowledge_root,
                 credential_file,
+                ..
             } => return comb_paths(knowledge_root, credential_file),
             Self::Admit {
                 address,

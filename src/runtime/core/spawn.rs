@@ -61,36 +61,20 @@ impl Core {
         let catalog = choice
             .source
             .map_or(caller_catalog, |s| s.agent.tool_catalog);
-        // Only a local human can endow a fresh role. No delegated grant
-        // means no remote authority, including batches and peer spawns.
-        let inherited = choice.source.map(|s| s.agent.remote_combs.clone());
+        let inherited = choice.source.map(|s| s.agent.mesh_comb_role.clone());
         let mut plan = self.build_spawn_plan(args, choice, identity, catalog)?;
-        if let Some(saved) = inherited {
-            if !saved.is_empty()
-                && (!caller.is_human()
-                    || saved
-                        .iter()
-                        .any(|g| Some(&g.role) != plan.agent.role.as_ref()))
+        // The catalog stays stable while peers come and go. A branch keeps
+        // the source's principal even if its current local role is different.
+        plan.agent.mesh_comb_role = inherited.unwrap_or_else(|| {
+            if cfg!(feature = "comb") && self.store.installation.is_some() && catalog.number() >= 3
             {
-                return Err(crate::federation::denied());
+                Some(crate::runtime::domain::MeshComb {
+                    role: plan.agent.role.clone(),
+                })
+            } else {
+                None
             }
-            plan.agent.remote_combs = saved;
-        } else if caller.is_human()
-            && catalog.number() >= 3
-            && let Some(role) = plan.agent.role.as_ref()
-        {
-            plan.agent.remote_combs = self
-                .config
-                .distributed
-                .comb_targets
-                .iter()
-                .filter(|g| g.role == *role)
-                .cloned()
-                .collect();
-            if !plan.agent.remote_combs.is_empty() && self.store.installation.is_none() {
-                return Err(crate::federation::denied());
-            }
-        }
+        });
         crate::runtime::features::require(&plan.agent)?;
         self.persist_spawn(caller, args, plan, facts.attachments(envelope)?)
     }
@@ -418,7 +402,7 @@ impl AgentSeed {
         Agent {
             tool_catalog: self.tool_catalog,
             id: self.id,
-            remote_combs: Vec::new(),
+            mesh_comb_role: None,
             comb: resolved.comb,
             mcp_servers: resolved.mcp_servers,
             role: self.role,

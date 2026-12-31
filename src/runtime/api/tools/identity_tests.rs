@@ -6,7 +6,14 @@ fn advertised_names_roundtrip_and_every_example_keeps_exact_bytes() {
         let tool = Tool::parse(name).unwrap();
         assert_eq!(tool.as_str(), *name);
         assert!(TOOLS.arguments.contains_key(&tool));
-        assert_eq!(catalog::example(name), original_examples::example(name));
+        if tool == Tool::Nodes {
+            assert_eq!(
+                catalog::example(name),
+                r#"{"name":"hive_nodes","arguments":{}}"#
+            );
+        } else {
+            assert_eq!(catalog::example(name), original_examples::example(name));
+        }
     }
     assert_eq!(TOOLS.arguments.len(), Tool::VALUES.len());
     assert_eq!(

@@ -684,9 +684,30 @@ impl Session<'_> {
         }
         Ok(())
     }
+    async fn exchange_inventory(
+        &mut self,
+        mut read: &mut tokio::io::ReadHalf<Stream>,
+        mut write: &mut tokio::io::WriteHalf<Stream>,
+    ) -> Result<()> {
+        let (hub, peer) = (self.hub, self.peer);
+        self.phase = "inventory";
+        let info = hub.inventory.as_deref().ok_or_else(invalid)?;
+        let (sent, received) = timeout(Duration::from_secs(15), async {
+            tokio::join!(
+                send(&mut write, info),
+                receive::<directory::Inventory>(&mut read, MAX_FRAME)
+            )
+        })
+        .await
+        .map_err(|e| invalid().with_source(e))?;
+        sent?;
+        hub.accept_inventory(peer, received?).await?;
+        Ok(())
+    }
     async fn run(&mut self, stream: Stream, mut delay: Option<&mut u64>) -> Result<()> {
         let (hub, peer) = (self.hub, self.peer);
         let (mut read, mut write) = tokio::io::split(stream);
+        self.exchange_inventory(&mut read, &mut write).await?;
         let mut snapshots = Snapshots {
             outbound: directory::Publisher::default(),
             inbound: directory::Receiver::default(),
@@ -923,6 +944,16 @@ fn peer_protocol_contract() {
         "v3/peer_protocol.json",
         &(
             v,
+            serde_json::from_value::<directory::Inventory>(
+                serde_json::json!({"projects":{},"operations":["agents","status"],"combs":[]}),
+            )
+            .unwrap(),
+            super::operations::Operation::Agents {
+                network: "0".repeat(32),
+                owner: 1,
+                after: 0,
+                limit: 200,
+            },
             Frame::Heartbeat,
             Frame::Directory(page),
             Frame::Traffic(Box::new(packet)),

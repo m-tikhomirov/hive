@@ -82,6 +82,7 @@ CREATE TABLE dh_peers(
     revision INTEGER NOT NULL,
     policy INTEGER NOT NULL DEFAULT 1 CHECK(policy>0),
     inbound_policy INTEGER NOT NULL DEFAULT 0 CHECK(inbound_policy>=0),
+    inventory TEXT,
     seen INTEGER,
     connected INTEGER NOT NULL DEFAULT 0 CHECK(connected IN (0,1))
 ) STRICT;
@@ -272,9 +273,9 @@ END;
 -- The derived hold flag also covers a role with no local credential.
 ALTER TABLE agents DROP COLUMN comb_bound;
 ALTER TABLE agents ADD COLUMN comb_bound INTEGER GENERATED ALWAYS AS
-    (json_extract(data,'$.comb') IS NOT NULL OR json_extract(data,'$.remote_combs') IS NOT NULL) VIRTUAL;
+    (json_extract(data,'$.comb') IS NOT NULL OR json_extract(data,'$.mesh_comb_role') IS NOT NULL) VIRTUAL;
 CREATE TABLE dh_knowledge_roots(
-    id TEXT PRIMARY KEY, store TEXT NOT NULL, registration TEXT NOT NULL,
+    id TEXT PRIMARY KEY, store TEXT NOT NULL, name TEXT NOT NULL, registration TEXT NOT NULL,
     binding TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1))
 ) STRICT;
 CREATE UNIQUE INDEX dh_one_export ON dh_knowledge_roots(store) WHERE retired=0;

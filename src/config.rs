@@ -418,6 +418,7 @@ impl Config {
         Ok(value)
     }
     fn validate_values(&self) -> Result<()> {
+        crate::federation::directory::check_projects(&self.distributed)?;
         if !self.distributed.valid(self) {
             return Err(invalid());
         }

@@ -46,6 +46,7 @@ pub(super) fn example(name: &str) -> &'static str {
             "{\"name\":\"hive_terminate\",\"arguments\":{\"target\":\"AGENT_ID\",\
             \"request_id\":\"terminate-1\"}}"
         }
+        Tool::Nodes => r#"{"name":"hive_nodes","arguments":{}}"#,
         Tool::Agents => r#"{"name":"hive_agents","arguments":{"limit":100}}"#,
         Tool::Read => {
             r#"{"name":"hive_read","arguments":{"target":"AGENT_ID","after":0,"limit":100}}"#

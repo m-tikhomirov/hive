@@ -420,11 +420,13 @@ impl ClientRequest<'_> {
                 api::ControlReply::default(),
             )),
             Route::Local(args, project) => {
-                let combined =
-                    matches!(&args.request,Request::Tree(t) if t.all.copied()==Some(true));
+                let tree = match &args.request {
+                    Request::Tree(t) => Some(t.all.copied() == Some(true)),
+                    _ => None,
+                };
                 let response = self.execute_local(id, *args, cleanup_request_id).await?;
                 if project {
-                    return response.project(self.reader, combined).await;
+                    return response.project(self.reader, tree).await;
                 }
                 Ok(response)
             }
@@ -745,9 +747,9 @@ async fn tree(
         .optional(Op::Tree, "/after", "a version returned by tree")?
         .copied();
     let wait = wait(&tree.wait_ms, Op::Tree)?;
-    let (_, all) = super::super::read_api::tree_selection(tree)?;
+    super::super::read_api::tree_selection(tree)?;
     // Peer changes are outside the local live event generation.
-    let wait = if shared.enrolled && all && args.control_protocol.is_none_or(|n| n >= 3) {
+    let wait = if shared.enrolled && args.control_protocol.is_none_or(|n| n >= 3) {
         wait.min(std::time::Duration::from_secs(1))
     } else {
         wait

@@ -207,6 +207,7 @@ pub(super) enum Action {
     /// The other view of a split.
     Other,
     Attention,
+    Nodes,
     Spawn,
     Quit,
 }
@@ -233,6 +234,7 @@ impl Action {
             'p' => Self::Previous,
             'o' => Self::Other,
             'a' => Self::Attention,
+            'd' => Self::Nodes,
             'c' => Self::Spawn,
             'q' => Self::Quit,
             _ => return None,

@@ -164,6 +164,14 @@ pub(super) async fn dispatch_tool(
             .as_object_mut()
             .expect("validated tool arguments are an object");
         fields.insert("op".into(), Value::String(op.to_owned()));
+        if name == "hive_nodes" {
+            let caller = Caller::Agent {
+                id: execution.id.to_owned(),
+                execution: execution.execution.to_owned(),
+                turn: params.turn_id().map(str::to_owned),
+            };
+            return Ok(execution.shared.mesh_nodes(caller).await.into());
+        }
         let request_id = fields.remove("request_id");
         let id = request_id
             .as_ref()

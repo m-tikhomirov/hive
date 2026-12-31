@@ -9,7 +9,9 @@ use crate::cli::federation_input as input;
 use crate::sqlite::RuntimeResult as _;
 use base64::Engine as _;
 use hive_input::Code;
-use rusqlite::{Connection, OptionalExtension, params};
+#[cfg(feature = "comb")]
+use rusqlite::OptionalExtension;
+use rusqlite::{Connection, params};
 use std::{cell::RefCell, os::unix::fs::MetadataExt, sync::Arc};
 
 const RANGE: i64 = 1 << 30;
@@ -470,21 +472,36 @@ pub(super) fn nodes(root: &Path) -> Result<Value> {
             }
             anchor.validate(root, &tx)?;
             let mut result = view(&anchor)?;
-            let revision = anchor.roster()?.revision;
-            let now = i64::try_from(state::now()).map_err(|e| invalid().with_source(e))?;
+            // The daemon may not have run since join or offline refresh.
+            // A cached row cannot add, rename or revive a signed member.
+            let revision: i64 = tx
+                .query_row("SELECT revision FROM dh_node", [], |r| r.get(0))
+                .runtime()?;
+            let rows = if result["revision"] == revision {
+                super::directory::members(&tx, anchor.paused)?
+            } else {
+                Vec::new()
+            };
             for node in result["nodes"].as_array_mut().ok_or_else(damaged)? {
-                let slot = node["slot"].as_i64().ok_or_else(damaged)?;
-                let local = slot == anchor.binding.slot;
-                let observation=tx.query_row("SELECT seen,connected FROM dh_peers WHERE slot=?1 AND revision=?2 AND seen IS NOT NULL",
-                    params![slot,revision], |r|Ok((r.get::<_,i64>(0)?,r.get::<_,bool>(1)?))).optional().runtime()?;
-                let online = !anchor.paused
-                    && observation.is_some_and(|(seen, connected)| {
-                        connected && (now - super::directory::FRESH..=now).contains(&seen)
-                    });
+                let local = node["slot"] == anchor.binding.slot;
                 node["local"] = json!(local);
-                node["online"] = json!(if local { None } else { Some(online) });
-                node["observed_at"] = json!(observation.map(|(t, _)| t));
-                node["stale"] = json!(!local && !online);
+                node["online"] = json!((!local).then_some(false));
+                node["stale"] = json!(!local);
+                node["observed_at"] = Value::Null;
+                if node["retired"] != true
+                    && let Some(row) = rows.iter().find(|v| v["slot"] == node["slot"])
+                {
+                    for field in [
+                        "online",
+                        "stale",
+                        "observed_at",
+                        "projects",
+                        "combs",
+                        "operations",
+                    ] {
+                        node[field] = row[field].clone();
+                    }
+                }
             }
             tx.commit().runtime()?;
             Ok(result)
@@ -730,6 +747,7 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
     }
     #[cfg(feature = "comb")]
     if let Command::ExportComb {
+        name,
         knowledge_root,
         credential_file,
     } = cmd
@@ -738,7 +756,7 @@ pub(super) fn manage(root: &Path, cmd: &Command) -> Result<Value> {
             &db,
             &binding,
             &mut anchor,
-            knowledge_root,
+            (name.as_deref(), knowledge_root),
             (credential_file, bridge.ok_or_else(invalid)?),
         );
     }
@@ -920,17 +938,11 @@ fn registered_comb(db: &Connection, name: &str) -> Result<Option<(String, String
     .runtime()
 }
 #[cfg(feature = "comb")]
-fn export_comb(
-    db: &Connection,
-    binding: &Binding,
-    anchor: &mut Anchor,
+fn export_directory(
     knowledge_root: &Path,
-    (credential_file, connection): (&Path, Bridge),
-) -> Result<Value> {
-    use comb_protocol::service::export::Binding as Record;
-    if anchor.fenced || anchor.paused || anchor.roster()?.member(binding.slot)?.operator {
-        return Err(denied());
-    }
+    credential_file: &Path,
+    binding: &Binding,
+) -> Result<(PathBuf, std::fs::Metadata)> {
     let root = knowledge_root
         .canonicalize()
         .map_err(Error::state_io_from)?;
@@ -943,6 +955,36 @@ fn export_comb(
     {
         return Err(denied());
     }
+    Ok((root, metadata))
+}
+#[cfg(feature = "comb")]
+fn check_export_capacity(db: &Connection) -> Result<()> {
+    if db
+        .query_row(
+            "SELECT count(*) FROM dh_knowledge_roots WHERE retired=0",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .runtime()?
+        >= 16
+    {
+        return Err(denied());
+    }
+    Ok(())
+}
+#[cfg(feature = "comb")]
+fn export_comb(
+    db: &Connection,
+    binding: &Binding,
+    anchor: &mut Anchor,
+    (label, knowledge_root): (Option<&str>, &Path),
+    (credential_file, connection): (&Path, Bridge),
+) -> Result<Value> {
+    use comb_protocol::service::export::Binding as Record;
+    if anchor.fenced || anchor.paused || anchor.roster()?.member(binding.slot)?.operator {
+        return Err(denied());
+    }
+    let (root, metadata) = export_directory(knowledge_root, credential_file, binding)?;
     let store = connection.credential.comb_id;
     let name = String::from_utf8(encode(&store)?).map_err(|e| invalid().with_source(e))?;
     let prior = registered_comb(db, &name)?;
@@ -962,8 +1004,19 @@ fn export_comb(
         if encode(&value)? != saved.as_bytes() || load::<Record>(Path::new(&path))? != value {
             return Err(denied());
         }
-        return Ok(json!({"comb_id":id,"registration":path}));
+        let old: String = db
+            .query_row(
+                "SELECT name FROM dh_knowledge_roots WHERE id=?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .runtime()?;
+        if label.is_some_and(|s| s != old) {
+            return Err(denied());
+        }
+        return Ok(json!({"comb_id":id,"registration":path,"name":old}));
     }
+    check_export_capacity(db)?;
     // Reserve before publication. Failure burns the ID even if the
     // external record was committed but SQLite was never updated.
     let (used, ceiling) = anchor.reserve()?;
@@ -975,6 +1028,7 @@ fn export_comb(
         serial,
     }
     .to_string();
+    let label = label.map_or_else(|| format!("comb-{serial}"), str::to_owned);
     let path = binding.directory.join(format!("comb-{serial}.json"));
     let value = record(id.clone());
     save(&path, &value, false)?;
@@ -990,17 +1044,18 @@ fn export_comb(
     )
     .runtime()?;
     tx.execute(
-        "INSERT INTO dh_knowledge_roots(id,store,registration,binding) VALUES(?1,?2,?3,?4)",
+        "INSERT INTO dh_knowledge_roots(id,store,name,registration,binding) VALUES(?1,?2,?3,?4,?5)",
         params![
             id,
             name,
+            label,
             path.to_str().ok_or_else(invalid)?,
             String::from_utf8(encode(&value)?).map_err(|e| invalid().with_source(e))?
         ],
     )
     .runtime()?;
     tx.commit().runtime()?;
-    Ok(json!({"comb_id":id,"registration":path}))
+    Ok(json!({"comb_id":id,"registration":path,"name":label}))
 }
 
 pub(crate) struct Installation {

@@ -39,8 +39,12 @@ impl Console<'_> {
             .into_iter()
             .map(|(start, end, action)| (buttons.x + start, buttons.x + end, action))
             .collect();
+        if let Overlay::Nodes(ref mut scroll) = self.overlay {
+            super::nodes::draw(frame, body, &self.nodes, scroll, self.connected);
+            hits.overlay = body;
+        }
         match &self.overlay {
-            Overlay::None => {}
+            Overlay::None | Overlay::Nodes(_) => {}
             Overlay::Attention => {
                 (hits.overlay, hits.entries) = self.draw_attention(frame, body);
             }
@@ -145,7 +149,7 @@ impl Console<'_> {
         if self.router.pending() {
             return Line::from(Span::styled(
                 format!(
-                    "{} … s sidebar  t tab  v|h split  w close  1-9 n p o tabs  a attention  c \
+                    "{} … s sidebar  t tab  v|h split  w close  1-9 n p o tabs  a attention  d nodes  c \
                         spawn  q quit",
                     self.prefix()
                 ),

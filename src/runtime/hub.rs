@@ -143,6 +143,7 @@ pub(super) struct StartedHub {
 pub struct Hub {
     pub(super) enrolled: bool,
     pub(super) local_slot: Option<i64>,
+    pub(crate) inventory: Option<Arc<crate::federation::directory::Inventory>>,
     pub(super) routes: Arc<super::distributed::Routes>,
     pub(super) operator_only: bool,
     pub(super) transfer_slots: Arc<tokio::sync::Semaphore>,
@@ -184,6 +185,18 @@ impl Hub {
             notified.await;
         }
     }
+    fn inventory(core: &Core) -> Result<Option<Arc<crate::federation::directory::Inventory>>> {
+        if core.store().installation.is_none() {
+            return Ok(None);
+        }
+        Self::reconcile_files(core)?;
+        crate::federation::directory::Inventory::publish(
+            core.store().distributed(),
+            &core.config().distributed,
+        )
+        .map(Arc::new)
+        .map(Some)
+    }
     pub(super) fn start(
         core: Core,
         wake: Arc<Wake>,
@@ -196,9 +209,7 @@ impl Hub {
             .as_ref()
             .map(crate::federation::Installation::slot);
         let enrolled = local_slot.is_some();
-        if enrolled {
-            Self::reconcile_files(&core)?;
-        }
+        let inventory = Self::inventory(&core)?;
         let published = super::reader::Published::new(&core)?;
         let operator_only = core
             .store()
@@ -249,6 +260,7 @@ impl Hub {
             hub: Self {
                 operator_only,
                 local_slot,
+                inventory,
                 enrolled,
                 routes: Arc::default(),
                 transfer_slots: Arc::new(tokio::sync::Semaphore::new(8)),

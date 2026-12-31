@@ -60,7 +60,7 @@ impl Codec {
                 self.config.tool_catalog,
                 tool,
                 self.config.comb_reviewer,
-                &self.config.remote_combs,
+                self.config.mesh_comb,
             ));
         }
         if self.config.mcp_servers.keys().any(|server| {

@@ -1,5 +1,5 @@
 //! A project resolves to a local working tree, role set and sandbox ceiling.
-use super::id::{Id, valid_slot};
+use super::id::Id;
 use crate::{
     config::{Config, Sandbox},
     runtime::api::RespondArgs,
@@ -10,8 +10,6 @@ use std::{collections::BTreeMap, path::PathBuf};
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Policy {
-    pub comb_targets: Vec<super::knowledge::Access>,
-    pub comb_exports: Vec<super::knowledge::Grant>,
     pub projects: BTreeMap<String, Project>,
 }
 #[derive(Clone, Debug, Deserialize)]
@@ -37,25 +35,12 @@ impl Policy {
                 && s.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         };
-        self.comb_targets.len() <= 128
-            && self.comb_exports.len() <= 512
-            && self.comb_targets.iter().enumerate().all(|(i, g)| {
-                g.valid()
-                    && config.roles.contains_key(&g.role)
-                    && self.comb_targets[..i]
-                        .iter()
-                        .all(|p| p.role != g.role || p.comb_id != g.comb_id)
-            })
-            && self
-                .comb_exports
-                .iter()
-                .all(|g| valid_slot(g.peer) && g.access.valid())
-            && self.projects.iter().all(|(name, p)| {
-                valid(name)
-                    && p.cwd.is_absolute()
-                    && !p.roles.is_empty()
-                    && p.roles.iter().all(|r| config.roles.contains_key(r))
-            })
+        self.projects.iter().all(|(name, p)| {
+            valid(name)
+                && p.cwd.is_absolute()
+                && !p.roles.is_empty()
+                && p.roles.iter().all(|r| config.roles.contains_key(r))
+        })
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -103,6 +88,12 @@ pub(crate) enum Operation {
     },
     Seal {
         token: Token,
+    },
+    Agents {
+        network: String,
+        owner: i64,
+        after: i64,
+        limit: i64,
     },
     Status {
         target: Id,

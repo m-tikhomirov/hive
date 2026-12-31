@@ -1,6 +1,7 @@
 //! Directory snapshots are cut from one SQLite read, paged on the stream,
 //! and visible to readers only after the last page commits. Each authenticated
 //! link owns its sequence space. Reconnect replaces it with a fresh snapshot.
+mod inventory;
 use super::{
     Deserialize, Result, Serialize,
     authority::Roster,
@@ -9,6 +10,7 @@ use super::{
     invalid,
 };
 use crate::sqlite::RuntimeResult as _;
+pub(crate) use inventory::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 
@@ -25,8 +27,13 @@ pub(super) fn reconcile(db: &Connection, roster: &Roster) -> Result<()> {
         [roster.revision],
     )
     .runtime()?;
-    db.execute("DELETE FROM dh_peers WHERE revision<>?1", [roster.revision])
-        .runtime()?;
+    // Retain last-known capabilities for sleeping members. Only the slot
+    // survives a rename. Connectivity and projection state require a new cut.
+    db.execute(
+        "UPDATE dh_peers SET connected=0,policy=1,inbound_policy=0 WHERE revision<>?1",
+        [roster.revision],
+    )
+    .runtime()?;
     for m in &roster.members {
         db.execute("INSERT INTO dh_streams(peer,retired) VALUES(?1,?2) ON CONFLICT(peer) DO UPDATE SET retired=max(retired,excluded.retired)",params![m.slot,m.retired]).runtime()?;
         if m.retired {
@@ -35,11 +42,13 @@ pub(super) fn reconcile(db: &Connection, roster: &Roster) -> Result<()> {
         }
         db.execute(
             "INSERT INTO dh_peers(slot,alias,operator,revision) VALUES(?1,?2,?3,?4)
-          ON CONFLICT(slot) DO UPDATE SET alias=excluded.alias,operator=excluded.operator",
+          ON CONFLICT(slot) DO UPDATE SET alias=excluded.alias,operator=excluded.operator,revision=excluded.revision",
             params![m.slot, m.alias, m.operator, roster.revision],
         )
         .runtime()?;
     }
+    db.execute("DELETE FROM dh_peers WHERE revision<>?1", [roster.revision])
+        .runtime()?;
     Ok(())
 }
 

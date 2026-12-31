@@ -189,7 +189,8 @@ This human viewer also works while the daemon is stopped. See the
 
 To discover agents on other machines, [enroll each installation](docs/cli-reference.md#distributed-hive-membership)
 on a private network such as Tailscale. Every enrolled machine trusts the others. Run `hivectl nodes` to
-check connectivity and `hivectl agents --node linux-03` to see that node’s
+find each machine’s projects, roles and Combs. Agents use `hive_nodes` for
+the same directory. Run `hivectl agents --node linux-03` to see that node’s
 shared agents. Copy the full ID for `hivectl status`. Names can repeat across
 machines. Each agent keeps its own conversation on its home machine.
 [Send messages between machines](docs/cli-reference.md#messaging-across-nodes)

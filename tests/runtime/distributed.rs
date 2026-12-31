@@ -199,6 +199,13 @@ fn see(f: &Harness, alias: &str, id: &str) {
         support::wait::POLL_INTERVAL,
         "visible peer",
         || {
+            if !ctl(f, &["nodes"])["nodes"]
+                .as_array()?
+                .iter()
+                .any(|n| n["alias"] == alias && n["online"] == true)
+            {
+                return None;
+            }
             let rows = f.ok(json!({"op":"agents","node":alias}));
             (rows["agents"][0]["id"] == id && rows["agents"][0]["online"] == true).then_some(())
         },
@@ -206,6 +213,10 @@ fn see(f: &Harness, alias: &str, id: &str) {
     let status = ctl(f, &["status", id]);
     assert_eq!(status["agent"]["id"], id);
     assert_eq!(status["agent"]["node"], alias);
+    assert_eq!(status["agent"]["cached"], false);
+    assert!(status["agent"]["queued"].is_u64());
+    assert!(status["agent"]["steering_supported"].is_boolean());
+    assert!(status["agent"]["task_outcome"].is_string());
     assert_eq!(status["remote"], true);
     assert!(status["agent"].get("cwd").is_none());
 }
@@ -219,6 +230,21 @@ fn two_owners_agree_on_addresses_and_replace_disconnected_snapshots() {
     b.start();
     see(&a, "beta", &second);
     see(&b, "alpha", &first);
+    let tree = a.ok(json!({"op":"tree","root":first}));
+    assert!(
+        tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| node["alias"] == "beta")
+    );
+    assert!(
+        tree["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["remote"] != true)
+    );
     assert_eq!(
         ctl(&a, &["agents", "--limit", "1"])["next_directory_after"],
         first
@@ -228,8 +254,14 @@ fn two_owners_agree_on_addresses_and_replace_disconnected_snapshots() {
         second
     );
     b.shutdown();
+    let started = std::time::Instant::now();
+    let scoped = a.ok(json!({"op":"tree","root":first,"after":tree["version"],"wait_ms":25000}));
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(scoped["nodes"][1]["online"], false, "{scoped}");
     let cached = ctl(&a, &["status", &second]);
     assert_eq!(cached["remote"], true, "{cached}");
+    assert_eq!(cached["agent"]["cached"], true);
+    assert_eq!(ctl(&a, &["agents", "--node", "beta"])["cached"], true);
     assert_eq!(cached["agent"]["stale"], true, "{cached}");
     assert_eq!(cached["agent"]["online"], false, "{cached}");
     for args in [&["nodes"][..], &["federation", "doctor"][..]] {
@@ -885,6 +917,12 @@ fn any_hosted_agent_can_launch_a_remote_worker_and_receive_a_reply() {
     a.start();
     b.start();
     see(&b, "alpha", &lead);
+    let nodes = remote_tool(&a, &lead, "hive_nodes", json!({}));
+    assert_eq!(
+        nodes["nodes"][1]["projects"]["api"],
+        json!({"roles":["reviewer"],"sandbox":"read-only"}),
+        "{nodes}"
+    );
     let spawn = remote_tool(
         &a,
         &lead,
@@ -893,6 +931,9 @@ fn any_hosted_agent_can_launch_a_remote_worker_and_receive_a_reply() {
     );
     let child = spawn["agent_id"].as_str().unwrap();
     received(&a, &lead, child, "pong");
+    let live = remote_tool(&a, &lead, "hive_agents", json!({"node":"beta"}));
+    assert_eq!(live["agents"][0]["id"], child, "{live}");
+    assert_eq!(live["cached"], false);
     let status = b.ok(json!({"op":"status","target":child}));
     assert!(status["agent"]["parent_id"].is_null());
     assert_eq!(status["agent"]["lifetime"], "independent");

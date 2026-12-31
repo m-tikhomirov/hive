@@ -199,24 +199,58 @@ fn output(value: &Value, id: &Id, offset: u64, limit: u64) -> bool {
         && o.eof == (o.next_offset == o.bytes)
         && (n > 0 || o.eof)
 }
+fn status(v: &Value, target: &Id) -> bool {
+    let a = &v["agent"];
+    fields(v, &["remote", "agent"])
+        && v["remote"] == true
+        && fields(
+            a,
+            &[
+                "id",
+                "remote",
+                "node",
+                "online",
+                "stale",
+                "name",
+                "role",
+                "state",
+                "paused",
+                "ended",
+                "sandbox",
+                "observed_at",
+                "cached",
+                "task_outcome",
+                "active_turn",
+                "queued",
+                "held_for_build",
+                "steering_supported",
+            ],
+        )
+        && agent(a, target)
+        && a["stale"] == false
+        && a["ended"].is_boolean()
+        && a["paused"].is_boolean()
+        && a["steering_supported"].is_boolean()
+        && a["observed_at"].is_u64()
+        && a["cached"] == false
+        && a["queued"].is_u64()
+        && a["task_outcome"]
+            .as_str()
+            .and_then(crate::runtime::domain::TaskOutcome::parse)
+            .is_some()
+        && (a["active_turn"].is_null() || issued(&a["active_turn"], target, Kind::Turn))
+        && serde_json::from_value::<Option<api::RequiredBuild>>(a["held_for_build"].clone()).is_ok()
+}
 pub(super) fn check(op: &Operation, v: &Value) -> Result<()> {
     let a = &v["agent"];
     let ok = match op {
-        Operation::Status { target } => {
-            fields(v, &["remote", "agent"])
-                && v["remote"] == true
-                && fields(
-                    a,
-                    &[
-                        "id", "remote", "node", "online", "stale", "name", "role", "state",
-                        "paused", "ended", "sandbox",
-                    ],
-                )
-                && agent(a, target)
-                && a["stale"] == false
-                && a["ended"].is_boolean()
-                && a["paused"].is_boolean()
-        }
+        Operation::Agents {
+            network,
+            owner,
+            after,
+            limit,
+        } => super::super::listing::valid_page(v, network, *owner, *after, *limit),
+        Operation::Status { target } => status(v, target),
         Operation::Attach {
             target,
             after,

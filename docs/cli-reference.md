@@ -746,6 +746,13 @@ control socket on any member can operate the mesh, including answering
 approvals. Use `--operator` for a machine that runs no agents. Worker nodes
 also have human controls. Enroll only machines you trust with this authority.
 
+Use `hive_nodes` with `{}` inside an agent, or press Ctrl-A then `d` in the
+TUI, to see node aliases, operations, available projects and their roles and
+sandbox ceilings, and named Combs. A disconnected peer's last advertised
+inventory can still be useful for planning. The owner checks requests on use.
+The project directory on each machine can contain up to 32 KiB of compact
+JSON for names, role lists and sandbox ceilings. Local paths are excluded.
+
 ### Find and share agents
 
 New federation-capable agents, including children, appear automatically.
@@ -764,7 +771,10 @@ slot and serial. Copy `next_directory_after` to `--directory-after` with the
 same filters until it is null. The directory includes node, name, role,
 state, federation capability and freshness. The combined view caches up to
 1,024 recent active agents per peer. A saved ID still works outside the cache.
-Remote `status` asks the owner, can fall back to a cached summary when
+Use `--node` to page the full active list on a remote owner. In an agent
+use `hive_agents` with `{"node":"linux-03"}`. Check `cached` before treating a
+page as complete. Live `status` includes the task outcome, active turn ID,
+queue depth, build hold and steering support. It falls back to a cached summary when
 disconnected and refuses `--instructions`. A disconnected listing or one
 older than 15 seconds is stale. It disappears after five minutes.
 Standalone listings
@@ -920,16 +930,16 @@ receives the coordinator's reply address.
 ### An agent on one node uses Comb on another
 
 Only the owner runs the knowledge service. Use a full Hive build on both
-machines. The following setup lets human-spawned agents in the
-`implementor` role on slot 1 use a Comb on slot 2. It never copies the
-credential, knowledge files, vector index or model to slot 1.
+machines. Register each Comb once on its owner. Existing agents on other
+machines discover it as soon as the owner reconnects. Credentials, knowledge
+files, vector indexes and models stay with the owner.
 
 On slot 2, create a dedicated bridge with no reviewer roles. Use absolute
 canonical paths. Stop the Hive daemon before exporting.
 
 ```sh
 comb --root /private/knowledge credential create remote-hive --bridge --out /private/remote.json
-hivectl federation export-comb --knowledge-root /private/knowledge --credential-file /private/remote.json
+hivectl federation export-comb --name design --knowledge-root /private/knowledge --credential-file /private/remote.json
 ```
 
 Save the returned `comb_id` and `registration`. Restart the supervised Comb
@@ -947,34 +957,10 @@ knowledge root. Each service start verifies the root and bridge before
 listening. Hive checks the peer process on the connected socket before
 sending the credential.
 
-Set the following in slot 2's Hive configuration using the actual export ID.
-
-```yaml
-distributed:
-  comb_exports:
-    - peer: 1
-      role: implementor
-      comb_id: dh1.0723bf3207f7441582cdbb7dcf848cd4.2.c.1073741825
-      allow: [get, search, append, capture, put]
-```
-
-On slot 1 give the local role the matching target. Remove operations the
-role does not need. A read grant covers the whole root, including authored
-text. Use separate roots when readers should see different content.
-
-```yaml
-distributed:
-  comb_targets:
-    - role: implementor
-      comb_id: dh1.0723bf3207f7441582cdbb7dcf848cd4.2.c.1073741825
-      allow: [get, search, append]
-```
-
-Restart both Hive daemons and spawn the role locally. The agent's saved
-grants are a ceiling. Both nodes recheck current configuration. The agent
-can have remote access alone. A child created by an agent or a remote
-operator receives no remote Comb grants. A human branch retains its source
-grants. A hosted agent cannot branch a conversation with these grants.
+Start the owner's Hive daemon. The name is a label. Always use the qualified
+ID to address a Comb, even when names coincide. An owner can register up to
+16 active roots. Local children and remote workers use their own role.
+A branch keeps the source's Comb role. A local Comb credential is optional.
 
 Use `hive_combs` with `{}` for the agent's permitted targets on its home
 node. The owner checks availability and permissions on use. For a remote

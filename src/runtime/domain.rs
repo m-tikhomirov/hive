@@ -13,7 +13,7 @@ pub(crate) use crate::enums::{domain_enum, wire_enum};
 use serde::{Deserialize, Serialize};
 
 mod agent;
-pub use agent::{Agent, AuthCutoff, CombCapability, ProviderProcess, SteeringCapability};
+pub use agent::{Agent, AuthCutoff, CombCapability, MeshComb, ProviderProcess, SteeringCapability};
 pub(crate) use agent::{ListedAgent, PublicAgent};
 
 /// A requested selection, captured independently of subsequent desired changes.

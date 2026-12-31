@@ -13,7 +13,7 @@ impl Console<'_> {
             Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key, now),
             Event::Paste(text) => match &mut self.overlay {
                 Overlay::Spawn(dialog) => dialog.paste(text),
-                Overlay::Attention => {}
+                Overlay::Attention | Overlay::Nodes(_) => {}
                 Overlay::None if self.focus == Focus::Sidebar => self.sidebar.paste(text),
                 Overlay::None => {
                     if let Some(view) = self.active_view() {
@@ -56,6 +56,12 @@ impl Console<'_> {
                 }
                 spawn::Key::Cancel => self.overlay = Overlay::None,
                 spawn::Key::None => {}
+            },
+            Overlay::Nodes(offset) => match key.code {
+                KeyCode::Esc => self.overlay = Overlay::None,
+                KeyCode::Up => *offset = offset.saturating_sub(1),
+                KeyCode::Down => *offset = offset.saturating_add(1),
+                _ => {}
             },
             Overlay::Attention => match self.attention.key(key) {
                 attention::Key::Open(agent) => self.open_question(&agent, now),
@@ -128,6 +134,7 @@ impl Console<'_> {
             Action::Next => self.show(Layout::next),
             Action::Previous => self.show(Layout::previous),
             Action::Other => self.show(Layout::other),
+            Action::Nodes => self.overlay = Overlay::Nodes(0),
             Action::Attention => {
                 self.overlay = Overlay::Attention;
                 self.attention.selected = 0;

@@ -250,7 +250,7 @@ impl Canary<'_> {
         let config = Arc::new(SessionConfig {
             tool_catalog: crate::compatibility::AgentCatalog::CURRENT,
             comb_reviewer: None,
-            remote_combs: Vec::new(),
+            mesh_comb: false,
             mcp_servers: crate::config::McpServers::default(),
             id: session.clone(),
             history: provider::claude::History::New(

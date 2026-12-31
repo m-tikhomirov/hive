@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 mod knowledge;
 #[cfg(feature = "comb")]
 pub(super) use knowledge::CombOperations;
+mod listing;
 mod mail;
 mod observation;
 mod operations;
@@ -37,6 +38,17 @@ pub(super) enum Route {
     Local(Box<RequestEnvelope>, bool),
 }
 impl Shared {
+    pub(in crate::runtime) async fn mesh_nodes(&self, caller: Caller) -> Result<Value> {
+        if !self.enrolled {
+            return Ok(json!({"nodes":[],"enrolled":false}));
+        }
+        self.peer_reader()?.directory(move|q|{
+            caller.check_read(q)?;
+            let db=q.distributed();
+            let s=Scope::read(db)?;
+            Ok(json!({"nodes":crate::federation::directory::members(db,false)?,"enrolled":true,"slot":s.slot,"federation":s.network}))
+        }).await
+    }
     pub(super) async fn route(
         &self,
         caller: &Caller,
@@ -206,10 +218,11 @@ impl<'a> Scope<'a> {
             .filter(|row| row["id"] == target.to_string())
             .ok_or(error)?;
         row["stale"] = json!(true);
+        row["cached"] = json!(true);
         row["online"] = json!(false);
         Ok(json!({"remote":true,"agent":row}))
     }
-    fn list(&self, args: &AgentsArgs) -> Result<Value> {
+    fn directory_query(&self, args: &AgentsArgs) -> Result<(Option<i64>, i64, i64, i64)> {
         use super::api::pagination::{number, rows};
         use hive_input::Code;
         let page =
@@ -273,9 +286,13 @@ impl<'a> Scope<'a> {
             return Err(bad_cursor());
         }
         let (slot, serial) = cursor.map_or((0, 0), |id| (id.issuer, id.serial));
+        Ok((filter, slot, serial, limit))
+    }
+    fn list(&self, args: &AgentsArgs) -> Result<Value> {
+        let (filter, slot, serial, limit) = self.directory_query(args)?;
         let mut agents = self.rows(filter, (slot, serial), limit + 1)?;
         let mut next = None;
-        if u64::try_from(agents.len()).map_err(|e| invalid().with_source(e))? > n {
+        if i64::try_from(agents.len()).map_err(|e| invalid().with_source(e))? > limit {
             agents.pop();
             next = agents.last().map(|a| a["id"].clone());
         }
@@ -314,7 +331,7 @@ impl<'a> Scope<'a> {
             let online=r.get::<_,bool>(7)? && now-seen<=FRESH;
             Ok(json!({"id":id,"node":r.get::<_,String>(2)?,"name":r.get::<_,Option<String>>(3)?,
                 "role":r.get::<_,Option<String>>(4)?,"state":r.get::<_,String>(5)?,"remote":issuer!=self.slot,
-                "observed_at":seen,"online":online,"stale":!online,"federation_capable":r.get::<_,bool>(8)?,
+                "observed_at":seen,"cached":issuer!=self.slot,"online":online,"stale":!online,"federation_capable":r.get::<_,bool>(8)?,
                 "ended":r.get::<_,bool>(9)?,"exported":r.get::<_,bool>(10)?}))
         }).runtime()?.collect::<rusqlite::Result<Vec<_>>>().runtime()?;
         Ok(page)
@@ -322,7 +339,11 @@ impl<'a> Scope<'a> {
 }
 
 impl Scope<'_> {
-    pub(in crate::runtime) fn combined_tree(&self, mut page: Value) -> Result<Value> {
+    pub(in crate::runtime) fn combined_tree(
+        &self,
+        mut page: Value,
+        combined: bool,
+    ) -> Result<Value> {
         let label: String = self
             .db
             .query_row(
@@ -331,7 +352,11 @@ impl Scope<'_> {
                 |r| r.get(0),
             )
             .runtime()?;
+        page["nodes"] = json!(crate::federation::directory::members(self.db, false)?);
         let items = page["agents"].as_array_mut().ok_or_else(invalid)?;
+        if !combined {
+            return Ok(page);
+        }
         for row in &mut *items {
             row["node"] = json!(label);
             row["online"] = json!(true);

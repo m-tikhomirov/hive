@@ -27,10 +27,37 @@ fn page(service: &CombService) -> Value {
         run: None,
     }))
 }
+fn mesh_principals(a: &Harness, remote: &CombService, id: &Value, source: &str) {
+    let roleless=a.spawned(json!({"op":"spawn","cwd":a.tmp.path(),"auth":"main","model":"gpt-5.6-terra","body":"reply:ready"})).agent_id;
+    a.settled(&roleless);
+    let branch = a
+        .spawned(json!({"op":"spawn","from_agent":source,"role":"ping","body":"reply:ready"}))
+        .agent_id;
+    a.settled(&branch);
+    for (agent, slug, role) in [
+        (&roleless, "concepts/roleless", Value::Null),
+        (&branch, "concepts/branch", json!("implementor")),
+    ] {
+        let info = remote_tool(a, agent, "hive_combs", json!({}));
+        assert_eq!(info["combs"][0]["role"], role);
+        remote_tool(
+            a,
+            agent,
+            "comb_put",
+            json!({"comb_id":id,"slug":slug,"markdown":"---\ntitle: Claim\n---\nRecorded","request_id":"record"}),
+        );
+        let page = remote.get(slug);
+        let author = &page["page"]["metadata"]["author"];
+        assert_eq!(author["id"], agent.as_str());
+        assert_eq!(author["role"], role);
+        let read = remote_tool(a, agent, "comb_get", json!({"comb_id":id,"slug":slug}));
+        assert_eq!(read["hash"], page["hash"]);
+    }
+}
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "The same request key traverses withdrawal, restoration, retries and local conflicts"
+    reason = "The same request key traverses discovery, restoration, retries and local conflicts"
 )]
 fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
     let (mut a, mut b) = pair();
@@ -38,6 +65,14 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
     let mut remote = CombService::new();
     let initial = page(&local);
     page(&remote);
+    a.edit_config(|c| c["comb"] = json!({"credential_file":local.credential}));
+    a.start();
+    let agent = a.spawn("reply:ready");
+    a.settled(&agent);
+    assert_eq!(
+        remote_tool(&a, &agent, "hive_combs", json!({}))["combs"],
+        json!([])
+    );
     let bridge = remote.remote_bridge();
     let root = remote.directory.path().canonicalize().unwrap();
     let enrollment = ctl(
@@ -45,6 +80,8 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
         &[
             "federation",
             "export-comb",
+            "--name",
+            "design",
             "--knowledge-root",
             root.to_str().unwrap(),
             "--credential-file",
@@ -54,20 +91,12 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
     let record = PathBuf::from(enrollment["registration"].as_str().unwrap());
     let id = &enrollment["comb_id"];
     remote.registered(&record);
-    let grant = json!({"comb_id":id,"role":"implementor","allow":["search","get","append","capture","put"]});
-    a.edit_config(|c| {
-        c["comb"] = json!({"credential_file":local.credential});
-        c["distributed"] = json!({"comb_targets":[grant]});
-    });
-    b.edit_config(|c| {
-        let mut export = grant.clone();
-        export["peer"] = json!(1);
-        c["distributed"] = json!({"comb_exports":[export]});
-    });
     b.start();
-    a.start();
-    let agent = a.spawn("reply:ready");
-    a.settled(&agent);
+    online(&a);
+    let nodes = remote_tool(&a, &agent, "hive_nodes", json!({}));
+    let store = &nodes["nodes"][1]["combs"][0];
+    assert_eq!(store["name"], "design", "{nodes}");
+    assert_eq!(store["id"], *id);
     let list = remote_tool(&a, &agent, "hive_combs", json!({}));
     assert_eq!(list["combs"][0]["comb_id"], *id);
     let slug = "components/writer";
@@ -101,22 +130,8 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
     let never_sent = hosted(&a, &agent, "comb_append", missing.clone(), false);
     assert_eq!(never_sent["error"]["file_committed"], false, "{never_sent}");
     assert_eq!(never_sent["error"]["code"], "comb_unavailable");
-    b.edit_config(|c| c["distributed"] = json!({}));
     b.start();
-    online(&b);
-    let withdrawn = hosted(&a, &agent, "comb_append", append.clone(), false);
-    assert_eq!(withdrawn["error"]["code"], "uncertain", "{withdrawn}");
-    assert_eq!(withdrawn["error"]["file_committed"], true);
-    assert_eq!(withdrawn["error"]["operation_id"], operation);
-    assert_eq!(withdrawn["error"]["request_id"], "stable-1");
-    b.shutdown();
-    b.edit_config(|c| {
-        let mut export = grant.clone();
-        export["peer"] = json!(1);
-        c["distributed"] = json!({"comb_exports":[export]});
-    });
-    b.start();
-    online(&b);
+    online(&a);
     let retry = remote_tool(&a, &agent, "comb_append", append.clone());
     assert_eq!(retry["operation_id"], operation);
     assert_eq!(retry["replayed"], true);
@@ -225,8 +240,10 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
         c.as_object_mut().unwrap().remove("comb");
     });
     a.start();
+    online(&a);
     let other = a.spawn("reply:ready");
     a.settled(&other);
+    mesh_principals(&a, &remote, id, &other);
     let access = remote_tool(&a, &other, "hive_combs", json!({}));
     assert_eq!(access["combs"][0]["comb_id"], *id);
     let second = remote_tool(
@@ -260,9 +277,10 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
     );
     let child = child["agent_id"].as_str().unwrap();
     a.settled(child);
-    let no_grant = hosted(&a, child, "hive_combs", json!({}), false);
-    assert!(no_grant["error"]["code"].is_string());
-
+    assert_eq!(
+        remote_tool(&a, child, "hive_combs", json!({}))["combs"][0]["comb_id"],
+        *id
+    );
     // Same address, identical root and credentials, different process.
     // Require EOF on the actual socket before even one credential byte.
     remote.stop();
@@ -292,8 +310,23 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
     assert!(listener.wait().unwrap().success());
 
     a.shutdown();
-    a.edit_config(|c| c["distributed"] = json!({}));
+    b.shutdown();
+    ctl(
+        &b,
+        &[
+            "federation",
+            "retire-comb",
+            "--comb-id",
+            id.as_str().unwrap(),
+        ],
+    );
+    b.start();
     a.start();
+    online(&a);
+    assert_eq!(
+        remote_tool(&a, &other, "hive_combs", json!({}))["combs"],
+        json!([])
+    );
     let revoked = hosted(
         &a,
         &other,

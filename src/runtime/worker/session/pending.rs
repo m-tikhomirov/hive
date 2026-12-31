@@ -64,15 +64,37 @@ impl SessionLoop<'_> {
                 .parse::<crate::federation::id::Id>()
                 .is_ok_and(|id| id.issuer == local)
     }
+    async fn saturated(&mut self, frame: &IncomingFrame, name: &str) -> Result<bool> {
+        if !self.interrupt_sent && name == "hive_agents" {
+            match self
+                .execution
+                .shared
+                .local_listing(frame.params().arguments())
+                .await
+            {
+                Ok(true) => return Ok(false),
+                Ok(false) => {}
+                Err(error) => {
+                    let value = super::response(Err(error));
+                    self.rpc
+                        .send(outgoing::tool_reply(frame.raw_id(), &value, false))
+                        .await?;
+                    return Ok(true);
+                }
+            }
+        }
+        self.reject_busy_tool(frame, name).await?;
+        Ok(true)
+    }
     pub(super) async fn start_tool(&mut self, frame: &IncomingFrame) -> Result<bool> {
         let params = frame.params();
         let Some(name) = params.raw_tool().as_str() else {
             return Ok(false);
         };
-        if !crate::runtime::tool_registry::deferred(name, params.arguments()) {
-            return Ok(false);
-        }
-        if !frame.has_id() || frame.method() != Some(&ServerMethod::ToolCall) {
+        if !crate::runtime::tool_registry::deferred(name, params.arguments())
+            || !frame.has_id()
+            || frame.method() != Some(&ServerMethod::ToolCall)
+        {
             return Ok(false);
         }
         let matching = self.active.as_ref().is_some_and(|active| {
@@ -87,17 +109,14 @@ impl SessionLoop<'_> {
             self.rpc.forget_tool(frame.raw_id().clone()).await?;
             return Ok(true);
         }
-        if self.local_call(name, params.arguments()) {
-            return Ok(false);
-        }
-        let Some(active) = self.active.as_ref().filter(|a| {
-            params.thread_id() == Some(self.thread_id) && params.turn_id() == Some(&a.turn_id)
-        }) else {
+        let Some(active) = self.active.as_ref() else {
             return Ok(false);
         };
+        if !matching || self.local_call(name, params.arguments()) {
+            return Ok(false);
+        }
         if self.interrupt_sent || self.pending_tools.len() >= 8 {
-            self.reject_busy_tool(frame, name).await?;
-            return Ok(true);
+            return self.saturated(frame, name).await;
         }
         let turn = active.turn_id.clone();
         let future: Pin<Box<dyn Future<Output = Reply> + Send + '_>> = if hive_call(name) {
