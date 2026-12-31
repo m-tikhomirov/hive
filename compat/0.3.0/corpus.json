@@ -26,7 +26,7 @@
     },
     "mock_codex_bodies": {
       "path": "compat/0.3.0/mock_codex_bodies",
-      "sha256": "badda49c4a7c804e4c5eed6828b4e94bae696c9e5197ccb736a487ac175399f5"
+      "sha256": "c2b84679474aedce1f92fadbd242864414789aeba536c65189440c2a810fe8d8"
     },
     "mock_codex_conversation": {
       "path": "compat/0.3.0/mock_codex_conversation",

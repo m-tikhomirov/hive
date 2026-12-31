@@ -64,6 +64,10 @@ For source installation and supported systems, see [installation](docs/platforms
 For an incompatible state directory, follow [fresh-state setup](docs/platforms-and-installation.md#incompatible-state).
 Upgrading from Hive 0.1.0 or 0.2.x requires an offline state upgrade. Follow the [service and state upgrade steps](docs/setup.md#upgrade-and-uninstall).
 
+If `hivectl version --json` reports a commit starting with `bd13c33`, you have
+the [preliminary 0.3.0 build](docs/compatibility.md#preliminary-hive-030).
+Use a fresh state directory and new mesh identity for the replacement.
+
 | Part | Install choice | Included capability |
 | --- | --- | --- |
 | Hive (default) | Installer default | Agent orchestration and hosted Comb tools when configured |
@@ -191,7 +195,7 @@ To discover agents on other machines, [enroll each installation](docs/cli-refere
 on a private network such as Tailscale. Every enrolled machine trusts the others. Run `hivectl nodes` to
 find each machine’s projects, roles and Combs. Agents use `hive_nodes` for
 the same directory. Run `hivectl agents --node linux-03` to see that node’s
-shared agents. Copy the full ID for `hivectl status`. Names can repeat across
+agents. Copy the full ID for `hivectl status`. Names can repeat across
 machines. Each agent keeps its own conversation on its home machine.
 [Send messages between machines](docs/cli-reference.md#messaging-across-nodes)
 with `hivectl send "$REMOTE_ID" --body "Report progress" --wait`. The sender

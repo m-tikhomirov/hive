@@ -417,6 +417,11 @@ Do not start a second manual instance over an owned running service.
 
 ## Upgrade and uninstall
 
+If the `commit` in `hivectl version --json` starts with `bd13c33`, follow the
+[preliminary 0.3.0 instructions](platforms-and-installation.md#incompatible-state)
+before installing the replacement. Use a fresh state directory and new mesh
+identity.
+
 **Upgrading an existing Hive 0.1.0 or 0.2.x service to 0.3.0** requires an offline state
 upgrade. Use the original configuration, state directory, prefix and variant for
 each command. For service and daemon commands with custom paths, pass `--config`

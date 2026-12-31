@@ -328,9 +328,15 @@ class Bodies:
 
     def body_tool(self, conversation, body, sender):
         request = json.loads(body[5:])
+        # A small control input drives a native tool call beyond the mailbox limit.
+        if request.get("expand_page"):
+            request["arguments"]["markdown"] += "x" * 73728
         conversation.meta["tool_reply"] = True
         self.call(conversation, request["name"], request["arguments"])
 
     def body_join_output(self, conversation, body, sender):
+        if body == "join-output:overflow":
+            self.body_reply(conversation, "🙂" * 32769 + "tail", sender)
+            return
         character = {"ascii": "x", "control": "\x01", "utf8": "🙂"}[body.split(":")[1]]
         self.body_reply(conversation, character * (65536 // len(character.encode())), sender)

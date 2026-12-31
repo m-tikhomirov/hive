@@ -70,12 +70,12 @@ corpus under `compat/0.1.0/` belong to it. An earlier preliminary 0.1.0
 publication is not a supported predecessor; do not add adapters, aliases or
 migration tests for it. Hive 0.2.0 declares state, control protocol and agent
 catalog version 2. Hive 0.2.1 uses the same formats and protocols as 0.2.0.
-The original Hive 0.3.0 publication at cba717b is preliminary. The maintainer
-authorized replacing that release alone. During the replacement, Hive state,
-control and catalog 3 and federation authority, roster, identity and peer
-protocol 1 are drafts. Preserve all earlier contracts, including shared Comb
-formats. Refuse incompatible preliminary state without adoption or conversion.
-The replacement freezes its own fingerprints, recipe and exact binaries.
+Hive 0.3.0 declares state, control and catalog version 3 and federation
+authority, roster, identity and peer protocol version 1. The maintainer
+authorized a single replacement of the preliminary 0.3.0 at cba717b.
+That build is not a supported predecessor. Refuse its incompatible state
+without adoption or conversion. All earlier contracts, including shared
+Comb formats, remain frozen. The replacement is immutable after publication.
 Keep each released corpus and its exact pins.
 
 Preserve actual build provenance: a release commit may add generated binaries and

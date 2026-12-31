@@ -127,6 +127,12 @@ path.
 Hive 0.1.0 starts the supported-release [compatibility policy](compatibility.md).
 Unsupported development data is not adopted or converted automatically.
 
+Run `hivectl version --json` before replacing an existing 0.3.0 installation.
+If `commit` starts with `bd13c33`, keep that installation and its data separate.
+Use a new installation prefix, state directory and mesh identity. The
+[preliminary 0.3.0 build](compatibility.md#preliminary-hive-030) uses an
+incompatible layout even though it reports the same version number.
+
 For a supported 0.1.0 or 0.2.x installation, stop each owned Hive service with the old
 `hivectl service stop` and stop other writers. Install 0.3.0 with `--no-setup`.
 Use the 0.3.0 executable with the existing state directory:
