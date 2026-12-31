@@ -67,6 +67,7 @@ fn applicable(flag: &str, path: &str, rebuild: bool) -> bool {
                     | "model"
                     | "service"
                     | "setup-maintenance"
+                    | "set-reviewers"
                     | "logs"
             ) && !rebuild
         }

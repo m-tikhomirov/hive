@@ -959,6 +959,16 @@ comb --root /private/knowledge credential create remote-hive --bridge --out /pri
 hivectl federation export-comb --name design --knowledge-root /private/knowledge --credential-file /private/remote.json
 ```
 
+The `--name` label is optional. For an automatically assigned name such as
+`comb-17`, omit it on the first export.
+
+```sh
+hivectl federation export-comb --knowledge-root /private/knowledge --credential-file /private/remote.json
+```
+
+Repeating the same export returns its existing name and ID. A different
+`--name` on an existing export is rejected.
+
 Save the returned `comb_id` and `registration`. Restart the supervised Comb
 service with `COMB_HIVE_EXPORT` set to the registration file's absolute path.
 For a managed service put this line in its private service environment file.

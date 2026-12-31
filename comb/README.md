@@ -118,7 +118,7 @@ option is rejected if the command does not use it:
 | Option | Applicable commands |
 | --- | --- |
 | `--root DIR` | All public commands except `version` and `mcp`. For `init`, use this or positional `DIR`, not both. |
-| `--socket PATH` | `setup`, `serve`, `mcp`, and remote knowledge/credential commands, including `doctor`, `stats` and `sync` without `--rebuild`. Local `init`, `upgrade`, `embed`, `sync --rebuild`, `model`, `service` and `version` reject it. |
+| `--socket PATH` | `setup`, `serve`, `mcp`, and remote knowledge/credential commands, including `doctor`, `stats` and `sync` without `--rebuild`. Local `init`, `upgrade`, `set-reviewers`, `embed`, `sync --rebuild`, `model`, `service` and `version` reject it. |
 | `--run NAME` | `put`, `append`, `capture`, `promote`, `consolidate` and `decide`. Required for `consolidate`. |
 
 Most examples use the current directory unless `--root` is supplied. Setup and

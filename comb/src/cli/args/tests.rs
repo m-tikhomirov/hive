@@ -10,6 +10,7 @@ fn flat_subcommand_order_and_shared_filter_positions_are_stable() {
             .map(clap::Command::get_name)
             .collect::<Vec<_>>(),
         [
+            "set-reviewers",
             "service",
             "setup",
             "setup-maintenance",
