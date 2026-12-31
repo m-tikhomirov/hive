@@ -146,10 +146,9 @@ impl Scope<'_> {
 }
 fn parse(call: &Call) -> Result<comb_protocol::service::Operation> {
     if !call.arguments.is_object()
-        || crate::runtime::api::encoded_len(call) > 65536
+        || !request_fits(call)
         || call.arguments.get("request_id").is_some()
         || call.arguments.get("run").is_some()
-        || call.arguments.get("graph").is_some()
         || (call.right == Right::Put && call.arguments.get("expected_hash").is_some())
     {
         return Err(denied());
@@ -233,6 +232,9 @@ impl Shared {
             (admission.binding, admission.record),
         )
         .await?;
+        if !call.right.writes() {
+            return projection::read(self, &call, outcome).await;
+        }
         if let Some(id) = call.operation {
             // A previous submission without a durable rejection could have
             // succeeded. Only the service receipt may resolve that ambiguity.
@@ -316,6 +318,7 @@ async fn invoke(
             )
             .await;
             match result {
+                Ok(value) if !call.right.writes() => Outcome::Success { value },
                 Ok(v) => projection::project(peer, call, &v),
                 Err(e) if e.code == comb_protocol::ErrorCode::ResultRemoved => Outcome::Removed,
                 Err(e) if e.file_committed || e.code == comb_protocol::ErrorCode::Uncertain => {
@@ -332,6 +335,9 @@ async fn invoke(
                     tracing::warn!(name:"federation.comb_connection_failed",peer_slot=peer,phase=phase, code=e.code.as_str(),error=&e as &(dyn std::error::Error+'static),decision="reject_call");
                     Outcome::Unavailable
                 }
+                Err(e) if !call.right.writes() => Outcome::ReadError {
+                    error: json!(mcp::tool_error(call.right.tool(), e)),
+                },
                 Err(e) => service_refusal(peer, &e, previous_uncertainty),
             }
         }

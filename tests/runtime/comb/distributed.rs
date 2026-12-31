@@ -51,7 +51,7 @@ fn mesh_principals(a: &Harness, remote: &CombService, id: &Value, source: &str) 
         assert_eq!(author["id"], agent.as_str());
         assert_eq!(author["role"], role);
         let read = remote_tool(a, agent, "comb_get", json!({"comb_id":id,"slug":slug}));
-        assert_eq!(read["hash"], page["hash"]);
+        assert_eq!(read["result"], page);
     }
 }
 #[test]
@@ -103,7 +103,7 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
     let get = json!({"comb_id":id,"slug":slug});
     let before = remote_tool(&a, &agent, "comb_get", get.clone());
     let mut append = json!({"comb_id":id,"slug":slug,"text":"Queue depth was eleven.","source":"commit:abc123",
-        "expected_hash":before["hash"],"summary":"Eleven queued jobs.","request_id":"stable-1"});
+        "expected_hash":before["result"]["hash"],"summary":"Eleven queued jobs.","request_id":"stable-1"});
     let first = remote_tool(&a, &agent, "comb_append", append.clone());
     assert_eq!(first["request_id"], "stable-1");
     let operation = first["operation_id"].as_str().unwrap();
@@ -137,24 +137,17 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
     assert_eq!(retry["replayed"], true);
     assert_eq!(local.get(slug)["hash"], initial["hash"]);
     let doc = remote_tool(&a, &agent, "comb_get", get);
-    let entries = doc["page"]["timeline"].as_array().unwrap();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0]["agent_id"], agent, "{doc}");
-    assert_eq!(entries[0]["evidence"]["comb_id"], *id);
-    assert_eq!(entries[0]["evidence"]["hash"], doc["hash"]);
-    for private in ["markdown", "seal", "actor", "execution", "bridge", "run"] {
-        assert!(
-            !doc.to_string().contains(&format!("\"{private}\":")),
-            "{doc}"
-        );
-    }
+    assert_eq!(doc["result"], remote.get(slug));
+    assert_eq!(doc["authors"][agent.as_str()], agent);
+    assert_eq!(doc["node_slot"], 2);
     let found = remote_tool(
         &a,
         &agent,
         "comb_search",
         json!({"comb_id":id,"query":"eleven","mode":"text"}),
     );
-    assert_eq!(found["results"][0]["comb_id"], *id, "{found}");
+    assert_eq!(found["comb_id"], *id);
+    assert_eq!(found["result"]["results"][0]["slug"], slug, "{found}");
     let no = |args| hosted(&a, &agent, "comb_append", args, false)["error"]["code"].clone();
     let mut local_retry = append.clone();
     local_retry.as_object_mut().unwrap().remove("comb_id");
@@ -218,13 +211,13 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
         &a,
         &agent,
         "comb_search",
-        json!({"comb_id":id,"query":"later","graph":{}}),
+        json!({"comb_id":"*","query":"later","graph":{}}),
         false,
     );
     assert_eq!(graph["error"]["code"], "invalid_request");
 
     // Definite local refusals allow corrected input, never a new destination.
-    let mut change = json!({"slug":slug,"text":"Local.","source":"commit:local","summary":"Local summary.","expected_hash":doc["hash"],"request_id":"local-correction"});
+    let mut change = json!({"slug":slug,"text":"Local.","source":"commit:local","summary":"Local summary.","expected_hash":doc["result"]["hash"],"request_id":"local-correction"});
     for _ in 0..2 {
         assert_eq!(no(change.clone()), "conflict");
     }
@@ -284,21 +277,7 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
     // Same address, identical root and credentials, different process.
     // Require EOF on the actual socket before even one credential byte.
     remote.stop();
-    let socket = root.join("comb.sock");
-    let ready = root.join("ready");
-    let mut listener = support::ChildGuard::new(
-        support::command(std::env::current_exe().unwrap())
-            .args(["--exact", "comb::distributed::replacement_socket"])
-            .env("HIVE_TEST_COMB_SOCKET", &socket)
-            .spawn()
-            .unwrap(),
-    );
-    support::wait::wait_until(
-        support::wait::TEST_TIMEOUT,
-        support::wait::POLL_INTERVAL,
-        "listening replacement",
-        || ready.exists().then_some(()),
-    );
+    let mut listener = replacement(&root);
     let refused = hosted(
         &a,
         &other,
@@ -371,4 +350,176 @@ fn replacement_socket() {
         },
     );
     assert_eq!(count, 0);
+}
+
+fn export_store(node: &Harness, service: &mut CombService) -> Value {
+    let bridge = service.remote_bridge();
+    let root = service.directory.path().canonicalize().unwrap();
+    let enrolled = ctl(
+        node,
+        &[
+            "federation",
+            "export-comb",
+            "--name",
+            "notes",
+            "--knowledge-root",
+            root.to_str().unwrap(),
+            "--credential-file",
+            bridge.to_str().unwrap(),
+        ],
+    );
+    service.registered(std::path::Path::new(
+        enrolled["registration"].as_str().unwrap(),
+    ));
+    enrolled["comb_id"].clone()
+}
+
+#[test]
+fn native_graph_evidence_and_discovery_survive_export_and_disconnection() {
+    let (mut a, mut b) = pair();
+    let mut local = CombService::new();
+    let mut remote = CombService::new();
+    page(&local);
+    page(&remote);
+    let here = export_store(&a, &mut local);
+    let there = export_store(&b, &mut remote);
+    a.edit_config(|c| c["comb"] = json!({"credential_file":local.credential}));
+    b.edit_config(|c| c["comb"] = json!({"credential_file":remote.credential}));
+    a.start();
+    b.start();
+    online(&a);
+    let agent = a.spawn("reply:ready");
+    let author = b.spawn("reply:ready");
+    a.settled(&agent);
+    b.settled(&author);
+    let anchor = "concepts/graph-a";
+    let target = "components/writer";
+    remote_tool(
+        &b,
+        &author,
+        "comb_put",
+        json!({"slug":anchor,"markdown":"---\ntitle: Choice\n---\n## Relations\n- [[depends_on::concepts/bridge]] [evidence:missing]","request_id":"source"}),
+    );
+    remote_tool(
+        &b,
+        &author,
+        "comb_put",
+        json!({"slug":"concepts/bridge","markdown":"---\ntitle: Bridge\n---\n## Relations\n- [[depends_on::components/writer]]","request_id":"bridge"}),
+    );
+    let graph = json!({"anchor":anchor,"to":target,"depth":2,"predicates":["depends_on"]});
+    let check = |name: &str, mut args: Value| {
+        let op = comb_protocol::service::mcp::operation(name, args.clone(), None).unwrap();
+        let native = remote.request(op);
+        args["comb_id"] = there.clone();
+        let reply = remote_tool(&a, &agent, name, args);
+        assert_eq!(reply["result"], native, "{name}");
+        assert_eq!(reply["comb_id"], there);
+        reply
+    };
+    let doc = check("comb_get", json!({"slug":anchor}));
+    let key = doc["result"]["page"]["metadata"]["author"]["id"]
+        .as_str()
+        .unwrap();
+    assert_eq!(doc["authors"][key], author);
+    check("comb_graph", json!({"slug":anchor,"depth":2}));
+    check("comb_list", json!({"limit":1}));
+    check("comb_links", json!({"slug":anchor,"limit":1}));
+    check("comb_backlinks", json!({"slug":target}));
+    let report = check("comb_graph_query", graph.clone());
+    assert_eq!(
+        report["result"]["connection"]["edges"][0]["unresolved_references"],
+        json!(["missing"])
+    );
+    let scoped = check(
+        "comb_search",
+        json!({"query":"absentneedle","mode":"text","limit":1,"graph":graph}),
+    );
+    let hits = &scoped["result"]["results"];
+    assert_eq!(hits.as_array().unwrap().len(), 1);
+    assert_eq!(hits[0]["matched_by"], "graph");
+    let path = &scoped["result"]["graph"]["connection"];
+    assert_eq!(path, &report["result"]["connection"]);
+    assert_eq!(path["nodes"], json!([anchor, "concepts/bridge", target]));
+    assert!(
+        path["nodes"].as_array().unwrap()[1..]
+            .iter()
+            .any(|slug| slug != &hits[0]["slug"])
+    );
+    remote_tool(
+        &b,
+        &author,
+        "comb_put",
+        json!({"slug":"concepts/bad","markdown":"---\ntitle: Incomplete\n---\n## Relations\n- [[depends_on::Wrong]]","request_id":"incomplete"}),
+    );
+    let mut strict = graph;
+    strict["strict"] = json!(true);
+    strict["comb_id"] = there.clone();
+    let failure = hosted(&a, &agent, "comb_graph_query", strict, false);
+    assert_eq!(failure["error"]["code"], "graph_incomplete", "{failure}");
+
+    let discover = || {
+        remote_tool(
+            &a,
+            &agent,
+            "comb_search",
+            json!({"comb_id":"*","query":"summary","mode":"text"}),
+        )
+    };
+    let all = discover();
+    assert_eq!(all["complete"], true, "{all}");
+    assert_eq!(all["groups"].as_array().unwrap().len(), 2);
+    for (i, id) in [&here, &there].into_iter().enumerate() {
+        let group = &all["groups"][i];
+        assert_eq!(group["comb_id"], *id);
+        assert_eq!(group["result"]["results"][0]["slug"], target);
+    }
+    b.shutdown();
+    let partial = discover();
+    assert_eq!(partial["complete"], false);
+    assert_eq!(partial["groups"][0]["comb_id"], here);
+    assert_eq!(partial["groups"][0]["local"], true);
+    assert_eq!(partial["groups"][0]["result"]["results"][0]["slug"], target);
+    assert_eq!(partial["groups"][1]["comb_id"], there);
+    assert_eq!(partial["groups"][1]["error"]["code"], "comb_unavailable");
+}
+
+fn replacement(root: &std::path::Path) -> support::ChildGuard {
+    let socket = root.join("comb.sock");
+    let ready = root.join("ready");
+    let listener = support::ChildGuard::new(
+        support::command(std::env::current_exe().unwrap())
+            .args(["--exact", "comb::distributed::replacement_socket"])
+            .env("HIVE_TEST_COMB_SOCKET", &socket)
+            .spawn()
+            .unwrap(),
+    );
+    support::wait::wait_until(
+        support::wait::TEST_TIMEOUT,
+        support::wait::POLL_INTERVAL,
+        "listening replacement",
+        || ready.exists().then_some(()),
+    );
+    listener
+}
+#[test]
+fn search_all_checks_the_owner_even_for_the_bound_local_export() {
+    let (mut a, _) = pair();
+    let mut service = CombService::new();
+    let id = export_store(&a, &mut service);
+    a.edit_config(|c| c["comb"] = json!({"credential_file":service.credential}));
+    a.start();
+    let agent = a.spawn("reply:ready");
+    a.settled(&agent);
+    service.stop();
+    let mut listener = replacement(service.directory.path());
+    let result = remote_tool(
+        &a,
+        &agent,
+        "comb_search",
+        json!({"comb_id":"*","query":"evidence","mode":"text"}),
+    );
+    assert_eq!(result["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(result["groups"][0]["comb_id"], id);
+    assert_eq!(result["groups"][0]["error"]["code"], "comb_unavailable");
+    assert!(listener.wait().unwrap().success());
 }

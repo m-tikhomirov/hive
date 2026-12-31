@@ -12,6 +12,19 @@ use sha2::{Digest, Sha256};
 mod owner;
 pub(in crate::runtime) use owner::CombOperations;
 mod projection;
+mod search;
+
+const MAX_REQUEST: usize = 1024 * 1024;
+const MAX_REPLY: usize = 2 * 1024 * 1024;
+
+fn request_fits(call: &Call) -> bool {
+    crate::runtime::api::encoded_len(&(
+        u64::MAX,
+        Lookup::Knowledge {
+            call: Box::new(call.clone()),
+        },
+    )) <= MAX_REQUEST
+}
 
 fn encode<T: serde::Serialize>(value: &T) -> Result<String> {
     serde_json::to_string(value).map_err(|e| invalid().with_source(e))
@@ -44,7 +57,7 @@ fn active(core: &Core, caller: &Caller) -> Result<Agent> {
 fn effective(agent: &Agent, scope: &Scope<'_>) -> Result<Vec<Access>> {
     let role = agent.mesh_comb_role.as_ref().ok_or_else(denied)?;
     let mut roots = Vec::new();
-    for (_, info) in crate::federation::directory::discovered(scope.db, scope.slot)? {
+    for (_, info) in crate::federation::directory::discovered(scope.db)? {
         for store in info.combs {
             roots.push(Access {
                 name: store.name,
@@ -196,6 +209,9 @@ impl Shared {
                 .await
                 .map_err(comb::runtime_error);
         }
+        if name == "comb_search" && args["comb_id"] == "*" {
+            return self.search_all(caller, args).await;
+        }
         let (right, id, key) = parse_remote(&name, &mut args)?;
         let request = key.clone();
         let (call, allowed) = self
@@ -203,7 +219,7 @@ impl Shared {
                 core.atomic(|core| {
                     let agent = active(core, &caller)?;
                     let s = Scope::read(core.store().distributed())?;
-                    let allowed = id.federation==s.network && id.kind==Kind::Comb && id.issuer!=s.slot && s.member(id.issuer)?;
+                    let allowed = id.federation==s.network && id.kind==Kind::Comb && s.member(id.issuer)?;
                     let claim = provenance(&s, &agent)?;
                     let mut call = Call {
                         comb_id: id,
@@ -219,8 +235,8 @@ impl Shared {
                             .ok_or_else(invalid)?
                             .remove("request_id");
                     }
-                    if crate::runtime::api::encoded_len(&call) > 65536 {
-                        return Err(crate::error::Error::invalid_request("Remote Comb requests are limited to 64 KiB including the envelope. Shorten the text."));
+                    if !request_fits(&call) {
+                        return Err(crate::error::Error::invalid_request("Remote Comb requests are limited to 1 MiB including the envelope. Shorten the text."));
                     }
                     Ok((call, allowed))
                 })
@@ -238,8 +254,13 @@ impl Shared {
         let right = call.right;
         let peer = call.comb_id.issuer;
         let operation = call.operation.as_ref().map(ToString::to_string);
-        let permit = self.comb_slots.clone().try_acquire_owned();
-        let answer = if permit.is_err() {
+        let local = Some(peer) == self.local_slot;
+        let permit = (!local).then(|| self.comb_slots.clone().try_acquire_owned());
+        let answer = if local && allowed {
+            Some(Answer::Knowledge(
+                self.answer_knowledge(peer, call.clone()).await,
+            ))
+        } else if matches!(permit, Some(Err(_))) {
             Some(Answer::Knowledge(Outcome::Busy))
         } else if allowed {
             self.dispatch_probe(
@@ -360,11 +381,6 @@ fn parse_remote(name: &str, args: &mut Value) -> comb::Result<(Right, Id, Option
             right == Right::Put,
             "Remote put creates only. Omit expected_hash.",
         ),
-        (
-            "graph",
-            right == Right::Search,
-            "Remote search cannot include a graph report.",
-        ),
     ] {
         if disabled && args.get(field).is_some() {
             return Err(comb::Error::new("invalid_request", message));
@@ -411,6 +427,17 @@ impl Outcome {
                 }
                 return Ok(value);
             }
+            Self::ReadError { error } if operation.is_none() => {
+                let native: comb_protocol::Error =
+                    serde_json::from_value(error).map_err(|cause| {
+                        crate::observability::observation_failed(
+                            "hosted_comb_remote_error",
+                            &cause,
+                        );
+                        comb::Error::new("invalid_response", "Malformed remote Comb error.")
+                    })?;
+                return Err(native.into());
+            }
             Self::Conflict => (
                 "conflict",
                 "Read the page again and use a fresh key. Remote put creates only.",
@@ -438,10 +465,10 @@ impl Outcome {
                 "The earlier write succeeded but its result was removed.",
                 true,
             ),
-            Self::Uncertain => return Err(uncertain(key, operation)),
+            Self::ReadError { .. } | Self::Uncertain => return Err(uncertain(key, operation)),
             Self::ResultTooLarge => (
                 "result_too_large",
-                "The remote Comb result exceeds 1 MiB. Request less content or read it locally.",
+                "The remote Comb result exceeds 2 MiB. Reduce limit or graph depth, page with after where available, or read it locally.",
                 false,
             ),
             Self::Unavailable => (
@@ -491,14 +518,43 @@ fn refusal_releases_one_attempt_and_preserves_failed_accounting() {
 
 #[test]
 fn remote_disabled_fields_cannot_be_removed_by_sending_null() {
-    for (name, field) in [
-        ("comb_get", "run"),
-        ("comb_put", "expected_hash"),
-        ("comb_search", "graph"),
-    ] {
+    for (name, field) in [("comb_get", "run"), ("comb_put", "expected_hash")] {
         let mut args = json!({"comb_id":format!("dh1.{}.1.c.7","a".repeat(32)),"slug":"notes/example",field:null});
         let error = parse_remote(name, &mut args).unwrap_err();
         assert_eq!(json!(error)["code"], "invalid_request");
         assert!(args.get(field).is_some());
     }
+}
+
+#[test]
+fn encoded_mesh_request_budgets_include_lookup_overhead() {
+    let id = |kind| {
+        format!("dh1.{}.1.{kind}.1", "a".repeat(32))
+            .parse()
+            .unwrap()
+    };
+    let mut call = Call {
+        comb_id: id("c"),
+        claim: Claim {
+            agent: id("a"),
+            execution: id("e"),
+            turn: id("t"),
+            role: None,
+        },
+        right: Right::Put,
+        operation: Some(id("o")),
+        arguments: json!({"markdown":""}),
+    };
+    let overhead = crate::runtime::api::encoded_len(&(
+        u64::MAX,
+        Lookup::Knowledge {
+            call: Box::new(call.clone()),
+        },
+    ));
+    call.arguments["markdown"] = json!("a".repeat(MAX_REQUEST - overhead));
+    assert!(request_fits(&call));
+    call.arguments["markdown"] = json!("a".repeat(MAX_REQUEST - overhead + 1));
+    assert!(!request_fits(&call));
+    call.arguments["markdown"] = json!("\\\"".repeat(MAX_REQUEST / 3));
+    assert!(!request_fits(&call));
 }

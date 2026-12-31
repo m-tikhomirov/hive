@@ -143,17 +143,19 @@ impl Inventory {
     }
 }
 #[cfg(feature = "comb")]
-pub(crate) fn discovered(db: &Connection, local: i64) -> Result<Vec<(i64, Inventory)>> {
-    let mut stmt=db.prepare_cached("SELECT slot,inventory FROM dh_peers WHERE slot<>?1 AND inventory IS NOT NULL ORDER BY slot").runtime()?;
-    stmt.query_map([local], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-    })
-    .runtime()?
-    .map(|row| {
-        let (slot, raw) = row.runtime()?;
-        Ok((slot, Inventory::decode(&raw)?))
-    })
-    .collect()
+pub(crate) fn discovered(db: &Connection) -> Result<Vec<(i64, Inventory)>> {
+    let mut stmt = db
+        .prepare_cached(
+            "SELECT slot,inventory FROM dh_peers WHERE inventory IS NOT NULL ORDER BY slot",
+        )
+        .runtime()?;
+    stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .runtime()?
+        .map(|row| {
+            let (slot, raw) = row.runtime()?;
+            Ok((slot, Inventory::decode(&raw)?))
+        })
+        .collect()
 }
 pub(crate) fn members(db: &Connection, paused: bool) -> Result<Vec<Value>> {
     let now = crate::convert::capped_i64(crate::state::now());

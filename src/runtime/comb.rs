@@ -83,7 +83,7 @@ pub(super) fn runtime_error(error: crate::error::Error) -> Error {
     Error::new(error.code(), error.message().to_owned())
 }
 impl Hub {
-    async fn comb_attestation(&self, caller: Caller) -> Result<Attestation> {
+    pub(super) async fn comb_attestation(&self, caller: Caller) -> Result<Attestation> {
         self.reader
             .get()
             .ok_or_else(|| Error::new("daemon_stopping", "Comb identity reader is unavailable."))?
@@ -168,7 +168,7 @@ impl Hub {
         bounded_reply(result, &op)
     }
 }
-async fn load_connection(
+pub(super) async fn load_connection(
     attestation: &Attestation,
     name: &str,
     permit: tokio::sync::OwnedSemaphorePermit,
@@ -200,7 +200,7 @@ async fn load_connection(
     })?
     .map_err(Error::from)
 }
-async fn submit(
+pub(super) async fn submit(
     name: &str,
     connection: &Connection,
     op: &Operation,
@@ -226,7 +226,7 @@ fn timeout_error(op: &Operation, cause: &tokio::time::error::Elapsed, submitted:
     error
 }
 
-fn bounded_reply(result: Result<Value>, op: &Operation) -> Result<Value> {
+pub(super) fn bounded_reply(result: Result<Value>, op: &Operation) -> Result<Value> {
     // Provider envelopes stringify the value, and Claude wraps it again. Eight
     // MiB here leaves ample room for worst-case escaping within the 64 MiB frame.
     if result

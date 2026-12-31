@@ -93,6 +93,9 @@ impl Calls {
     }
 }
 const MAX_FRAME: usize = 4 * 1024 * 1024;
+// An exchange can carry a 1 MiB knowledge lookup and a 2 MiB answer
+// alongside the ordinary letter, attachment and delivery outcome.
+const MAX_TRAFFIC: usize = MAX_FRAME + 3 * 1024 * 1024;
 type Stream = TlsStream<TcpStream>;
 fn certificate(s: &str) -> Result<CertificateDer<'static>> {
     Ok(CertificateDer::from(binary(s)?))
@@ -810,7 +813,10 @@ async fn exchange(
 ) -> Result<Traffic> {
     let frame = Frame::Traffic(Box::new(packet));
     let (sent, received) = timeout(Duration::from_secs(15), async {
-        tokio::join!(send(write, &frame), receive::<Frame>(read, MAX_FRAME))
+        tokio::join!(
+            send_bounded(write, &frame, MAX_TRAFFIC),
+            receive::<Frame>(read, MAX_TRAFFIC)
+        )
     })
     .await
     .map_err(|e| invalid().with_source(e))?;
@@ -824,8 +830,15 @@ async fn send(
     stream: &mut (impl tokio::io::AsyncWrite + Unpin),
     value: &impl Serialize,
 ) -> Result<()> {
+    send_bounded(stream, value, MAX_FRAME).await
+}
+async fn send_bounded(
+    stream: &mut (impl tokio::io::AsyncWrite + Unpin),
+    value: &impl Serialize,
+    limit: usize,
+) -> Result<()> {
     let bytes = encode(value)?;
-    if bytes.len() > MAX_FRAME {
+    if bytes.len() > limit {
         return Err(invalid());
     }
     let len = u32::try_from(bytes.len()).map_err(|e| invalid().with_source(e))?;

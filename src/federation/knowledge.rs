@@ -8,6 +8,11 @@ use serde_json::Value;
 pub(crate) enum Right {
     Search,
     Get,
+    Graph,
+    GraphQuery,
+    List,
+    Links,
+    Backlinks,
     Capture,
     Append,
     Put,
@@ -18,6 +23,11 @@ impl Right {
         match self {
             Self::Search => "comb_search",
             Self::Get => "comb_get",
+            Self::Graph => "comb_graph",
+            Self::GraphQuery => "comb_graph_query",
+            Self::List => "comb_list",
+            Self::Links => "comb_links",
+            Self::Backlinks => "comb_backlinks",
             Self::Capture => "comb_capture",
             Self::Append => "comb_append",
             Self::Put => "comb_put",
@@ -31,6 +41,11 @@ impl Right {
     pub const ALL: &'static [Self] = &[
         Self::Search,
         Self::Get,
+        Self::Graph,
+        Self::GraphQuery,
+        Self::List,
+        Self::Links,
+        Self::Backlinks,
         Self::Capture,
         Self::Append,
         Self::Put,
@@ -70,6 +85,7 @@ pub(crate) struct Call {
 #[serde(deny_unknown_fields, rename_all = "snake_case", tag = "status")]
 pub(crate) enum Outcome {
     Success { value: Value },
+    ReadError { error: Value },
     Conflict,
     Busy,
     Capacity,

@@ -994,10 +994,38 @@ credential. For example, call `comb_get` with the ID and `slug`, then call
 }
 ```
 
-`comb_get` returns structured page content and the original revision hash.
-`comb_search` returns scoped hits. Use `comb_capture` for an inbox note.
-Remote search excludes graph reports, and it omits snippets for timeline
-hits. Service-generated consolidation and review entries omit nested text.
+A read with a qualified ID returns the owner's native reply under `result`.
+The envelope supplies `comb_id`, `node_slot` and `authors`, a lookup from
+stored agent IDs to mesh agent IDs when known. `comb_get` includes the exact
+hash, Markdown and complete timeline, including reviewed and consolidated
+entries. Cite a page by its Comb ID and slug. Fetch it before claiming a
+specific revision if the search hit has no hash.
+
+For discovery call `comb_search` with `{"comb_id":"*","query":"deployment"}`.
+Each entry in `groups` has its own ranking or error. Two identical slugs on
+different roots are different pages. Hive queries up to four roots at once
+and stops waiting after 22 seconds. `complete` is false if any group failed.
+A configured local root appears once even if exported. A local-only root has
+a null ID and is addressed by omitting `comb_id`.
+
+For graph questions select a single export. For example, pass the following
+to `comb_search` to retrieve both ranked matches and the owner's independent
+graph report. A path may cite pages outside the ranked hits.
+
+```json
+{
+  "comb_id": "dh1.0723bf3207f7441582cdbb7dcf848cd4.2.c.1073741825",
+  "query": "deployment",
+  "graph": {"anchor":"components/writer","predicates":["depends_on"]}
+}
+```
+
+Use `comb_graph_query` with the graph arguments and ID for paths, evidence
+and strict completeness checks. Use `comb_graph` for a page neighborhood,
+`comb_links` and `comb_backlinks` for link evidence, and `comb_list` for
+browsing. These use the owner's index and native [Comb arguments](../comb/README.md).
+
+Use `comb_capture` for an inbox note.
 Remote `comb_put` creates a page only. Omit `expected_hash` on creation.
 Use `comb_append` with `summary` and `expected_hash` for a summary revision.
 No remote calls accept a run label. Administration, review and removal stay
@@ -1007,7 +1035,8 @@ After a busy or uncertain result retry with the exact key, target, operation
 and inputs. After a conflict read again and use a fresh key. A retry can
 report the current hash or a removed result.
 
-A request is limited to 64 KiB including its envelope, a response to 1 MiB.
+A mesh request is limited to 1 MiB including its envelope, a reply to 2 MiB.
+Search across roots shares an 8 MiB hosted response limit.
 If a read returns `result_too_large`, narrow the search or read the page on the owner.
 The owner bounds unresolved writes at 4,096 per peer and 32,768 in total.
 Established keys can still recover at this limit. Once a result is known

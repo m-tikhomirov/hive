@@ -47,7 +47,7 @@ pub(super) fn tools_for(
     {
         let mut all = base.as_array().cloned().unwrap_or_default();
         if remote {
-            all.push(json!({"type":"function","name":"hive_combs","description":"List the remote Comb IDs and operations currently allowed for this agent. Service availability is checked on use.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}));
+            all.push(json!({"type":"function","name":"hive_combs","description":"List known Comb exports including this node, with IDs and supported tools. Service availability is checked on use.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}));
         }
         if reviewer.is_some() || remote {
             for tool in mcp::tools(reviewer.unwrap_or(false)) {
@@ -58,11 +58,10 @@ pub(super) fn tools_for(
                 let mut definition = json!({"type":"function","name":tool.name,"description":tool.description,"inputSchema":tool.input_schema});
                 if shared {
                     let schema = &mut definition["inputSchema"];
-                    schema["properties"]["comb_id"] = json!({"type":"string","description":"Exact remote ID returned by hive_combs. Remote requests allow 64 KiB including the envelope. Omission selects only a configured local Comb."});
+                    schema["properties"]["comb_id"] = json!({"type":"string","description":"Exact ID returned by hive_combs. For comb_search alone, * searches across roots without graph traversal. Allow 1 MiB including the envelope. Omission selects only a configured local Comb."});
                     if reviewer.is_none() {
                         if let Some(properties) = schema["properties"].as_object_mut() {
                             properties.remove("run");
-                            properties.remove("graph");
                             if tool.name == "comb_put" {
                                 properties.remove("expected_hash");
                             }
@@ -82,7 +81,7 @@ pub(super) fn tools_for(
                         }
                     }
                     definition["description"] = json!(format!(
-                        "{} Remote writes require an explicit stable request_id. Reuse the exact input after uncertainty. After a stale hash, reread and use a fresh key. Remote targets do not accept run labels or graph reports. Remote put creates only. Omit expected_hash on remote put.",
+                        "{} Remote writes require an explicit stable request_id. Reuse the exact input after uncertainty. After a stale hash, reread and use a fresh key. With a comb_id, reads wrap the native reply in result alongside comb_id, node_slot and authors. Choose one ID for graphs. Remote targets do not accept run labels. Remote put creates only. Omit expected_hash on remote put.",
                         tool.description
                     ));
                 }
@@ -211,7 +210,17 @@ fn saved_catalog_is_required_and_unsupported_catalogs_are_not_rebound() {
 fn remote_only_tools_are_pinned_and_require_a_selector() {
     let tools = tools_for(crate::compatibility::AgentCatalog::CURRENT, None, true);
     let tools = tools.as_array().unwrap();
-    for name in ["hive_combs", "comb_get", "comb_append"] {
+    for name in [
+        "hive_combs",
+        "comb_get",
+        "comb_append",
+        "comb_search",
+        "comb_graph",
+        "comb_graph_query",
+        "comb_list",
+        "comb_links",
+        "comb_backlinks",
+    ] {
         let t = tools.iter().find(|t| t["name"] == name).unwrap();
         if name.starts_with("comb_") {
             assert!(t["inputSchema"]["properties"]["comb_id"].is_object());
@@ -223,5 +232,5 @@ fn remote_only_tools_are_pinned_and_require_a_selector() {
             );
         }
     }
-    assert!(tools.iter().any(|t| t["name"] == "comb_search"));
+    assert!(tools.iter().find(|t| t["name"] == "comb_search").unwrap()["inputSchema"]["properties"]["graph"].is_object());
 }

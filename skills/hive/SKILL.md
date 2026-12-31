@@ -292,7 +292,11 @@ owner beyond its cached entries. Check `cached` and `stale` before relying
 on availability. An existing agent can discover new peers and roots.
 
 If `hive_combs` is available, call it with `{}` to see remote
-knowledge roots. Pass the chosen `comb_id` on every remote operation. Omitting
+knowledge roots. Use `comb_search` with `comb_id: "*"` to discover pages.
+Check each group's result or error. For graphs and edits select one ID.
+Read the native reply under `result` for a qualified read. `authors` maps
+stored authors to agent IDs when known. Keep citations scoped to `comb_id`.
+Pass the chosen `comb_id` on every remote operation. Omitting
 it selects the local binding. Reuse the same request ID when retrying a write.
 Do not copy credentials or retry a failed remote write against another root.
 
