@@ -2,7 +2,7 @@
 pub(super) const SNAPSHOT: &str =
     "SELECT id, requester, request_id, created_at, deadline, state FROM joins WHERE id=?1";
 pub(super) const MEMBERS: &str = "SELECT position, message_id, target, outcome, output, \
-    output_final, task_completed, delivered, task_scoped, task_selection FROM join_members \
+    output_final, task_completed, delivered, task_scoped, task_selection,reason FROM join_members \
     WHERE join_id=?1 ORDER BY \
     position";
 pub(super) const OPEN: &str = "SELECT id FROM joins WHERE requester=?1 AND state IN \
@@ -10,7 +10,8 @@ pub(super) const OPEN: &str = "SELECT id FROM joins WHERE requester=?1 AND state
 /// A join still collecting before its deadline, or a join result still waiting
 /// to be delivered. After a deadline the requester may decide to stop waiting.
 pub(super) const BLOCKS_COMPLETION: &str = "SELECT EXISTS(SELECT 1 FROM joins WHERE \
-    requester=?1 AND state='collecting') OR EXISTS(SELECT 1 FROM messages WHERE recipient=?1 \
+    requester=?1 AND state='collecting' AND NOT EXISTS(SELECT 1 FROM dh_operations \
+    WHERE standalone=1 AND collection_join=joins.id)) OR EXISTS(SELECT 1 FROM messages WHERE recipient=?1 \
     AND kind='join_result' AND state='accepted')";
 pub(super) const NEXT_DEADLINE: &str = concat!(
     "SELECT min(deadline) FROM joins WHERE state='collecting' AND deadline IS NOT NULL",

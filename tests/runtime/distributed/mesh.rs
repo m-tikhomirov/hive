@@ -322,3 +322,122 @@ fn ten_workers_and_operator_exchange_all_routes() {
         );
     }
 }
+
+fn review_batch(nodes: &[Harness]) -> Value {
+    let operations=(0..WORKERS).map(|i|{
+        let mut item=json!({"op":"spawn","role":"reviewer","one_shot":true,"request_id":format!("review-{i}"),
+            "body":match i {
+                1=>r#"ask:{"message":"Approve","request_id":"question"}"#.into(),
+                2=>"hold".into(),
+                3=>"join-output:overflow".into(),
+                _=>format!("reply:review-{i}"),
+            }});
+        if i==0{
+            item["cwd"]=json!(nodes[0].tmp.path().canonicalize().unwrap());
+        }else{
+            item["node"]=json!(alias(i));
+            item["project"]=json!("api");
+        }
+        item
+    }).collect::<Vec<_>>();
+    json!({"operations":operations,"per_operation":true,"join":{},"request_id":"ten-reviews"})
+}
+
+#[test]
+#[ignore = "eleven-daemon release acceptance"]
+fn ten_way_review_survives_sleep_purge_and_retirement() {
+    let mut nodes: Vec<_> = (0..MASTER).map(|_| Harness::new()).collect();
+    let agents = configure(&mut nodes);
+    let lead = &agents[0];
+    for node in &mut nodes[..WORKERS] {
+        projects(node);
+        node.start();
+    }
+    // The operator stays asleep for the entire delegation. One owner
+    // goes away before dispatch, another is permanently retired later.
+    nodes[9].shutdown();
+    for (i, id) in agents.iter().enumerate().take(9).skip(1) {
+        see(&nodes[0], &alias(i), id);
+    }
+    let args = review_batch(&nodes);
+    let reply = remote_tool(&nodes[0], lead, "hive_batch", args.clone());
+    let results = reply["results"].as_array().unwrap();
+    assert_eq!(results.len(), WORKERS);
+    assert_eq!(results[9]["error"]["code"], "not_started", "{reply}");
+    let worker = results[1]["agent_id"].as_str().unwrap();
+    let approval = nodes[1]
+        .wait(worker, |s| s.waiting_on.as_deref() == Some("human"))
+        .approval_id;
+    nodes[0].shutdown();
+    nodes[1].ok(json!({"op":"respond","approval_id":approval,"action":"accept"}));
+    nodes[1].wait(worker, |s| s.task_outcome == "completed");
+    nodes[1].wait_purgeable(worker);
+    nodes[1].ok(json!({"op":"purge","target":worker}));
+    nodes[2].shutdown();
+    let home = nodes[0].tmp.path().canonicalize().unwrap();
+    let authority = home.join("authority");
+    let roster = home.join("retirement.json");
+    ctl(
+        &nodes[0],
+        &[
+            "federation",
+            "retire",
+            "--authority",
+            authority.to_str().unwrap(),
+            "--slot",
+            "3",
+        ],
+    );
+    ctl(
+        &nodes[0],
+        &[
+            "federation",
+            "roster",
+            "--authority",
+            authority.to_str().unwrap(),
+            "--out",
+            roster.to_str().unwrap(),
+        ],
+    );
+    ctl(
+        &nodes[0],
+        &[
+            "federation",
+            "refresh",
+            "--roster",
+            roster.to_str().unwrap(),
+        ],
+    );
+    nodes[0].start();
+    let join = reply["join"]["join_id"].as_str().unwrap();
+    let done = ctl(&nodes[0], &["wait", "--join", join, "--timeout", "60"]);
+    let members = done["members"].as_array().unwrap();
+    assert_eq!(members.len(), WORKERS);
+    for (i, member) in members.iter().enumerate() {
+        assert_eq!(member["position"], i);
+        assert_eq!(
+            member["outcome"],
+            match i {
+                2 => "uncertain",
+                9 => "undeliverable",
+                _ => "completed",
+            }
+        );
+    }
+    assert!(
+        members[3]["output"]["read_target"]
+            .as_str()
+            .unwrap()
+            .contains(".1.f.")
+    );
+    nodes[9].start();
+    assert_eq!(remote_tool(&nodes[0], lead, "hive_batch", args), reply);
+    let wakes: i64 = db(&nodes[0])
+        .query_row(
+            "SELECT count(*) FROM messages WHERE kind='join_result'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(wakes, 1);
+}

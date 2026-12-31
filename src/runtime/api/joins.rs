@@ -91,6 +91,8 @@ pub(crate) struct JoinMember {
     pub message_id: String,
     pub target: String,
     pub outcome: JoinOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     #[serde(deserialize_with = "crate::decode::optional_object")]
     pub output: Option<JoinOutput>,
     #[serde(deserialize_with = "serde::Deserialize::deserialize")]

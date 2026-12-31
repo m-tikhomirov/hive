@@ -119,7 +119,16 @@ Use canonical regular files inside your workspace for remote attachments,
 up to ten files and 256 KiB total. Never send credentials.
 Keep the same request ID when retrying. A local path is useless to a peer.
 
-Without a join, the reviewer must explicitly call `hive_send` to deliver findings. Its ordinary
+A single remote worker sends one task result on completion. For a remote
+review, set `one_shot: true` to collect the task's final answer. For a
+multi-node `hive_batch`, use `per_operation: true` for remote spawn,
+terminate, steer or redirect. Inspect each result in order. Retry pending
+decisions using the identical batch and IDs. Use `join: {}` for one
+combined wake. Only next-turn sends and spawns may contribute answers.
+Use `close_join: "JOIN_ID"` instead of operations to stop collecting without
+cancelling the work. A nested join lets a one-shot reviewer await helpers.
+
+For an ordinary unjoined exchange, the reviewer must explicitly call `hive_send` to deliver interim findings. Its ordinary
 final output is retained in its own history; it is not automatically forwarded to
 the parent. The parent receives a notification on explicit child task completion,
 but completion permanently ends that child's task and is inappropriate between

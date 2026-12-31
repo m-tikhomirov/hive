@@ -263,8 +263,6 @@ fn message_constraints_reject_before_dispatch_and_preserve_redirect_calls() {
 #[test]
 fn remote_spawn_rejects_local_options_before_reading_the_payload() {
     for option in [
-        vec!["--one-shot"],
-        vec!["--attach", "absent"],
         vec!["--auth", "main"],
         vec!["--provider", "codex"],
         vec!["--model", "test"],

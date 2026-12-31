@@ -202,6 +202,9 @@ across the mesh. Views resume from the last displayed event after a
 disconnect. Include a [file snapshot](docs/cli-reference.md#attachments-between-nodes)
 with `--attach`. Workers communicate directly. From any node you can
 [launch and manage workers or answer approvals](docs/cli-reference.md#remote-projects-and-controls).
+Use `hivectl spawn reviewer --node linux-03 --project api --one-shot --body "Review the API" --wait`
+for one result. To collect work across nodes, use `hivectl batch --per-operation --join --operations-file mesh.json`
+with [these batch examples](docs/cli-reference.md#collect-replies-with-a-join).
 To let one machine use another’s knowledge, configure
 [remote Comb access](docs/cli-reference.md#an-agent-on-one-node-uses-comb-on-another).
 The Comb service, model and credentials stay on the owner’s machine.

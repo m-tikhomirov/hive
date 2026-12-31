@@ -230,8 +230,12 @@ impl Shared {
                     .map(i64::try_from)
                     .transpose()
                     .map_err(|e| invalid().with_source(e))?;
-                let result =
-                    scope.enqueue_message(send.caller.name(), send.to, send.text, (parcel, at))?;
+                let result = scope.store_letter(
+                    send.caller.name(),
+                    send.to,
+                    send.text,
+                    (parcel, at, false),
+                )?;
                 core.store().remember_protocol(
                     send.caller.name(),
                     &send.id,

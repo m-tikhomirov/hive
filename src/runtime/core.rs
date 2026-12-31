@@ -319,6 +319,9 @@ impl Core {
             Request::Spawn(args) => self
                 .spawn(caller, args, envelope, facts)
                 .map(api::Response::from),
+            Request::Batch(_) if envelope.mesh_batch.is_some() => self
+                .mesh_accept(caller, request_id, envelope, facts)
+                .map(api::Response::Recorded),
             Request::Batch(args) => self
                 .batch(
                     caller,

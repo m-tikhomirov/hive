@@ -21,6 +21,8 @@ use uuid::Uuid;
 mod parcels;
 pub(super) use parcels::export_plan;
 
+type Parcel = (String, Vec<Transfer>);
+
 struct Loss {
     phase: &'static str,
     error: crate::error::Error,
@@ -60,12 +62,22 @@ impl Scope<'_> {
     fn enqueue(&self, sender: &str, to: Id, text: String) -> Result<Value> {
         self.enqueue_message(sender, to, text, (None, None))
     }
+    #[cfg(test)]
     fn enqueue_message(
         &self,
         sender: &str,
         to: Id,
         text: String,
-        (parcel, not_before): (Option<(String, Vec<Transfer>)>, Option<i64>),
+        parcel: (Option<Parcel>, Option<i64>),
+    ) -> Result<Value> {
+        self.store_letter(sender, to, text, (parcel.0, parcel.1, false))
+    }
+    pub(super) fn store_letter(
+        &self,
+        sender: &str,
+        to: Id,
+        text: String,
+        (parcel, not_before, collection): (Option<Parcel>, Option<i64>, bool),
     ) -> Result<Value> {
         let peer = to.issuer;
         self.verify(&to, peer, Kind::Agent)?;
@@ -103,6 +115,7 @@ impl Scope<'_> {
             .runtime()?;
         let (root, files) = parcel.unzip();
         let letter = Letter {
+            collection,
             not_before,
             files: files.unwrap_or_default(),
             to,
@@ -118,8 +131,8 @@ impl Scope<'_> {
         }
         self.db
             .execute(
-                "INSERT INTO dh_outbox(message,peer,seq,sender,recipient,body,digest,has_files,identity_check,not_before,cursor)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                "INSERT INTO dh_outbox(message,peer,seq,sender,recipient,body,digest,has_files,identity_check,not_before,cursor,collection)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
                 params![
                     message,
                     peer,
@@ -129,7 +142,7 @@ impl Scope<'_> {
                     letter.text,
                     key.digest,
                     has_files,
-                    check,not_before,serial
+                    check,not_before,serial,collection
                 ],
             )
             .runtime()?;
@@ -148,11 +161,11 @@ impl Scope<'_> {
             .map(|v| v.map(|item| item.envelope))
     }
     fn next_envelope(&self, peer: i64) -> Result<Option<Outbound>> {
-        let Some((seq,message,serial,sender,recipient,text,digest,skip,has_files,check,not_before))=self.db.query_row(
-            "SELECT o.seq,o.message,b.serial,o.sender,o.recipient,o.body,o.digest,o.skip,o.has_files,o.identity_check,o.not_before FROM dh_outbox o
+        let Some((seq,message,serial,sender,recipient,text,digest,skip,has_files,check,not_before,collection))=self.db.query_row(
+            "SELECT o.seq,o.message,b.serial,o.sender,o.recipient,o.body,o.digest,o.skip,o.has_files,o.identity_check,o.not_before,o.collection FROM dh_outbox o
              JOIN dh_ids b ON b.local=o.message AND b.kind='m'
              WHERE o.peer=?1 AND o.state='queued_remote' ORDER BY o.seq LIMIT 1",[peer],|r|
-                Ok((r.get(0)?,r.get::<_,String>(1)?,r.get(2)?,r.get::<_,String>(3)?,r.get(4)?,r.get::<_,String>(5)?,r.get(6)?,r.get::<_,bool>(7)?,r.get::<_,bool>(8)?,r.get::<_,[u8;32]>(9)?,r.get(10)?))
+                Ok((r.get(0)?,r.get::<_,String>(1)?,r.get(2)?,r.get::<_,String>(3)?,r.get(4)?,r.get::<_,String>(5)?,r.get(6)?,r.get::<_,bool>(7)?,r.get::<_,bool>(8)?,r.get::<_,[u8;32]>(9)?,r.get(10)?,r.get(11)?))
         ).optional().runtime()? else {return Ok(None)};
         let key = Key {
             seq,
@@ -176,6 +189,7 @@ impl Scope<'_> {
             match files {
                 Ok(files) => {
                     let original = Letter {
+                        collection,
                         not_before,
                         to,
                         from,
@@ -364,8 +378,8 @@ impl Scope<'_> {
         if !files.is_empty() {
             self.save_transfer(&message, peer, &letter.files, None)?;
         }
-        self.db.execute("INSERT INTO dh_inbound(message,peer,issuer,serial,recipient,external) VALUES(?1,?2,?2,?3,?4,?5)",
-            params![message,peer,id.serial,target,external]).runtime()?;
+        self.db.execute("INSERT INTO dh_inbound(message,peer,issuer,serial,recipient,external,collection) VALUES(?1,?2,?2,?3,?4,?5,?6)",
+            params![message,peer,id.serial,target,external,letter.collection]).runtime()?;
         self.db
             .execute(
                 "INSERT INTO dh_ids VALUES('m',?1,?2,?3)",
@@ -384,6 +398,9 @@ impl Scope<'_> {
                 .enqueue(&message, &sender, &target, &letter.text)?;
         }
         core.store().attach(&message, files)?;
+        if letter.collection {
+            self.retain(core, id, &message, false)?;
+        }
         if external {
             core.store().track_call(&message)?;
         }
@@ -410,12 +427,12 @@ impl Scope<'_> {
         } else {
             "rejected"
         };
-        let sender=self.db.query_row("UPDATE dh_outbox SET state=?1,body=NULL,outcome=coalesce(outcome,?7) WHERE peer=?2 AND seq=?3 AND digest=?4
+        let (sender,collection)=self.db.query_row("UPDATE dh_outbox SET state=?1,body=NULL,outcome=coalesce(outcome,?7) WHERE peer=?2 AND seq=?3 AND digest=?4
             AND seq=(SELECT min(seq) FROM dh_outbox WHERE peer=?2 AND state='queued_remote')
             AND attempted=1 AND message=(SELECT local FROM dh_ids WHERE issuer=?5 AND serial=?6 AND kind='m')
-            AND (outcome IS NULL OR ?1='accepted') RETURNING sender",
-            params![status,peer,ack.key.seq,ack.key.digest,self.slot,ack.key.id.serial,(status=="rejected").then(||ack.decision.code())],|r|r.get::<_,String>(0)).optional().runtime()?.ok_or_else(denied)?;
-        if status == "rejected" {
+            AND (outcome IS NULL OR ?1='accepted') RETURNING sender,collection",
+            params![status,peer,ack.key.seq,ack.key.digest,self.slot,ack.key.id.serial,(status=="rejected").then(||ack.decision.code())],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?))).optional().runtime()?.ok_or_else(denied)?;
+        if !collection && status == "rejected" {
             notice(core, &sender, &ack.key.id, ack.decision.code())?;
         }
         Ok(())
@@ -669,7 +686,7 @@ impl Core {
             let scope=Scope::read(core.store().distributed())?;
             scope.db.execute("DELETE FROM dh_permits",[]).runtime()?;
             let mut sql=scope.db.prepare("SELECT o.message,b.serial,o.sender,o.state FROM dh_outbox o JOIN dh_ids b ON b.kind='m' AND b.local=o.message
-                WHERE o.state IN ('uncertain','undeliverable') AND o.notified=0 AND o.sender<>'human'").runtime()?;
+                WHERE o.state IN ('uncertain','undeliverable') AND o.collection=0 AND o.notified=0 AND o.sender<>'human'").runtime()?;
             let records=sql.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).runtime()?.collect::<rusqlite::Result<Vec<_>>>().runtime()?;
             for (message,serial,sender,state) in records{
                 notice(core,&sender,&scope.id(scope.slot,Kind::Message,serial),&state)?;

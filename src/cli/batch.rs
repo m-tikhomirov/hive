@@ -11,8 +11,14 @@ pub(super) struct Batch {
          value_parser = clap::value_parser!(u64).range(1..=i64::MAX.unsigned_abs()))]
     deadline_seconds: Option<u64>,
     /// JSON array of 1–64 spawn/send/terminate operations, each with `request_id`.
+    #[arg(long, required_unless_present = "close_join")]
+    operations_file: Option<PathBuf>,
+    /// Accept each item independently. Required for live remote operations.
     #[arg(long)]
-    operations_file: PathBuf,
+    per_operation: bool,
+    /// End collection on this node without cancelling the work.
+    #[arg(long, conflicts_with_all=["operations_file","per_operation","join"])]
+    close_join: Option<String>,
     #[arg(long, value_parser = hive_input::clap::parsers::request_id)]
     /// Stable retry key (1-128 bytes, no controls); reuse with identical input.
     pub(super) request_id: Option<String>,
@@ -31,13 +37,29 @@ impl Batch {
         } else {
             Input::Missing
         };
+        if let Some(id) = &self.close_join {
+            return Ok(Request::Batch(api::BatchArgs {
+                close_join: id.clone().into(),
+                ..Default::default()
+            }));
+        }
+        let path = self
+            .operations_file
+            .as_deref()
+            .ok_or_else(|| super::Error::internal_error("Missing batch input context."))?;
         let request = Request::Batch(api::BatchArgs {
             join,
-            operations: Input::from_value(super::batch_operations(&self.operations_file)?),
+            close_join: Input::Missing,
+            per_operation: if self.per_operation {
+                Input::Valid(true)
+            } else {
+                Input::Missing
+            },
+            operations: Input::from_value(super::batch_operations(path)?),
         });
         api::RequestEnvelope::new(api::value(&request))
             .checked_batch_items()
-            .map_err(|error| local(error, Some(&self.operations_file)))?;
+            .map_err(|error| local(error, self.operations_file.as_deref()))?;
         Ok(request)
     }
 
@@ -48,7 +70,7 @@ impl Batch {
                 "batch",
                 "--operations-file",
                 "--operations-file",
-                Some(&self.operations_file),
+                self.operations_file.as_deref(),
             )?;
             outcome.value = input.value();
             outcome.input = Some(input);
@@ -80,6 +102,8 @@ pub(super) fn local(error: super::Error, path: Option<&Path>) -> input::Failure 
 /// Accept canonical bounded indices and only fields emitted by batch validators.
 pub(super) fn field(pointer: &str) -> Option<&'static str> {
     match pointer {
+        "/close_join" => return Some("--close-join"),
+        "/per_operation" => return Some("--per-operation"),
         "/join" => return Some("--join"),
         "/join/deadline_seconds" => return Some("--deadline-seconds"),
         "/operations" => return Some("--operations-file"),
@@ -109,6 +133,8 @@ pub(super) fn field(pointer: &str) -> Option<&'static str> {
             | "mode"
             | "target"
             | "body"
+            | "node"
+            | "project"
             | "role"
             | "name"
             | "from_agent"

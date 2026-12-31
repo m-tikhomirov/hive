@@ -143,6 +143,38 @@ impl<'a> DaemonReply<'a> {
         })
     }
     pub fn spawn(&self) -> Result<super::SpawnResponse> {
+        if self.raw.get("operation_id").is_some() {
+            use crate::federation::id::{Id, Kind};
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Remote {
+                #[serde(rename = "agent_id")]
+                agent: Id,
+                #[serde(rename = "message_id")]
+                message: Id,
+                #[serde(rename = "operation_id")]
+                operation: Id,
+            }
+            let Remote {
+                agent: a,
+                message: m,
+                operation: o,
+            } = decode::object(self.raw).map_err(|cause| invalid().with_source(cause))?;
+            if a.kind != Kind::Agent
+                || m.kind != Kind::Message
+                || o.kind != Kind::Operation
+                || a.issuer != m.issuer
+                || a.issuer == o.issuer
+                || a.federation != m.federation
+                || a.federation != o.federation
+            {
+                return Err(invalid());
+            }
+            return Ok(super::SpawnResponse {
+                agent_id: a.to_string(),
+                message_id: m.to_string(),
+            });
+        }
         decode::object(self.raw).map_err(|cause| invalid().with_source(cause))
     }
     pub fn events(&self) -> Result<EventPage<'a>> {

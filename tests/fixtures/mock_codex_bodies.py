@@ -332,5 +332,8 @@ class Bodies:
         self.call(conversation, request["name"], request["arguments"])
 
     def body_join_output(self, conversation, body, sender):
+        if body == "join-output:overflow":
+            self.body_reply(conversation, "🙂" * 32769 + "tail", sender)
+            return
         character = {"ascii": "x", "control": "\x01", "utf8": "🙂"}[body.split(":")[1]]
         self.body_reply(conversation, character * (65536 // len(character.encode())), sender)

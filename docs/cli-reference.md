@@ -822,12 +822,17 @@ hivectl output dh1.0723bf3207f7441582cdbb7dcf848cd4.3.f.9 --offset 0 --limit 655
   during compaction. The external tools `hive_call`, `hive_wait_message` and
   `hive_output` use the same checks.
 
-Remote messages use immediate next-turn delivery. Remote steering, redirect,
-scheduled delivery, joins and cross-node atomic batches are unsupported.
-Each directed connection processes one message at a time. The origin queues
-up to 256 messages per peer and 2,048 in total. The destination rejects
-new remote work from a peer for an agent with 16 unfinished inputs from
-that peer. Load affecting the whole peer defers delivery. Purge waits for
+Use `--delay-seconds` for a scheduled next-turn message. The destination
+can deliver it while the origin sleeps once it has acknowledged the timer.
+Use `--mode steer` or `--mode redirect` with a live peer. Each targets the
+current execution and turn. An expired steer never moves to a later turn.
+Neither live mode can join a collection.
+
+Each direction delivers queued mail in order. The origin queues up to 256
+messages per peer and 2,048 in total. The destination counts future and
+runnable inputs separately. Each class allows 16 outstanding per sender node
+and recipient, 256 per peer and 2,048 overall. A full mailbox rejects a
+message. Broader capacity limits can defer delivery. Purge waits for
 sender-owned queued work to settle.
 
 A skip sends the message identity and digest without
@@ -907,8 +912,19 @@ hivectl terminate "$AGENT_ID" --request-id terminate-17
 
 The worker selects local credentials, capacity, provider settings and
 instructions. Remote spawn creates an independent agent on the project owner. You can also supply a name and a permitted sandbox mode.
-Keep branches, parent-bound lifetimes, local paths, provider overrides and
-batches on one machine.
+Keep branches, parent-bound lifetimes, local paths and provider overrides
+on one machine. Use `--attach` for a file snapshot. To collect the final
+answer even if the worker needs several turns, use a one-shot task.
+
+```sh
+hivectl spawn reviewer --node linux-03 --project api --one-shot --body "Review the API" --wait --timeout 45 --request-id review-18
+hivectl wait "$AGENT_ID" --until completed --timeout 90
+```
+
+A timeout leaves the task running. Resume on the original node with the
+worker ID. A hosted `hive_spawn` across nodes gives the spawner one task
+result when the worker ends. A joined batch delivers the result through
+that join alone. Neither case establishes a cross-node parent lifetime.
 
 A confirmed remote refusal marked “This request ID is closed” is final,
 including a capacity or cleanup refusal. Reusing the key returns the same
@@ -2950,9 +2966,44 @@ Each operation requires its own `request_id` (1–128 UTF-8 bytes, no control
 characters). Invalid headers name their zero-based JSON pointer, such as
 `/operations/2/request_id`, alongside `--operations-file`. The file is read once;
 its path appears only in local stderr diagnostics. No batch data is echoed. The outer `--request-id`
-identifies the batch. Acceptance is atomic: a validation error rolls back the batch;
-provider execution after acceptance is asynchronous and may succeed or fail
-independently.
+identifies the batch. By default, a validation error rolls back all local work
+and queued remote letters together. Only acceptance at the origin is atomic.
+Execution and delivery to each peer can succeed or fail independently.
+
+On a mesh, use fresh, distinct operation IDs. Remote spawns, terminations,
+steering and redirects require `--per-operation` (`per_operation: true` in
+`hive_batch`). A failed item then has an `error` in its original position
+in `results`. A live decision can still be `pending`. Retry the entire
+batch on the origin with identical arguments and IDs to inspect it. Hive
+never starts a missing spawn on replay. `not_started` means dispatch never
+reached the owner. An `uncertain` result can mean work happened.
+
+For example, save this as `mesh.json` and replace `REMOTE_ID` with a full
+agent ID from `hivectl agents --node linux-03`.
+
+```json
+[
+  {"op":"spawn","node":"linux-03","project":"api","role":"reviewer","one_shot":true,"body":"Review the API. Return findings as your final answer.","request_id":"api-check"},
+  {"op":"send","target":"REMOTE_ID","body":"Report the test results in your final answer.","request_id":"tests-check"}
+]
+```
+
+```sh
+hivectl batch --operations-file mesh.json --per-operation --join --request-id review-round
+hivectl wait --join "$JOIN_ID" --timeout 45
+hivectl read "join:$JOIN_ID"
+```
+
+A pending spawn shows the owner slot until the worker ID arrives. A normal
+send or reusable spawn contributes its consuming turn. A one-shot spawn
+contributes the completed task, including follow-up turns. A worker waiting
+for other agents should use its own join. Workers retain results through
+purge until the origin copies them or ends collection. To give up waiting,
+the original requester can run `hivectl batch --close-join "$JOIN_ID"` or
+call `hive_batch` with `{"close_join":"JOIN_ID","request_id":"stop-round"}`.
+Closing stops further join notifications and releases retained remote results
+on reconnect. A local child can still send its usual task completion notice.
+It leaves the work running. A deadline only delivers partial results.
 
 An `operations.json` example sends two independent review requests:
 
@@ -3280,7 +3331,7 @@ automatically corrected or routed to a different agent.
 | --- | --- |
 | `hive_spawn` | Create a child; `{"role":"reviewer","body":"Review and send findings to PARENT_ID.","lifetime":"with_parent","request_id":"reviewer-1"}`. Use `one_shot: true` to complete after pending work settles, or `from_agent` for a branch. Hosted ordinary spawns inherit the caller's directory unless overridden. For a remote worker, supply both `node` and `project`. Optional `provider`, `auth`, `model`, `effort`, `preset`, `options`, `config`, `instructions`, `cwd`, `sandbox`, `name`, `api_fallback` and `attachments` follow the [spawn settings](#spawn-and-branch-agents). `instructions` and `config` are inline text, not file paths. |
 | `hive_send` | Async input; `{"target":"AGENT_ID","body":"Review the fix.","request_id":"review-2"}`. Optional `mode` and `delay_seconds`. Optional `attachments` snapshots up to ten absolute paths. |
-| `hive_batch` | Atomic acceptance; `{"operations":[...],"request_id":"batch-1"}`. Add `"join":{}` to collect replies, then end your turn; see [joins](#collect-replies-with-a-join). |
+| `hive_batch` | Atomic origin acceptance by default. Use `per_operation:true` for live remote work. `{"operations":[...],"request_id":"batch-1"}`. Add `"join":{}` to collect replies, then end your turn; see [joins](#collect-replies-with-a-join). |
 | `hive_set_options` | Change future settings; `{"target":"AGENT_ID","options":{"model":"sonnet","effort":"low"},"request_id":"options-1"}`. Optional `config` contains native overlay text. |
 | `hive_options_catalog` | Read supported settings; `{"provider":"claude","model":"claude-sonnet-4-6"}`. Both filters are optional. |
 | `hive_set_auth` | Change future login/group; `{"target":"AGENT_ID","auth":"claude-backup","request_id":"auth-1"}`. |

@@ -95,7 +95,7 @@ impl Core {
         Ok(join.map(|join_id| JoinAccepted { join_id, members }))
     }
 
-    fn batch_join(
+    pub(in crate::runtime) fn batch_join(
         &self,
         caller: &Caller,
         request_id: &str,

@@ -8,6 +8,7 @@ use sha2::{Digest as _, Sha256};
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Letter {
+    pub collection: bool,
     pub not_before: Option<i64>,
     pub to: Id,
     pub from: Option<Id>,
@@ -185,6 +186,17 @@ pub(crate) struct Outcome {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case", tag = "query")]
 pub(crate) enum Lookup {
+    Collection {
+        key: Id,
+    },
+    Overflow {
+        key: Id,
+        completed: bool,
+        offset: u64,
+    },
+    Release {
+        key: Id,
+    },
     Knowledge {
         call: Box<super::knowledge::Call>,
     },
@@ -208,6 +220,13 @@ pub(crate) enum Lookup {
     content = "value"
 )]
 pub(crate) enum Answer {
+    Collection {
+        key: Id,
+        member: Option<Box<crate::runtime::api::joins::JoinMember>>,
+    },
+    Released {
+        key: Id,
+    },
     Knowledge(super::knowledge::Outcome),
     Operation(Box<super::operations::Reply>),
     InvalidOffset,

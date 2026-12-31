@@ -60,6 +60,8 @@ pub struct AttachArgs {
 /// include unknown keys and explicit null/default fields from the original input.
 #[derive(Clone, Debug)]
 pub(crate) struct RequestEnvelope {
+    pub(in crate::runtime) mesh_batch:
+        Option<std::sync::Arc<crate::runtime::distributed::MeshBatch>>,
     /// Only a verified Apply can supply peer bytes. File names are never paths.
     pub(in crate::runtime) peer_files: Vec<crate::federation::mail::Transfer>,
     pub request: Request,
@@ -102,6 +104,7 @@ impl RequestEnvelope {
             raw,
             control_protocol: None,
             peer_files: vec![],
+            mesh_batch: None,
         }
     }
     pub(crate) fn with_control_protocol(mut self, protocol: Option<u32>) -> Self {
@@ -168,6 +171,13 @@ pub(crate) struct BatchOperation {
 impl BatchItem {
     // Inspect only destination selectors here. Batch items are validated
     // sequentially by the daemon after protocol negotiation.
+    pub(in crate::runtime) fn remote_candidate(&self, local: Option<i64>) -> bool {
+        self.requires_v3()
+            || self.0["target"]
+                .as_str()
+                .and_then(|t| t.parse::<crate::federation::id::Id>().ok())
+                .is_some_and(|id| Some(id.issuer) != local)
+    }
     pub(crate) fn requires_v3(&self) -> bool {
         self.0.get("node").is_some() || self.0.get("project").is_some()
     }
@@ -289,11 +299,16 @@ pub struct MessagesArgs {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct BatchArgs {
+    /// Independent acceptance with ordered results. Required for live peer operations.
+    #[serde(default, skip_serializing_if = "Input::is_missing")]
+    pub per_operation: Input<bool>,
+    /// Instead of operations, close a collection without stopping any of its workers.
+    #[serde(default, skip_serializing_if = "Input::is_missing")]
+    pub close_join: Input<String>,
     #[serde(default, skip_serializing_if = "Input::is_missing")]
     /// Optional reply collection; an empty object collects without a deadline.
     pub join: Input<super::joins::JoinOptions>,
     #[serde(default, skip_serializing_if = "Input::is_missing")]
-    #[schemars(!default, !skip_serializing_if)]
     #[schemars(length(min = 1, max = crate::limits::BATCH_OPERATION_LIMIT))]
     /// 1..64 spawn/send/terminate operations, each with its own stable `request_id`.
     pub operations: Input<Vec<BatchItem>>,

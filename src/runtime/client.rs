@@ -17,7 +17,7 @@ pub(in crate::runtime) fn admit_request(version: u32, request: &api::Request) ->
     if version < 3
         && (matches!(request,api::Request::Agents(a) if !a.node.is_missing() || !a.directory_after.is_missing())
             || matches!(request,api::Request::Spawn(a) if !a.node.is_missing() || !a.project.is_missing())
-            || matches!(request, api::Request::Batch(a) if a.operations.get().is_some_and(|items| items.iter().any(api::BatchItem::requires_v3))))
+            || matches!(request, api::Request::Batch(a) if !a.per_operation.is_missing() || !a.close_join.is_missing() || a.operations.get().is_some_and(|items| items.iter().any(api::BatchItem::requires_v3))))
     {
         return Err(crate::federation::requires_v3());
     }

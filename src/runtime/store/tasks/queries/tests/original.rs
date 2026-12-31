@@ -15,7 +15,9 @@ AND (task_outcome!='open' OR expired=1 OR paused=1 OR control='stop' OR blocked=
 
 pub(super) const WAITING: &str = "SELECT CASE
 WHEN EXISTS(SELECT 1 FROM approvals WHERE agent=?1 AND state='pending') THEN 'question'
-WHEN EXISTS(SELECT 1 FROM joins WHERE requester=?1 AND (state='collecting'
+WHEN EXISTS(SELECT 1 FROM joins WHERE requester=?1
+    AND NOT EXISTS(SELECT 1 FROM dh_operations WHERE standalone=1 AND collection_join=joins.id)
+    AND (state='collecting'
     OR state='deadline_passed' AND EXISTS(SELECT 1 FROM join_members WHERE join_id=joins.id AND outcome='pending')))
     OR EXISTS(SELECT 1 FROM messages WHERE recipient=?1 AND kind='join_result' AND state IN ('accepted','scheduled','submitting','submitted')) THEN 'join'
 WHEN EXISTS(SELECT 1 FROM agents WHERE parent_id=?1 AND task_outcome='open' AND expired=0) THEN 'children'

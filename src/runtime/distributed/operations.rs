@@ -6,7 +6,9 @@ use crate::{
     error::Error,
     federation::{
         mail::{Answer, Lookup},
-        operations::{Change, Decision, Intent, Operation, Permission, Refusal, Reply, Token},
+        operations::{
+            Change, Collection, Decision, Intent, Operation, Permission, Refusal, Reply, Token,
+        },
     },
     runtime::{
         Core, api,
@@ -238,7 +240,7 @@ impl Refusal {
             _ => Self::Unavailable,
         }
     }
-    fn error(self) -> Error {
+    pub(super) fn error(self) -> Error {
         match self {
             Self::Unsupported => Error::unsupported_operation(
                 "The owner does not support this operation for this agent or build.",

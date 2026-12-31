@@ -40,6 +40,7 @@ impl ServiceInput<'_> {
             cleanup_uncertain,
             recovered,
         } = self;
+        core.recover_slots()?;
         core.retirement_notices()?;
         let mesh = core
             .store()

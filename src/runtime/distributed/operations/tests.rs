@@ -127,6 +127,8 @@ fn any_hosted_agent_can_spawn_but_cannot_interrupt() {
             .is_err()
     );
     intent.change = Change::Spawn {
+        one_shot: false,
+        collection: None,
         project: "api".into(),
         role: "test".into(),
         body: "work".into(),
@@ -151,6 +153,8 @@ fn project_binding_refuses_replacements_and_noncanonical_workspaces() {
         agent: None,
         ceiling: Sandbox::ReadOnly,
         change: Change::Spawn {
+            one_shot: false,
+            collection: None,
             project: "api".into(),
             role: "test".into(),
             name: None,

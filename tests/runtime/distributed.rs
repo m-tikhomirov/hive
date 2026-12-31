@@ -1,6 +1,7 @@
 //! A real private two-daemon mesh. Both provider executables are the runtime mocks.
 use super::*;
 use std::net::TcpListener;
+mod collection;
 mod mesh;
 
 pub(super) fn ctl(f: &Harness, args: &[&str]) -> Value {

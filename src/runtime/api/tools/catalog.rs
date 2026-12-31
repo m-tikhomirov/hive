@@ -135,10 +135,13 @@ pub(super) const HIVE_ASK_DESCRIPTION: &str = "Ask the human an advisory questio
     finish your current provider turn; do not call hive_complete, which ends your task and \
     withdraws the question. The human's answer arrives as a new input.";
 
-pub(super) const HIVE_BATCH_DESCRIPTION: &str = "Atomically accept up to 64 \
+pub(super) const HIVE_BATCH_DESCRIPTION: &str = "Accept up to 64 \
     spawn/send/terminate operations. Each operation needs its own stable request_id. Commit \
-    before acknowledgement; reuse identical IDs when retrying. Optional join:{} collects each \
-    message turn's final answer into one new input; deadline_seconds emits a partial result \
+    before acknowledgement. Reuse identical IDs when retrying. Default acceptance is atomic at \
+    the origin for local work and queued peer sends. Set per_operation:true for independent \
+    results, required for remote spawn, terminate or live input. To stop collection without \
+    stopping work, supply close_join instead of operations. Optional join:{} collects each \
+    turn answer (one-shot spawn: task completion) into one input; deadline_seconds emits a partial result \
     then continues collecting. Join sends must be next-turn to other agents, with fresh \
     operation IDs. Ask recipients to answer in their final output, not send a separate reply. \
     End your turn after acceptance; do not complete your task or wait in a tool. Read \

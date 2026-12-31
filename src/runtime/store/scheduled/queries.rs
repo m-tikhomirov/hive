@@ -80,7 +80,7 @@ pub(super) const SCHEDULED_PROOF: &str = "\nSELECT (d.message_id IS NOT NULL\n  
     NULL\n                AND typeof(c.accepted_at)='integer' AND c.accepted_at>=0 AND EXISTS \
     (\n                    SELECT 1 FROM join_members jm JOIN messages m\n                    \
     ON m.id=jm.message_id AND m.join_id=jm.join_id\n                    WHERE \
-    jm.message_id=?1 AND jm.requester=?2)))), (coalesce(d.status NOT IN ('scheduled', \
+    jm.message_id=?1 AND (jm.requester=?2 OR (jm.requester='human' AND EXISTS(SELECT 1 FROM dh_inbound WHERE message=?1 AND collection=1 AND external=0))))))), (coalesce(d.status NOT IN ('scheduled', \
     'accepted'),\n            0)\n        OR d.execution IS NOT NULL\n        OR d.provider \
     IS NOT NULL\n        OR d.thread IS NOT NULL\n        OR d.recipient_turn IS NOT NULL\n        \
     OR coalesce(d.call_expired, 0) != 0\n        OR c.start_seq IS NOT NULL\n        OR \

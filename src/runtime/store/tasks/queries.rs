@@ -2,6 +2,7 @@
 pub(super) const TRACK: &str = "INSERT INTO call_results(message_id,accepted_at)
 SELECT ?1,?3 WHERE EXISTS(SELECT 1 FROM task_turns WHERE agent=?2)
 ON CONFLICT(message_id) DO NOTHING";
+pub(super) const END_STARTUP_TRACKING: &str = "DELETE FROM task_turns WHERE agent=?1";
 pub(super) const TURN: &str = "SELECT message,thread,outcome FROM task_turns WHERE agent=?1";
 pub(super) const OUTPUT: &str = "SELECT output,output_final FROM call_results WHERE \
     message_id=?1";
@@ -45,7 +46,9 @@ EXISTS(SELECT 1 FROM messages WHERE recipient=?1 AND mode='next-turn' AND state=
 FROM agents WHERE id=?1";
 pub(super) const WAITING: &str = "SELECT CASE
 WHEN EXISTS(SELECT 1 FROM approvals WHERE agent=?1 AND state='pending') THEN 'question'
-WHEN EXISTS(SELECT 1 FROM joins WHERE requester=?1 AND (state='collecting'
+WHEN EXISTS(SELECT 1 FROM joins WHERE requester=?1
+    AND NOT EXISTS(SELECT 1 FROM dh_operations WHERE standalone=1 AND collection_join=joins.id)
+    AND (state='collecting'
     OR state='deadline_passed' AND EXISTS(SELECT 1 FROM join_members WHERE join_id=joins.id \
     AND outcome='pending')))
     OR EXISTS(SELECT 1 FROM messages WHERE recipient=?1 AND kind='join_result' AND state IN \

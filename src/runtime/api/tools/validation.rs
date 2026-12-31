@@ -101,6 +101,26 @@ fn validate_object(
     let args = value
         .as_object()
         .ok_or_else(|| context.error(Code::InvalidValue, "", "an object"))?;
+    if name == Tool::Batch && schema.properties.contains_key("close_join") {
+        if args.contains_key("close_join") {
+            if ["operations", "join", "per_operation"]
+                .iter()
+                .any(|k| args.contains_key(*k))
+            {
+                return Err(context.error(
+                    Code::ConflictingArguments,
+                    "/close_join",
+                    "close_join alone with request_id",
+                ));
+            }
+        } else if !args.contains_key("operations") {
+            return Err(context.error(
+                Code::MissingArgument,
+                "/operations",
+                "an array of operations",
+            ));
+        }
+    }
     for key in &schema.required {
         if !args.contains_key(key) {
             let expected = schema

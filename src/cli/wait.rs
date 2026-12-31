@@ -19,8 +19,31 @@ pub(super) struct Waiter<'a> {
     pub(super) deadline: Instant,
 }
 impl Waiter<'_> {
+    fn remote_task(&self) -> Result<Option<CommandOutcome>> {
+        use uuid::Uuid;
+        if self.until == WaitUntil::Completed && self.target.starts_with("dh1.") {
+            let request = Request::Read(ReadArgs {
+                target: format!("task:{}", self.target).into(),
+                after: Input::Missing,
+                limit: Input::Missing,
+            });
+            let response = runtime::client(self.root, &Uuid::new_v4().to_string(), &request)?;
+            if api::DaemonReply::new(&response)?.has_error() {
+                return wait_error(response, &request).map(Some);
+            }
+            if let Some(join) = response["join_id"].as_str() {
+                let mut result = super::join_wait::until(self.root, join, self.deadline)?;
+                result.success &= result.value["members"][0]["outcome"] == "completed";
+                return Ok(Some(result));
+            }
+        }
+        Ok(None)
+    }
     pub(super) fn run(mut self) -> Result<CommandOutcome> {
         use uuid::Uuid;
+        if let Some(outcome) = self.remote_task()? {
+            return Ok(outcome);
+        }
         loop {
             let request = Request::Status(StatusArgs {
                 target: self.target.clone().into(),

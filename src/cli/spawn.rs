@@ -14,7 +14,7 @@ pub(super) struct Args {
     /// Configured role to apply when spawning.
     role: Option<String>,
     /// Run an independent worker on the named peer, using its project and role.
-    #[arg(long,requires_all=["project","role"],conflicts_with_all=["from","cwd","wait","preset","one_shot","attachments","provider","auth","model","effort","instructions_file","option","native_config","no_api_fallback"],value_parser=crate::federation::id::alias)]
+    #[arg(long,requires_all=["project","role"],conflicts_with_all=["from","cwd","preset","provider","auth","model","effort","instructions_file","option","native_config","no_api_fallback"],value_parser=crate::federation::id::alias)]
     node: Option<String>,
     /// Workspace alias configured by the target owner.
     #[arg(long,requires="node",value_parser=hive_input::clap::parsers::config_name)]

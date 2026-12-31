@@ -15,7 +15,6 @@ fn remote_spawn_fields(request: &RequestEnvelope, args: &api::SpawnArgs) -> Resu
         ("/options", !args.options.is_missing()),
         ("/config", !args.config.is_missing()),
         ("/api_fallback", !args.api_fallback.is_missing()),
-        ("/one_shot", !args.one_shot.is_missing()),
     ] {
         if present {
             return Err(Op::Spawn.error(
@@ -45,6 +44,7 @@ fn remote_spawn_fields(request: &RequestEnvelope, args: &api::SpawnArgs) -> Resu
             "sandbox",
             "lifetime",
             "attachments",
+            "one_shot",
         ],
     )
 }
@@ -60,9 +60,13 @@ struct Origin {
     caller: Caller,
     request_id: String,
     fingerprint: String,
+    slot: Option<super::super::collection::BatchSlot>,
 }
 impl Origin {
     fn prior(&self, core: &Core) -> Result<Option<Start>> {
+        if self.slot.is_some() {
+            return Ok(None);
+        }
         let name = self.caller.name();
         let Some(record) =
             core.store()
@@ -120,6 +124,38 @@ impl Origin {
                 ],
             )
             .runtime()?;
+        let standalone = self.slot.as_ref().is_none_or(|s| s.member.is_none())
+            && matches!(
+                intent.change,
+                Change::Spawn {
+                    collection: Some(_),
+                    ..
+                }
+            );
+        if standalone || self.slot.is_some() {
+            let expected = match &intent.change {
+                Change::Spawn { .. } => json!({"op":"spawn"}),
+                Change::Control {
+                    target,
+                    action: Permission::Terminate,
+                } => json!({"op":"terminate","target":target}),
+                Change::Live { target, mode, .. } => {
+                    json!({"op":"send","target":target,"mode":mode})
+                }
+                _ => return Err(denied()),
+            };
+            scope
+                .db
+                .execute(
+                    "UPDATE dh_operations SET recovery=?2,standalone=?3 WHERE id=?1",
+                    params![token.id.to_string(), packed(&expected)?, standalone],
+                )
+                .runtime()?;
+        }
+        if let Some(slot) = &self.slot {
+            slot.record_token(scope.db, &token.id)?;
+            return Ok(token);
+        }
         core.store().remember_protocol(
             self.caller.name(),
             &self.request_id,
@@ -224,7 +260,14 @@ impl Origin {
                     "an active remote alias listed by hivectl nodes",
                 )
             })?;
+        let one_shot = a.one_shot()?;
         let change = Change::Spawn {
+            one_shot,
+            collection: if self.slot.as_ref().is_some_and(|s| s.member.is_some()) && !one_shot {
+                Some(Collection::Turn)
+            } else {
+                (one_shot || self.caller.agent_id().is_some()).then_some(Collection::Task)
+            },
             project: a.project.required(Op::Spawn, "/project")?.into(),
             role: a.role.required(Op::Spawn, "/role")?.into(),
             body: a.body.required(Op::Spawn, "/body")?.into(),
@@ -468,6 +511,7 @@ impl Shared {
             caller: caller.clone(),
             request_id: id.into(),
             fingerprint: format!("dh-operation/1:{}", digest(&args.fingerprint())?),
+            slot: None,
         });
         let start = self
             .with({
@@ -476,7 +520,16 @@ impl Shared {
                 move |core| origin.resolve(core, &args)
             })
             .await?;
-        self.dispatch_operation(start, origin, args).await
+        if !matches!(start, Start::Prepare(_, _) | Start::Resume(_, _)) {
+            return self.dispatch_operation(start, origin, args).await;
+        }
+        let hub = self.clone();
+        let args = args.clone();
+        // Once a token exists, cancellation cannot abandon the only copy
+        // of the in-flight decision. Crash recovery seals the durable token.
+        tokio::spawn(async move { hub.dispatch_operation(start, origin, &args).await })
+            .await
+            .map_err(|e| busy().with_source(e))?
     }
     async fn read_operation(&self, peer: i64, op: Operation) -> Result<Option<Route>> {
         let fallback = match &op {
@@ -524,20 +577,20 @@ impl Shared {
             _ => Err(denied()),
         }
     }
-    async fn snapshot_change(
+    pub(in crate::runtime::distributed) async fn snapshot_change(
         &self,
         caller: &Caller,
         request: &Request,
-    ) -> Result<Vec<crate::federation::mail::Transfer>> {
+    ) -> Result<Option<(String, Vec<crate::federation::mail::Transfer>)>> {
         let Some(paths) = request.attachment_paths() else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let op = request.attachment_context();
         let Some(paths) = paths
             .optional(op, "/attachments", "an array of absolute path strings")?
             .filter(|p| !p.is_empty())
         else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         if paths.len() > crate::limits::MAX_FILES {
             return Err(op.error(
@@ -564,7 +617,7 @@ impl Shared {
             .map_err(|e| busy().with_source(e))?;
         tokio::task::spawn_blocking(move || {
             let _held = (lock, slot);
-            plan.capture().map(|(_, files)| files)
+            plan.capture().map(Some)
         })
         .await
         .map_err(|e| invalid().with_source(e))?
@@ -581,7 +634,13 @@ impl Shared {
             Start::Done(value) => return finished(value),
             Start::Resume(peer, token) => (peer, token, None),
             Start::Prepare(peer, mut intent) => {
-                intent.files = self.snapshot_change(&origin.caller, &args.request).await?;
+                if origin.slot.is_none() {
+                    intent.files = self
+                        .snapshot_change(&origin.caller, &args.request)
+                        .await?
+                        .map(|(_, files)| files)
+                        .unwrap_or_default();
+                }
                 // Limit the encoded operation before spending the request ID.
                 if matches!(intent.change, Change::Spawn { .. } | Change::Live { .. })
                     && serde_json::to_vec(&intent)
@@ -633,8 +692,41 @@ impl Shared {
                 }
             }
         };
-        self.finish_operation(peer, token, intent, &args.request)
-            .await
+        let key = token.id.to_string();
+        let result = self
+            .finish_operation(peer, token, intent, &args.request)
+            .await;
+        if result.is_err() {
+            self.with(move|core|{
+                core.store().distributed().execute("UPDATE dh_operations SET recovering=1 WHERE id=?1 AND recovery IS NOT NULL AND response IS NULL",[key]).runtime()?;
+                Ok(())
+            }).await?;
+        }
+        result
+    }
+    pub(in crate::runtime::distributed) async fn recover_operation(
+        &self,
+        peer: i64,
+        key: Id,
+    ) -> Result<()> {
+        let row=self.peer_reader()?.directory(move|q|{
+            q.distributed().query_row("SELECT token,recovery FROM dh_operations WHERE peer=?1 AND id=?2 AND response IS NULL AND recovering=1",
+                params![peer,key.to_string()], |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional().runtime()
+        }).await?;
+        if let Some((token, expected)) = row {
+            let expected = RequestEnvelope::new(unpack(&expected)?);
+            match self
+                .finish_operation(peer, unpack(&token)?, None, &expected.request)
+                .await
+            {
+                Ok(_) => {}
+                Err(e) if e.code() == "daemon_unavailable" => return Err(e),
+                Err(e) => {
+                    tracing::info!(name:"federation.operation_recovered",peer_slot=peer,code=e.code(),decision="sealed");
+                }
+            }
+        }
+        Ok(())
     }
     async fn finish_operation(
         &self,
@@ -680,11 +772,14 @@ impl Shared {
                 core.atomic(|core| {
                     let db = core.store().distributed();
                     let encoded = packed(&view)?;
-                    db.execute(
+                    let first=db.execute(
                         "UPDATE dh_operations SET response=?2,recipient=?3,message=CASE WHEN ?3 IS NOT NULL THEN json_extract(?2,'$.message_id') END WHERE id=?1 AND response IS NULL",
                         params![token.id.to_string(), encoded,recipient],
                     )
                     .runtime()?;
+                    if first==1{
+                        Scope::read(db)?.bind_operation(core,&token.id,peer,&view)?;
+                    }
                     let retained: String = db
                         .query_row(
                             "SELECT response FROM dh_operations WHERE id=?1",
@@ -868,5 +963,46 @@ fn retirement_closes_only_operations_without_a_confirmation() {
         assert!(matches!(result,Err(e) if e.code()=="remote_operation_uncertain"));
         assert_eq!(response("done").as_deref(), Some("{}"));
         assert!(response("other").is_none());
+    }
+}
+
+impl super::super::collection::BatchSlot {
+    pub(in crate::runtime::distributed) fn intent(
+        &self,
+        core: &Core,
+        caller: &Caller,
+        item: &api::BatchOperation,
+    ) -> Result<(i64, Intent)> {
+        let origin = Origin {
+            caller: caller.clone(),
+            request_id: item.id.clone(),
+            fingerprint: String::new(),
+            slot: Some(self.clone()),
+        };
+        let Start::Prepare(peer, intent) = origin.resolve(core, &item.request)? else {
+            return Err(denied());
+        };
+        Ok((peer, intent))
+    }
+    pub(in crate::runtime::distributed) async fn issue(
+        self,
+        hub: &Shared,
+        caller: Caller,
+        item: api::BatchOperation,
+        (peer, intent): (i64, Intent),
+    ) -> Result<()> {
+        let origin = Origin {
+            caller,
+            request_id: item.id,
+            fingerprint: String::new(),
+            slot: Some(self),
+        };
+        hub.dispatch_operation(
+            Start::Prepare(peer, intent),
+            std::sync::Arc::new(origin),
+            &item.request,
+        )
+        .await
+        .map(|_| ())
     }
 }

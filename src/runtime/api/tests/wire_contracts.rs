@@ -165,6 +165,7 @@ fn cli_request_serialization_preserves_nulls_omissions_and_batch_values() {
         let request = Request::Batch(BatchArgs {
             join: Input::Missing,
             operations: Input::from_value(operations.clone()),
+            ..Default::default()
         });
         assert_eq!(
             serde_json::to_value(request).unwrap(),

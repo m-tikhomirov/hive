@@ -19,7 +19,7 @@ impl Store {
     /// Task-scoped spawns settle by target, including idle human completion.
     pub(crate) fn settle_task_end(&self, agent: &Agent) -> Result<bool> {
         use crate::runtime::{api::joins::JoinOutcome, domain::TaskOutcome};
-        if !agent.one_shot || !agent.terminal() || !self.has_task_join(&agent.id)? {
+        if !agent.terminal() || !self.joins_possible.get() || !self.has_task_join(&agent.id)? {
             return Ok(false);
         }
         if agent.task_outcome == TaskOutcome::Completed && !agent.expired {
@@ -145,7 +145,7 @@ impl Store {
         }
         Ok(())
     }
-    pub(in crate::runtime::store) fn join_preview(
+    pub(in crate::runtime) fn join_preview(
         &self,
         join: &str,
         requester: &str,

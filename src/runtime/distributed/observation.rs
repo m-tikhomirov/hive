@@ -68,6 +68,21 @@ impl Shared {
         Ok(answer)
     }
     pub(crate) async fn answer(&self, peer: i64, lookup: Lookup) -> Result<Answer> {
+        if matches!(
+            lookup,
+            Lookup::Collection { .. } | Lookup::Overflow { .. } | Lookup::Release { .. }
+        ) {
+            return Ok(self.answer_collection(peer, lookup).await.unwrap_or_else(|e|{
+                let result=match e.code(){
+                    "artifact_unavailable" | "unknown_artifact" | "invalid_artifact_offset"=>Answer::ArtifactUnavailable,
+                    "invalid_request"|"unsupported_operation"=>Answer::Denied,
+                    _=>Answer::Unavailable,
+                };
+                tracing::warn!(name:"federation.lookup_failed",peer_slot=peer,phase="collection",code=e.code(),
+                    error=&e as &(dyn std::error::Error+'static),decision="unavailable");
+                result
+            }));
+        }
         if let Lookup::Knowledge { call } = lookup {
             #[cfg(feature = "comb")]
             return Ok(Answer::Knowledge(self.answer_knowledge(peer, *call).await));
@@ -463,7 +478,6 @@ impl Scope<'_> {
     }
     fn observe(&self, q: &Queries, peer: i64, lookup: Lookup) -> Result<Answer> {
         let id = match &lookup {
-            Lookup::Operation { .. } | Lookup::Knowledge { .. } => return Err(denied()),
             Lookup::Result { id } => {
                 if id.issuer != peer && id.issuer != self.slot {
                     return Err(denied());
@@ -475,6 +489,7 @@ impl Scope<'_> {
                 self.verify(id, self.slot, Kind::Artifact)?;
                 id
             }
+            _ => return Err(denied()),
         };
         let Some((local,message,serial))=self.db.query_row(
             "SELECT b.local,i.message,i.serial FROM dh_ids b

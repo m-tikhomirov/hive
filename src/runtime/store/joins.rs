@@ -56,6 +56,7 @@ impl Queries {
                     message_id: r.get(1)?,
                     target: r.get(2)?,
                     outcome,
+                    reason: r.get(10)?,
                     output: None,
                     output_selection: if r.get::<_, bool>(8)? {
                         r.get(9)?
@@ -79,7 +80,10 @@ impl Queries {
         for (mut member, output, completion) in members {
             member.output = decode_output(output)?;
             member.task_completed = decode_output(completion)?;
-            if member.outcome == JoinOutcome::Pending {
+            if member.outcome == JoinOutcome::Pending
+                && !member.target.starts_with("dh1.")
+                && !member.target.starts_with("node:")
+            {
                 member.held_for_build = self.recipient_hold(&member.target)?;
             }
             value.members.push(member);
@@ -244,6 +248,27 @@ impl Store {
         }
         Ok(ids.len())
     }
+    pub(in crate::runtime) fn close_join(&self, id: &str, owner: &str) -> Result<()> {
+        let snapshot = self.join_snapshot(id)?;
+        if snapshot.requester != owner {
+            return Err(crate::federation::denied());
+        }
+        if !snapshot.closed() {
+            self.execute_cached(queries::STATE, params![JoinState::Cancelled, id])?;
+            self.join_event(
+                owner,
+                EventKind::JoinCancelled,
+                api::events::JoinEvent {
+                    join_id: id,
+                    request_id: &snapshot.request_id,
+                    members: snapshot.members.len(),
+                    state: JoinState::Cancelled,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
     fn settle_join(&self, id: &str, deadline_due: bool) -> Result<()> {
         let (requester, request_id, state, members, pending) =
             self.query_row_cached(queries::SUMMARY, [id], |r| {
@@ -356,6 +381,9 @@ fn render(join: &JoinSnapshot) -> String {
             },
             member.message_id
         );
+        if let Some(reason) = &member.reason {
+            let _ = writeln!(body, "Reason: {reason}");
+        }
         if member.outcome == JoinOutcome::Pending {
             continue;
         }

@@ -225,6 +225,12 @@ impl Store {
                     continue;
                 };
                 let outcome = match turn.outcome.as_deref() {
+                    // A reusable delegation only tracks failures until its first success.
+                    // Later mail is unrelated. Explicit task end still settles the join.
+                    Some("completed") if !agent.one_shot => {
+                        self.execute_cached(queries::END_STARTUP_TRACKING, [&id])?;
+                        continue;
+                    }
                     Some("failed") => JoinOutcome::Failed,
                     Some("interrupted") => JoinOutcome::Interrupted,
                     Some("uncertain") => JoinOutcome::Uncertain,

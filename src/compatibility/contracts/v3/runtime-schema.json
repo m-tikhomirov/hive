@@ -256,8 +256,24 @@
     "sql": "CREATE TRIGGER dh_capture_fork AFTER INSERT ON branches WHEN EXISTS(SELECT 1 FROM dh_node)\nBEGIN\n    INSERT INTO dh_fork_points(agent,serial)\n      SELECT new.agent,t.serial\n      FROM agents a JOIN dh_turn_names t ON t.native=new.source_turn\n        AND t.execution=CASE WHEN a.turn_id IS NOT NULL THEN a.execution_id\n             WHEN json_extract(a.data,'$.last_finished_turn.message') IS NOT NULL\n             THEN json_extract(a.data,'$.last_finished_turn.execution') END\n      WHERE a.id=new.source\n      UNION ALL\n      SELECT new.agent,f.serial FROM agents a JOIN dh_fork_points f ON f.agent=a.id\n      WHERE a.id=new.source AND a.turn_id IS NULL\n        AND json_extract(a.data,'$.last_finished_turn.message') IS NULL\n        AND json_extract(a.data,'$.last_finished_turn.turn')=new.source_turn;\nEND"
   },
   {
+    "name": "dh_close_collection",
+    "sql": "CREATE TRIGGER dh_close_collection AFTER UPDATE OF state ON joins\nWHEN new.state IN ('completed','cancelled') BEGIN\n    UPDATE dh_collect SET phase='close' WHERE join_id=new.id AND phase<>'binding';\nEND"
+  },
+  {
+    "name": "dh_collect",
+    "sql": "CREATE TABLE dh_collect(\n    key TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    join_id TEXT NOT NULL,\n    position INTEGER NOT NULL,\n    phase TEXT NOT NULL CHECK(phase IN ('binding','collect','close')),\n    UNIQUE(join_id,position)\n) STRICT"
+  },
+  {
+    "name": "dh_collection_work",
+    "sql": "CREATE INDEX dh_collection_work ON dh_collect(peer,key)"
+  },
+  {
     "name": "dh_decisions",
     "sql": "CREATE TABLE dh_decisions(\n    id TEXT PRIMARY KEY,\n    token TEXT NOT NULL,\n    response TEXT NOT NULL\n) STRICT"
+  },
+  {
+    "name": "dh_delivery_failure",
+    "sql": "CREATE TRIGGER dh_delivery_failure AFTER UPDATE OF state ON dh_outbox\nWHEN new.collection=1 AND new.state IN ('rejected','uncertain','undeliverable') BEGIN\n    UPDATE join_members SET outcome=CASE WHEN new.state='uncertain' THEN 'uncertain' ELSE 'undeliverable' END,\n        reason=coalesce(new.outcome,new.state) WHERE message_id=new.message AND outcome='pending'\n            AND EXISTS(SELECT 1 FROM joins WHERE id=join_members.join_id AND state IN ('collecting','deadline_passed'));\n    UPDATE joins SET dirty=1 WHERE id=(SELECT join_id FROM join_members WHERE message_id=new.message);\n    UPDATE dh_collect SET phase='close' WHERE (join_id,position) IN\n        (SELECT join_id,position FROM join_members WHERE message_id=new.message);\nEND"
   },
   {
     "name": "dh_directory",
@@ -280,6 +296,10 @@
     "sql": "CREATE TRIGGER dh_forget AFTER DELETE ON agents\nBEGIN\n    DELETE FROM dh_retained WHERE local=old.id;\nEND"
   },
   {
+    "name": "dh_forget_collection",
+    "sql": "CREATE TRIGGER dh_forget_collection BEFORE DELETE ON joins BEGIN\n    UPDATE dh_collect SET phase='close' WHERE join_id=old.id;\nEND"
+  },
+  {
     "name": "dh_fork_points",
     "sql": "CREATE TABLE dh_fork_points(agent TEXT PRIMARY KEY, serial INTEGER NOT NULL) STRICT"
   },
@@ -293,7 +313,7 @@
   },
   {
     "name": "dh_inbound",
-    "sql": "CREATE TABLE dh_inbound(\n    message TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    serial INTEGER NOT NULL,\n    issuer INTEGER NOT NULL,\n    operation TEXT UNIQUE,\n    recipient TEXT NOT NULL,\n    external INTEGER NOT NULL,\n    pending INTEGER NOT NULL DEFAULT 1,\n    UNIQUE(issuer,serial)\n) STRICT"
+    "sql": "CREATE TABLE dh_inbound(\n    message TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    serial INTEGER NOT NULL,\n    issuer INTEGER NOT NULL,\n    operation TEXT UNIQUE,\n    collection INTEGER NOT NULL DEFAULT 0 CHECK(collection IN (0,1)),\n    recipient TEXT NOT NULL,\n    external INTEGER NOT NULL,\n    pending INTEGER NOT NULL DEFAULT 1,\n    UNIQUE(issuer,serial)\n) STRICT"
   },
   {
     "name": "dh_knowledge_keys",
@@ -333,7 +353,7 @@
   },
   {
     "name": "dh_operations",
-    "sql": "CREATE TABLE dh_operations(\n    id TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    token TEXT NOT NULL,\n    sender TEXT,\n    cursor INTEGER,\n    recipient INTEGER,\n    message TEXT UNIQUE,\n    outcome TEXT,\n    response TEXT\n) STRICT"
+    "sql": "CREATE TABLE dh_operations(\n    id TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    token TEXT NOT NULL,\n    sender TEXT,\n    recovery TEXT,\n    standalone INTEGER NOT NULL DEFAULT 0,\n    collection_join TEXT,\n    recovering INTEGER NOT NULL DEFAULT 0 CHECK(recovering IN (0,1)),\n    cursor INTEGER,\n    recipient INTEGER,\n    message TEXT UNIQUE,\n    outcome TEXT,\n    response TEXT\n) STRICT"
   },
   {
     "name": "dh_operator_only",
@@ -345,7 +365,7 @@
   },
   {
     "name": "dh_outbox",
-    "sql": "CREATE TABLE dh_outbox(\n    message TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    seq INTEGER NOT NULL,\n    sender TEXT NOT NULL,\n    recipient INTEGER NOT NULL,\n    cursor INTEGER NOT NULL,\n    not_before INTEGER,\n    body TEXT,\n    digest TEXT NOT NULL,\n    identity_check BLOB NOT NULL CHECK(length(identity_check)=32),\n    has_files INTEGER NOT NULL DEFAULT 0 CHECK(has_files IN (0,1)),\n    attempted INTEGER NOT NULL DEFAULT 0,\n    skip INTEGER NOT NULL DEFAULT 0,\n    state TEXT NOT NULL DEFAULT 'queued_remote',\n    outcome TEXT,\n    notified INTEGER NOT NULL DEFAULT 0,\n    UNIQUE(peer,seq)\n) STRICT"
+    "sql": "CREATE TABLE dh_outbox(\n    message TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    seq INTEGER NOT NULL,\n    sender TEXT NOT NULL,\n    recipient INTEGER NOT NULL,\n    cursor INTEGER NOT NULL,\n    collection INTEGER NOT NULL DEFAULT 0 CHECK(collection IN (0,1)),\n    not_before INTEGER,\n    body TEXT,\n    digest TEXT NOT NULL,\n    identity_check BLOB NOT NULL CHECK(length(identity_check)=32),\n    has_files INTEGER NOT NULL DEFAULT 0 CHECK(has_files IN (0,1)),\n    attempted INTEGER NOT NULL DEFAULT 0,\n    skip INTEGER NOT NULL DEFAULT 0,\n    state TEXT NOT NULL DEFAULT 'queued_remote',\n    outcome TEXT,\n    notified INTEGER NOT NULL DEFAULT 0,\n    UNIQUE(peer,seq)\n) STRICT"
   },
   {
     "name": "dh_outcomes",
@@ -388,6 +408,10 @@
     "sql": "CREATE TABLE dh_ranges(artifact TEXT PRIMARY KEY,message TEXT UNIQUE NOT NULL) STRICT"
   },
   {
+    "name": "dh_release_result",
+    "sql": "CREATE TRIGGER dh_release_result AFTER UPDATE OF closed ON dh_sources\nWHEN old.closed=0 AND new.closed=1 AND old.retained IS NOT NULL BEGIN\n    DELETE FROM artifacts WHERE join_id=old.retained;\n    DELETE FROM call_results WHERE message_id IN\n        (SELECT m.id FROM messages m JOIN dh_inbound i ON i.message=m.id\n         WHERE m.join_id=old.retained AND m.state='scheduled' AND i.external=0);\n    DELETE FROM task_turns WHERE agent IN (\n        SELECT m.target FROM join_members m JOIN agents a ON a.id=m.target\n        WHERE m.join_id=old.retained AND m.task_scoped=1\n        AND coalesce(json_extract(a.data,'$.one_shot'),0)=0\n    );\n    DELETE FROM join_members WHERE join_id=old.retained;\n    DELETE FROM joins WHERE id=old.retained;\n    UPDATE dh_sources SET retained=NULL WHERE key=new.key;\nEND"
+  },
+  {
     "name": "dh_result",
     "sql": "CREATE TRIGGER dh_result AFTER UPDATE OF output ON call_results\nWHEN EXISTS(SELECT 1 FROM dh_inbound WHERE message=new.message_id AND external=1)\nBEGIN\n    DELETE FROM dh_ranges WHERE message=new.message_id;\n    INSERT INTO dh_ranges(artifact,message)\n        SELECT json_extract(new.output,'$.artifact.id'),new.message_id\n        WHERE json_extract(new.output,'$.artifact.id') IS NOT NULL;\nEND"
   },
@@ -398,6 +422,10 @@
   {
     "name": "dh_retained",
     "sql": "CREATE TABLE dh_retained(\n    issuer INTEGER NOT NULL,\n    serial INTEGER NOT NULL,\n    local TEXT NOT NULL UNIQUE,\n    PRIMARY KEY(issuer,serial)\n) STRICT, WITHOUT ROWID"
+  },
+  {
+    "name": "dh_retention",
+    "sql": "CREATE INDEX dh_retention ON dh_sources(peer) WHERE closed=0"
   },
   {
     "name": "dh_sent_turn",
@@ -412,16 +440,36 @@
     "sql": "CREATE TRIGGER dh_settled AFTER UPDATE OF state,outcome ON dh_outbox BEGIN\n    INSERT INTO dh_mail_events(message,state,recorded)\n       VALUES(new.message,CASE WHEN new.state<>old.state THEN new.state ELSE new.outcome END,unixepoch());\nEND"
   },
   {
+    "name": "dh_slot_refused",
+    "sql": "CREATE TRIGGER dh_slot_refused AFTER UPDATE OF result ON dh_slots\nWHEN new.result IS NOT NULL AND new.join_id IS NOT NULL AND json_extract(new.result,'$.error') IS NOT NULL BEGIN\n    UPDATE join_members SET outcome=CASE WHEN json_extract(new.result,'$.error.code')='remote_operation_uncertain'\n        THEN 'uncertain' ELSE 'undeliverable' END,reason=json_extract(new.result,'$.error.code')\n        WHERE join_id=new.join_id AND position=new.member AND outcome='pending'\n            AND EXISTS(SELECT 1 FROM joins WHERE id=new.join_id AND state IN ('collecting','deadline_passed'));\n    UPDATE joins SET dirty=1 WHERE id=new.join_id;\nEND"
+  },
+  {
+    "name": "dh_slots",
+    "sql": "CREATE TABLE dh_slots(\n    sender TEXT NOT NULL,\n    batch TEXT NOT NULL,\n    attempt TEXT NOT NULL,\n    intent TEXT,\n    position INTEGER NOT NULL,\n    request_id TEXT NOT NULL,\n    peer INTEGER NOT NULL,\n    join_id TEXT,\n    member INTEGER,\n    operation TEXT UNIQUE,\n    result TEXT,\n    PRIMARY KEY(sender,batch,position),\n    UNIQUE(sender,request_id)\n) STRICT"
+  },
+  {
+    "name": "dh_sources",
+    "sql": "CREATE TABLE dh_sources(\n    key TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    retained TEXT UNIQUE,\n    closed INTEGER NOT NULL DEFAULT 0 CHECK(closed IN (0,1))\n) STRICT"
+  },
+  {
+    "name": "dh_standalone_join",
+    "sql": "CREATE UNIQUE INDEX dh_standalone_join ON dh_operations(collection_join) WHERE standalone=1"
+  },
+  {
     "name": "dh_streams",
     "sql": "CREATE TABLE dh_streams(\n    peer INTEGER PRIMARY KEY,\n    sent INTEGER NOT NULL DEFAULT 0 CHECK(sent>=0),\n    received INTEGER NOT NULL DEFAULT 0 CHECK(received>=0),\n    serial INTEGER NOT NULL DEFAULT 0,\n    digest TEXT,\n    decision TEXT,\n    retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1))\n) STRICT"
   },
   {
     "name": "dh_terminal",
-    "sql": "CREATE TRIGGER dh_terminal AFTER UPDATE OF state ON messages\nWHEN new.state IN ('failed','interrupted','uncertain','undeliverable','completed','stale_turn')\n AND EXISTS(SELECT 1 FROM dh_inbound WHERE message=new.id AND pending=1)\nBEGIN\n    INSERT INTO dh_outcomes(peer,issuer,serial,operation,state)\n      SELECT i.peer,i.issuer,i.serial,i.operation,new.state FROM dh_inbound i JOIN dh_streams s ON i.peer=s.peer\n      WHERE i.message=new.id AND i.external=0 AND s.retired=0 AND new.state<>'completed';\n    UPDATE dh_inbound SET pending=0 WHERE message=new.id;\nEND"
+    "sql": "CREATE TRIGGER dh_terminal AFTER UPDATE OF state ON messages\nWHEN new.state IN ('failed','interrupted','uncertain','undeliverable','completed','stale_turn')\n AND EXISTS(SELECT 1 FROM dh_inbound WHERE message=new.id AND pending=1)\nBEGIN\n    INSERT INTO dh_outcomes(peer,issuer,serial,operation,state)\n      SELECT i.peer,i.issuer,i.serial,i.operation,new.state FROM dh_inbound i JOIN dh_streams s ON i.peer=s.peer\n      WHERE i.message=new.id AND i.external=0 AND i.collection=0 AND s.retired=0 AND new.state<>'completed';\n    UPDATE dh_inbound SET pending=0 WHERE message=new.id;\nEND"
   },
   {
     "name": "dh_terminal_insert",
-    "sql": "CREATE TRIGGER dh_terminal_insert AFTER INSERT ON messages\nWHEN new.state IN ('failed','interrupted','uncertain','undeliverable','completed','stale_turn')\n AND EXISTS(SELECT 1 FROM dh_inbound WHERE message=new.id AND pending=1)\nBEGIN\n    INSERT INTO dh_outcomes(peer,issuer,serial,operation,state)\n      SELECT i.peer,i.issuer,i.serial,i.operation,new.state FROM dh_inbound i JOIN dh_streams s ON i.peer=s.peer\n      WHERE i.message=new.id AND i.external=0 AND s.retired=0 AND new.state<>'completed';\n    UPDATE dh_inbound SET pending=0 WHERE message=new.id;\nEND"
+    "sql": "CREATE TRIGGER dh_terminal_insert AFTER INSERT ON messages\nWHEN new.state IN ('failed','interrupted','uncertain','undeliverable','completed','stale_turn')\n AND EXISTS(SELECT 1 FROM dh_inbound WHERE message=new.id AND pending=1)\nBEGIN\n    INSERT INTO dh_outcomes(peer,issuer,serial,operation,state)\n      SELECT i.peer,i.issuer,i.serial,i.operation,new.state FROM dh_inbound i JOIN dh_streams s ON i.peer=s.peer\n      WHERE i.message=new.id AND i.external=0 AND i.collection=0 AND s.retired=0 AND new.state<>'completed';\n    UPDATE dh_inbound SET pending=0 WHERE message=new.id;\nEND"
+  },
+  {
+    "name": "dh_track_task",
+    "sql": "CREATE TRIGGER dh_track_task AFTER INSERT ON dh_sources\nWHEN new.retained IS NOT NULL BEGIN\n    INSERT INTO task_turns(agent)\n        SELECT target FROM join_members WHERE join_id=new.retained AND task_scoped=1\n        ON CONFLICT(agent) DO NOTHING;\nEND"
   },
   {
     "name": "dh_turn_name",
@@ -430,6 +478,10 @@
   {
     "name": "dh_turn_names",
     "sql": "CREATE TABLE dh_turn_names(\n    execution TEXT NOT NULL,\n    native TEXT NOT NULL,\n    serial INTEGER NOT NULL,\n    PRIMARY KEY(execution,native)\n) STRICT, WITHOUT ROWID"
+  },
+  {
+    "name": "dh_unstarted",
+    "sql": "CREATE INDEX dh_unstarted ON dh_slots(peer) WHERE result IS NULL"
   },
   {
     "name": "event_retention",
@@ -457,7 +509,7 @@
   },
   {
     "name": "join_members",
-    "sql": "CREATE TABLE join_members(\n    join_id TEXT NOT NULL,\n    requester TEXT NOT NULL,\n    position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 63),\n    message_id TEXT NOT NULL UNIQUE,\n    target TEXT NOT NULL,\n    task_scoped INTEGER NOT NULL CHECK (task_scoped IN (0, 1)),\n    outcome TEXT NOT NULL CHECK (outcome IN ('pending', 'completed', 'failed', 'interrupted', 'undeliverable', 'uncertain')),\n    output TEXT,\n    output_final INTEGER NOT NULL DEFAULT 0 CHECK (output_final IN (0, 1)),\n    task_selection TEXT DEFAULT 'no_text' CHECK (task_selection IS NULL OR task_selection IN ('final_answer','last_assistant_message','no_text')),\n    task_completed TEXT,\n    delivered INTEGER NOT NULL DEFAULT 0 CHECK (delivered IN (0, 1)),\n    PRIMARY KEY(join_id, position),\n    FOREIGN KEY(join_id, requester) REFERENCES joins(id, requester)\n)"
+    "sql": "CREATE TABLE join_members(\n    join_id TEXT NOT NULL,\n    requester TEXT NOT NULL,\n    position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 63),\n    message_id TEXT NOT NULL UNIQUE,\n    target TEXT NOT NULL,\n    task_scoped INTEGER NOT NULL CHECK (task_scoped IN (0, 1)),\n    outcome TEXT NOT NULL CHECK (outcome IN ('pending', 'completed', 'failed', 'interrupted', 'undeliverable', 'uncertain')),\n    output TEXT,\n    output_final INTEGER NOT NULL DEFAULT 0 CHECK (output_final IN (0, 1)),\n    task_selection TEXT DEFAULT 'no_text' CHECK (task_selection IS NULL OR task_selection IN ('final_answer','last_assistant_message','no_text')),\n    task_completed TEXT,\n    delivered INTEGER NOT NULL DEFAULT 0 CHECK (delivered IN (0, 1)), reason TEXT,\n    PRIMARY KEY(join_id, position),\n    FOREIGN KEY(join_id, requester) REFERENCES joins(id, requester)\n)"
   },
   {
     "name": "join_members_requester",

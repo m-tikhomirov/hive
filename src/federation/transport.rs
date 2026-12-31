@@ -446,7 +446,10 @@ impl Mesh {
             phase: "directory",
             deferred: None,
         };
-        let result = session.run(stream, delay).await;
+        let result = tokio::select! {
+            result=session.run(stream,delay)=>result,
+            never=hub.collect_from(peer)=>match never{},
+        };
         // The active permit stays held until disconnection is committed.
         let result = crate::observability::settle(
             result,
@@ -910,6 +913,7 @@ fn peer_protocol_contract() {
         serial: 12,
     };
     let letter = mail::Letter {
+        collection: false,
         not_before: Some(100),
         from: None,
         to: Id {
@@ -960,6 +964,7 @@ fn peer_protocol_contract() {
             Frame::Directory(page),
             Frame::Traffic(Box::new(packet)),
             Frame::Traffic(Box::new(reply)),
+            collection_contract(),
             super::operations::Operation::Seal {
                 token: super::operations::Token {
                     id: Id {
@@ -1046,4 +1051,76 @@ fn frames_require_unique_keys_and_nested_named_objects() {
     assert!(wire_record::<Frame>(&encode(&array).unwrap()).is_err());
     let duplicate = raw.to_string().replace("\"seq\":1", "\"seq\":2,\"seq\":1");
     assert!(wire_record::<Frame>(duplicate.as_bytes()).is_err());
+}
+
+#[cfg(test)]
+fn collection_contract() -> serde_json::Value {
+    use super::{
+        id::{Id, Kind},
+        operations::{Change, Collection},
+    };
+    use crate::runtime::api::joins::{JoinMember, JoinOutcome, JoinOutput};
+    let key = Id {
+        federation: "0".repeat(32),
+        issuer: 1,
+        kind: Kind::Operation,
+        serial: 22,
+    };
+    let launch = |one_shot, scope| Change::Spawn {
+        one_shot,
+        collection: Some(scope),
+        project: "code".into(),
+        role: "worker".into(),
+        body: "go".into(),
+        name: None,
+        sandbox: None,
+    };
+    let remote = |kind, serial| Id {
+        issuer: 2,
+        kind,
+        serial,
+        ..key.clone()
+    };
+    let member = JoinMember {
+        held_for_build: None,
+        position: 0,
+        message_id: remote(Kind::Message, 22).to_string(),
+        target: remote(Kind::Agent, 11).to_string(),
+        outcome: JoinOutcome::Completed,
+        reason: None,
+        output: Some(JoinOutput {
+            text: "answer".into(),
+            read_target: Some(format!("artifact:{}", remote(Kind::Artifact, 24))),
+        }),
+        output_selection: Some(crate::runtime::domain::OutputSelection::FinalAnswer),
+        output_partial: false,
+        task_completed: None,
+        delivered: false,
+    };
+    let lookups = [
+        mail::Lookup::Collection { key: key.clone() },
+        mail::Lookup::Overflow {
+            key: key.clone(),
+            completed: false,
+            offset: 0,
+        },
+        mail::Lookup::Release { key: key.clone() },
+    ];
+    let replies = [
+        mail::Answer::Collection {
+            key: key.clone(),
+            member: None,
+        },
+        mail::Answer::Collection {
+            key: key.clone(),
+            member: Some(Box::new(member)),
+        },
+        mail::Answer::Released { key },
+    ];
+    serde_json::json!([
+        lookups,
+        replies,
+        launch(true, Collection::Task),
+        launch(false, Collection::Turn)
+    ])
 }

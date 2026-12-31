@@ -36,10 +36,14 @@
     "type": "function"
   },
   {
-    "description": "Atomically accept up to 64 spawn/send/terminate operations. Each operation needs its own stable request_id. Commit before acknowledgement; reuse identical IDs when retrying. Optional join:{} collects each message turn's final answer into one new input; deadline_seconds emits a partial result then continues collecting. Join sends must be next-turn to other agents, with fresh operation IDs. Ask recipients to answer in their final output, not send a separate reply. End your turn after acceptance; do not complete your task or wait in a tool. Read retained results with hive_read target=join:ID. Example: {\"name\":\"hive_batch\",\"arguments\":{\"operations\":[{\"op\":\"send\",\"target\":\"AGENT_ID\",\"body\":\"Review the work.\",\"request_id\":\"member-1\"}],\"request_id\":\"batch-1\"}}",
+    "description": "Accept up to 64 spawn/send/terminate operations. Each operation needs its own stable request_id. Commit before acknowledgement. Reuse identical IDs when retrying. Default acceptance is atomic at the origin for local work and queued peer sends. Set per_operation:true for independent results, required for remote spawn, terminate or live input. To stop collection without stopping work, supply close_join instead of operations. Optional join:{} collects each turn answer (one-shot spawn: task completion) into one input; deadline_seconds emits a partial result then continues collecting. Join sends must be next-turn to other agents, with fresh operation IDs. Ask recipients to answer in their final output, not send a separate reply. End your turn after acceptance; do not complete your task or wait in a tool. Read retained results with hive_read target=join:ID. Example: {\"name\":\"hive_batch\",\"arguments\":{\"operations\":[{\"op\":\"send\",\"target\":\"AGENT_ID\",\"body\":\"Review the work.\",\"request_id\":\"member-1\"}],\"request_id\":\"batch-1\"}}",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "close_join": {
+          "description": "Instead of operations, close a collection without stopping any of its workers.",
+          "type": "string"
+        },
         "join": {
           "additionalProperties": false,
           "description": "Optional reply collection; an empty object collects without a deadline.",
@@ -127,6 +131,10 @@
                 "description": "Optional display name, 1..64 UTF-8 bytes; not unique and never a target.",
                 "type": "string"
               },
+              "node": {
+                "description": "Remote node alias. Requires a project and role, with no local path or provider overrides.",
+                "type": "string"
+              },
               "one_shot": {
                 "description": "Complete when queued input, questions, joins and children are settled; default false, never inherited.",
                 "type": "boolean"
@@ -147,6 +155,10 @@
               },
               "preset": {
                 "description": "Configured role selected as a preset; mutually exclusive with role.",
+                "type": "string"
+              },
+              "project": {
+                "description": "Remote workspace alias, looked up only on its owner.",
                 "type": "string"
               },
               "provider": {
@@ -190,13 +202,16 @@
           "minItems": 1,
           "type": "array"
         },
+        "per_operation": {
+          "description": "Independent acceptance with ordered results. Required for live peer operations.",
+          "type": "boolean"
+        },
         "request_id": {
           "description": "Stable retry identity: 1..128 UTF-8 bytes, no control characters.",
           "type": "string"
         }
       },
       "required": [
-        "operations",
         "request_id"
       ],
       "type": "object"

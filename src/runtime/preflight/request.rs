@@ -20,6 +20,7 @@ use std::{collections::HashMap, sync::Arc};
 mod tests;
 
 pub(in crate::runtime) struct RequestInput {
+    independent: bool,
     attachment_root: std::path::PathBuf,
     pub(in crate::runtime) attachment_guard: Option<crate::runtime::attachments::Guard>,
     fs: FsContext,
@@ -471,8 +472,10 @@ impl RequestInput {
                 guard: guard.clone(),
             });
         }
-        // A failed capture publishes nothing, including earlier files in that batch.
-        if results.values().any(Result::is_err) {
+        // Atomic batches publish nothing after any failed capture. Independent
+        // items can still use successful snapshots. Normal admission cleanup
+        // removes any bytes that the committed operations did not reference.
+        if !self.independent && results.values().any(Result::is_err) {
             // Preserve each operation's facts: sequential dispatch finds the first
             // error and rolls the whole batch back, without any published bytes.
             return results;

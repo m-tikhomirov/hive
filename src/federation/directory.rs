@@ -76,6 +76,22 @@ pub(crate) fn retire_stream(db: &Connection, peer: i64) -> Result<()> {
     // A retired slot can never return a decision. Preserve confirmed
     // operations and close the rest without treating them as refusals.
     db.execute("UPDATE dh_operations SET response=json_object('uncertain','owner_retired') WHERE peer=?1 AND response IS NULL",[peer]).runtime()?;
+    db.execute(
+        "UPDATE dh_sources SET closed=1 WHERE peer=?1 AND closed=0",
+        [peer],
+    )
+    .runtime()?;
+    db.execute("UPDATE dh_slots SET intent=NULL,result=json_object('error',json_object('code',CASE WHEN operation IS NULL THEN 'not_started' ELSE 'remote_operation_uncertain' END))
+        WHERE peer=?1 AND result IS NULL",[peer]).runtime()?;
+    db.execute("UPDATE join_members SET outcome='uncertain',reason='owner_retired'
+        WHERE outcome='pending' AND (join_id,position) IN (SELECT join_id,position FROM dh_collect WHERE peer=?1 AND phase='collect')",[peer]).runtime()?;
+    db.execute(
+        "UPDATE joins SET dirty=1 WHERE id IN (SELECT join_id FROM dh_collect WHERE peer=?1)",
+        [peer],
+    )
+    .runtime()?;
+    db.execute("DELETE FROM dh_collect WHERE peer=?1", [peer])
+        .runtime()?;
     db.execute("DELETE FROM dh_outcomes WHERE peer=?1", [peer])
         .runtime()?;
     Ok(())

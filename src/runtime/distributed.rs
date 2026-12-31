@@ -23,6 +23,9 @@ use serde_json::{Value, json};
 mod knowledge;
 #[cfg(feature = "comb")]
 pub(super) use knowledge::CombOperations;
+mod batch;
+pub(super) use batch::MeshBatch;
+mod collection;
 mod listing;
 mod mail;
 mod observation;
@@ -58,6 +61,7 @@ impl Shared {
     ) -> Result<Route> {
         if !self.enrolled || request.control_protocol.is_some_and(|n| n < 3) {
             if matches!(&request.request, Request::Agents(a) if !a.node.is_missing() || !a.directory_after.is_missing())
+                || matches!(&request.request, Request::Batch(a) if !a.close_join.is_missing() || !a.per_operation.is_missing())
             {
                 return Err(denied());
             }
@@ -79,6 +83,24 @@ impl Shared {
                 | Request::ClaudeSandboxProbe
         ) {
             return Ok(Route::Local(Box::new(request), false));
+        }
+        if caller.is_human()
+            && let Request::Read(a) = &request.request
+            && let Some(agent) = a.target.as_str().and_then(|t| t.strip_prefix("task:dh1."))
+        {
+            let agent = format!("dh1.{agent}");
+            return self
+                .peer_reader()?
+                .directory(move |q| Scope::read(q.distributed())?.task_join(&agent))
+                .await
+                .map(Route::Reply);
+        }
+        if matches!(&request.request,Request::Batch(args) if !args.close_join.is_missing() || !args.per_operation.is_missing() || args.operations.get().is_some_and(|items|items.iter().any(|item|item.remote_candidate(self.local_slot))))
+        {
+            return self
+                .route_batch(caller.clone(), request_id.to_owned(), request)
+                .await
+                .map(Route::Reply);
         }
         if let Some(route) = self.route_operation(caller, request_id, &request).await? {
             return Ok(route);

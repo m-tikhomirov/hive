@@ -14,10 +14,16 @@ struct Observation {
     error: Option<crate::calls::ObservationError>,
 }
 pub(super) fn run(root: &Path, id: &str, timeout: u64) -> Result<CommandOutcome> {
-    crate::calls::executor()?.block_on(observe(root, id, timeout))
+    until(
+        root,
+        id,
+        std::time::Instant::now() + Duration::from_secs(timeout),
+    )
 }
-async fn observe(root: &Path, id: &str, timeout: u64) -> Result<CommandOutcome> {
-    let deadline = Instant::now() + Duration::from_secs(timeout);
+pub(super) fn until(root: &Path, id: &str, deadline: std::time::Instant) -> Result<CommandOutcome> {
+    crate::calls::executor()?.block_on(observe(root, id, Instant::from_std(deadline)))
+}
+async fn observe(root: &Path, id: &str, deadline: Instant) -> Result<CommandOutcome> {
     let request = Request::Read(ReadArgs {
         target: format!("join:{id}").into(),
         after: Input::Missing,

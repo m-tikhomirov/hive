@@ -230,6 +230,8 @@ impl Scope<'_> {
         let config = core.config();
         let policy = &config.distributed;
         let Change::Spawn {
+            one_shot,
+            collection,
             project,
             role,
             body,
@@ -258,7 +260,11 @@ impl Scope<'_> {
         }
         // Hive stores the canonical cwd. Bind the actual directory as
         // well, so replacing it during preflight invalidates the permit.
+        if *one_shot && *collection != Some(Collection::Task) {
+            return Err(denied());
+        }
         let args = api::SpawnArgs {
+            one_shot: (*one_shot).into(),
             role: role.clone().into(),
             name: name.clone().map_or(api::Input::Missing, api::Input::Valid),
             body: body.clone().into(),
@@ -399,6 +405,10 @@ impl Core {
                     }else{e})?;
                 }
                 if external {core.store().track_call(message)?;}
+                if let Change::Spawn{collection:Some(scope),..}=p.intent.change{
+                    s.db.execute("UPDATE dh_inbound SET collection=1 WHERE message=?1",[message]).runtime()?;
+                    s.retain(core,&p.token.id,message,scope==Collection::Task)?;
+                }
             }
             let decision = match &p.intent.change {
                 Change::Live{target,mode,..}=>Decision::Sent{recipient:target.clone(),mode:*mode,message_id:qualified("message_id","m")?},

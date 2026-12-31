@@ -42,7 +42,14 @@ impl OperationCapture<'_> {
             Request::Batch(_) => {
                 // Invalid batches fail at the dispatcher without needing external facts.
                 if let Some(items) = envelope.batch_items() {
-                    for item in items {
+                    for (index, item) in items.iter().enumerate() {
+                        if envelope
+                            .mesh_batch
+                            .as_ref()
+                            .is_some_and(|plan| plan.remote(index))
+                        {
+                            continue;
+                        }
                         if let Ok(item) = item.operation_for(envelope) {
                             // A replay or conflict is resolved lazily by dispatch. Neither
                             // needs to wait for external files again.
@@ -110,6 +117,10 @@ impl RequestInput {
                 .agent_id()
                 .map(|id| core.store().agent(id))
                 .transpose(),
+            independent: envelope
+                .mesh_batch
+                .as_ref()
+                .is_some_and(|p| p.independent()),
             operations: operations_list,
             resumes,
             sources,

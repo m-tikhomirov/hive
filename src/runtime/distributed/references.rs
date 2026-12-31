@@ -126,7 +126,7 @@ impl Scope<'_> {
         self.parse(key, kind)
             .map_err(|e| invalid_identity(field, kind.code()).with_source(e))
     }
-    fn selected_local(&self, key: &str, kind: &str, field: &str) -> Result<String> {
+    pub(super) fn selected_local(&self, key: &str, kind: &str, field: &str) -> Result<String> {
         if let Some(tail) =
             key.strip_prefix(&format!("local.{}.{}.{}.", self.network, self.slot, kind))
         {

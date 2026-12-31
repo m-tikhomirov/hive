@@ -43,6 +43,12 @@ impl Policy {
         })
     }
 }
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Collection {
+    Turn,
+    Task,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Change {
@@ -52,6 +58,8 @@ pub(crate) enum Change {
         body: String,
     },
     Spawn {
+        one_shot: bool,
+        collection: Option<Collection>,
         project: String,
         role: String,
         body: String,

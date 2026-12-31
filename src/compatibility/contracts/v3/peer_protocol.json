@@ -54,9 +54,10 @@
       "key": {
         "seq": 1,
         "id": "dh1.00000000000000000000000000000000.1.m.12",
-        "digest": "a3cf0611ebe40a3052f2b2ec72420ec858323a484db322ab4ecc5584e790b434"
+        "digest": "4a3b5e95e3ac7504e2c2cb51356cfeaef9e75c8b5491cd0a8f24a51d7123417e"
       },
       "letter": {
+        "collection": false,
         "not_before": 100,
         "to": "dh1.00000000000000000000000000000000.2.a.12",
         "from": null,
@@ -79,7 +80,7 @@
       "key": {
         "seq": 1,
         "id": "dh1.00000000000000000000000000000000.1.m.12",
-        "digest": "a3cf0611ebe40a3052f2b2ec72420ec858323a484db322ab4ecc5584e790b434"
+        "digest": "4a3b5e95e3ac7504e2c2cb51356cfeaef9e75c8b5491cd0a8f24a51d7123417e"
       },
       "decision": "accepted"
     },
@@ -98,6 +99,79 @@
     "outcome": null,
     "lookup": null
   },
+  [
+    [
+      {
+        "key": "dh1.00000000000000000000000000000000.1.o.22",
+        "query": "collection"
+      },
+      {
+        "completed": false,
+        "key": "dh1.00000000000000000000000000000000.1.o.22",
+        "offset": 0,
+        "query": "overflow"
+      },
+      {
+        "key": "dh1.00000000000000000000000000000000.1.o.22",
+        "query": "release"
+      }
+    ],
+    [
+      {
+        "reply": "collection",
+        "value": {
+          "key": "dh1.00000000000000000000000000000000.1.o.22",
+          "member": null
+        }
+      },
+      {
+        "reply": "collection",
+        "value": {
+          "key": "dh1.00000000000000000000000000000000.1.o.22",
+          "member": {
+            "delivered": false,
+            "message_id": "dh1.00000000000000000000000000000000.2.m.22",
+            "outcome": "completed",
+            "output": {
+              "read_target": "artifact:dh1.00000000000000000000000000000000.2.f.24",
+              "text": "answer"
+            },
+            "output_partial": false,
+            "output_selection": "final_answer",
+            "position": 0,
+            "target": "dh1.00000000000000000000000000000000.2.a.11",
+            "task_completed": null
+          }
+        }
+      },
+      {
+        "reply": "released",
+        "value": {
+          "key": "dh1.00000000000000000000000000000000.1.o.22"
+        }
+      }
+    ],
+    {
+      "body": "go",
+      "collection": "task",
+      "kind": "spawn",
+      "name": null,
+      "one_shot": true,
+      "project": "code",
+      "role": "worker",
+      "sandbox": null
+    },
+    {
+      "body": "go",
+      "collection": "turn",
+      "kind": "spawn",
+      "name": null,
+      "one_shot": false,
+      "project": "code",
+      "role": "worker",
+      "sandbox": null
+    }
+  ],
   {
     "op": "seal",
     "token": {
