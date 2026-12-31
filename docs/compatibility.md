@@ -7,6 +7,14 @@ predecessor. Development builds before this release have no compatibility promis
 even when they report the same product version. Keep their state and knowledge
 roots separate from supported release data.
 
+## Preliminary Hive 0.3.0
+
+The first 0.3.0 build from source bd13c33 is preliminary. Its replacement
+uses the same version number. Check the build commit with `hivectl version --json`.
+Keep preliminary installations and state separate. Start a new mesh with
+fresh identities when moving from the preliminary build. Preserve the original
+directories and credentials. Supported upgrades continue from 0.2.1 and earlier.
+
 ## Current data
 
 `hivectl version --json` and `comb version --json` report the product version,

@@ -8,15 +8,16 @@ does not infer schema coverage from Rust source or declare a product release.
 import argparse
 import hashlib
 import json
-from pathlib import Path, PurePosixPath
 import re
-from .process import run as run_process
-from .native_evidence import evidence
 import sys
+from pathlib import Path, PurePosixPath
 
+from .native_evidence import evidence
+from .process import run as run_process
 from .progress import entry
 
 MANIFEST = "scripts/release/compatibility.json"
+PRELIMINARY = "b315c54bda1685870075e3d75faac8ede64e497f"
 
 
 def unique(pairs):
@@ -144,6 +145,27 @@ def baseline_commit(root, ref):
     ).stdout.strip()
 
 
+def check_withdrawal(root, baseline, document, registries):
+    """Only the transition from the exact preliminary publication to draft."""
+    if baseline != PRELIMINARY:
+        raise ValueError("Unexpected preliminary release baseline")
+    old = decode(baseline_file(root, baseline, MANIFEST))
+    if document != old:
+        raise ValueError("Contract inventory changed during withdrawal")
+    for item in old["registries"]:
+        expected = registry(baseline_file(root, baseline, item["path"]))
+        for row in expected.values():
+            row["released"] = [r for r in row["released"] if r["product_version"] != "0.3.0"]
+        if registries[item["crate"]] != expected:
+            raise ValueError("Unexpected release registry change during withdrawal")
+    pins = "compat/releases.json"
+    expected_pins = [
+        row for row in decode(baseline_file(root, baseline, pins)) if row["version"] != "0.3.0"
+    ]
+    if decode((root / pins).read_bytes()) != expected_pins:
+        raise ValueError("Unexpected archive pin change during withdrawal")
+
+
 def preserve_corpora(root, baseline):
     old = baseline_file(root, baseline, "compat/releases.json")
     if old is None:
@@ -169,6 +191,15 @@ def check(root, baseline=None):
         registries[crate] = registry(path(root, item["path"]).read_bytes())
     if baseline:
         baseline = baseline_commit(root, baseline)
+        if baseline == PRELIMINARY and not any(
+            r["product_version"] == "0.3.0"
+            for rows in registries.values()
+            for row in rows.values()
+            for r in row["released"]
+        ):
+            check_withdrawal(root, baseline, document, registries)
+            baseline = None
+    if baseline:
         preserve_corpora(root, baseline)
         old_inventory = baseline_file(root, baseline, MANIFEST)
         if old_inventory is not None:

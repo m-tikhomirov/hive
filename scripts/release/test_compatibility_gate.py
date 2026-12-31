@@ -1,13 +1,13 @@
 """Synthetic contracts exercise freeze enforcement without declaring a release."""
 
 import copy
-from contextlib import redirect_stderr
 import io
 import json
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from pathlib import Path
 
 from . import compatibility_gate as gate
 from .files import atomic_write_json
@@ -185,3 +185,41 @@ class CompatibilityGate(unittest.TestCase):
                 atomic_write_json(self.root / "compat/releases.json", current)
                 with self.assertRaisesRegex(ValueError, "removed or rewritten"):
                     gate.preserve_corpora(self.root, "baseline")
+
+    def test_only_preliminary_release_can_return_to_draft(self):
+        from unittest.mock import patch
+
+        self.freeze()
+        pins = "compat/releases.json"
+        retained = {"version": "0.2.1", "target": "fixture", "corpus_sha256": "a" * 64}
+        self.row["released"][0]["product_version"] = retained["version"]
+        old = copy.deepcopy(self.row)
+        old["released"].append(dict(old["released"][0], product_version="0.3.0"))
+        files = {
+            gate.MANIFEST: self.inventory,
+            "registry.json": [old],
+            pins: [retained, dict(retained, version="0.3.0")],
+        }
+        (self.root / "compat").mkdir()
+        atomic_write_json(self.root / pins, [retained])
+        with patch.object(
+            gate, "baseline_file", side_effect=lambda root, ref, name: json.dumps(files[name])
+        ):
+
+            def verify(ref=gate.PRELIMINARY):
+                gate.check_withdrawal(
+                    self.root, ref, self.inventory, {"fixture": {"state": self.row}}
+                )
+
+            verify()
+            with self.assertRaises(ValueError):
+                verify("f" * 40)
+            for changes in ([], [dict(retained, corpus_sha256="b" * 64)], files[pins]):
+                atomic_write_json(self.root / pins, changes)
+                with self.assertRaises(ValueError):
+                    verify()
+            atomic_write_json(self.root / pins, [retained])
+            for version in ("0.2.0", "0.3.0"):
+                self.row["released"][0]["product_version"] = version
+                with self.assertRaises(ValueError):
+                    verify()
