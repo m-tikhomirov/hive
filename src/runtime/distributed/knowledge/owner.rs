@@ -104,7 +104,10 @@ impl Scope<'_> {
                 if let Some(v) = decision {
                     let outcome: Outcome = decode(&v)?;
                     match outcome {
-                        Outcome::Conflict | Outcome::Removed | Outcome::Invalid => {
+                        Outcome::Conflict
+                        | Outcome::Removed
+                        | Outcome::Invalid
+                        | Outcome::WriteError { .. } => {
                             admitted.prior = Some(outcome);
                             return Ok(admitted);
                         }
@@ -148,8 +151,6 @@ fn parse(call: &Call) -> Result<comb_protocol::service::Operation> {
     if !call.arguments.is_object()
         || !request_fits(call)
         || call.arguments.get("request_id").is_some()
-        || call.arguments.get("run").is_some()
-        || (call.right == Right::Put && call.arguments.get("expected_hash").is_some())
     {
         return Err(denied());
     }
@@ -344,7 +345,18 @@ async fn invoke(
     })
 }
 fn service_refusal(peer: i64, e: &comb_protocol::Error, previous_uncertainty: bool) -> Outcome {
-    let answer = refusal(e.code);
+    use comb_protocol::ErrorCode as Code;
+    let answer = match e.code {
+        Code::ConsolidationConflict | Code::ConsolidationLimit | Code::ImmutableTimeline => {
+            Outcome::WriteError { error: json!(e) }
+        }
+        Code::Forbidden
+            if e.message == comb_protocol::Error::configured_reviewer_required().message =>
+        {
+            Outcome::ReviewerRequired
+        }
+        _ => refusal(e.code),
+    };
     if previous_uncertainty || matches!(answer, Outcome::Unavailable | Outcome::Forbidden) {
         let decision = if previous_uncertainty {
             "retain_uncertainty"
@@ -377,7 +389,6 @@ fn refusal(code: comb_protocol::ErrorCode) -> Outcome {
         | Code::InvalidSlug
         | Code::InvalidTimeline
         | Code::InvalidFrontmatter
-        | Code::ImmutableTimeline
         | Code::PageLimit
         | Code::ChunkLimit
         | Code::SizeLimit

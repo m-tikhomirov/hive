@@ -187,10 +187,10 @@ fn preflight_service(plan: &Plan, options: &Options) -> Result<()> {
         hive_setup_support::environment::read(path)?.get(comb_protocol::service::export::ENV)
     {
         let export = comb_protocol::service::export::Binding::read(Path::new(record))?;
-        if export.root != plan.root.canonicalize()? {
+        if export.root != plan.root.canonicalize()? || export.socket != plan.socket {
             return Err(Error::forbidden());
         }
-        crate::service::auth::inspect_bridge(&plan.root, &export.connection()?, &[])?;
+        crate::service::auth::inspect_bridge(&plan.root, &export.connection()?, None)?;
     }
     let missing = hive_setup_support::environment::missing(path, &names)?;
     if !missing.is_empty() {

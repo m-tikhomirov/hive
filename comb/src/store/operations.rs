@@ -178,7 +178,7 @@ impl Comb {
             Change {
                 slug,
                 operation: ReceiptOperation::Promote,
-                payload: (ReceiptOperation::Promote, slug, expected),
+                payload: promotion(slug, expected),
                 target: Required(Cas::Matches(Some(expected))),
             },
             || Ok(()),
@@ -271,5 +271,21 @@ fn capture_title(text: &str) -> String {
         "Note".into()
     } else {
         title
+    }
+}
+
+fn promotion<'a>(slug: &'a Slug, expected: &'a ContentHash) -> impl serde::Serialize + 'a {
+    (ReceiptOperation::Promote, slug, expected)
+}
+impl Comb {
+    pub(crate) fn replay_promotion(
+        &self,
+        slug: &Slug,
+        expected: &ContentHash,
+        write: &Write<'_>,
+    ) -> Result<Mutation> {
+        Ticket::new(write, ReceiptOperation::Promote, promotion(slug, expected))?
+            .replay(self)?
+            .ok_or_else(Error::configured_reviewer_required)
     }
 }

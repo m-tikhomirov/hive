@@ -59,6 +59,7 @@ fn allowed(command: &RawCommand) -> &'static [Global] {
         | RawCommand::Service { .. }
         | RawCommand::Logs(_)
         | RawCommand::Init { .. }
+        | RawCommand::SetReviewers { .. }
         | RawCommand::Upgrade { .. }
         | RawCommand::Embed(_)
         | RawCommand::Sync { rebuild: true } => &[Root],

@@ -374,40 +374,7 @@ fn ten_way_review_survives_sleep_purge_and_retirement() {
     nodes[1].wait_purgeable(worker);
     nodes[1].ok(json!({"op":"purge","target":worker}));
     nodes[2].shutdown();
-    let home = nodes[0].tmp.path().canonicalize().unwrap();
-    let authority = home.join("authority");
-    let roster = home.join("retirement.json");
-    ctl(
-        &nodes[0],
-        &[
-            "federation",
-            "retire",
-            "--authority",
-            authority.to_str().unwrap(),
-            "--slot",
-            "3",
-        ],
-    );
-    ctl(
-        &nodes[0],
-        &[
-            "federation",
-            "roster",
-            "--authority",
-            authority.to_str().unwrap(),
-            "--out",
-            roster.to_str().unwrap(),
-        ],
-    );
-    ctl(
-        &nodes[0],
-        &[
-            "federation",
-            "refresh",
-            "--roster",
-            roster.to_str().unwrap(),
-        ],
-    );
+    retire_third_member(&nodes[0]);
     nodes[0].start();
     let join = reply["join"]["join_id"].as_str().unwrap();
     let done = ctl(&nodes[0], &["wait", "--join", join, "--timeout", "60"]);
@@ -440,4 +407,41 @@ fn ten_way_review_survives_sleep_purge_and_retirement() {
         )
         .unwrap();
     assert_eq!(wakes, 1);
+}
+
+fn retire_third_member(lead: &Harness) {
+    let home = lead.tmp.path().canonicalize().unwrap();
+    let authority = home.join("authority");
+    let roster = home.join("retirement.json");
+    ctl(
+        lead,
+        &[
+            "federation",
+            "retire",
+            "--authority",
+            authority.to_str().unwrap(),
+            "--slot",
+            "3",
+        ],
+    );
+    ctl(
+        lead,
+        &[
+            "federation",
+            "roster",
+            "--authority",
+            authority.to_str().unwrap(),
+            "--out",
+            roster.to_str().unwrap(),
+        ],
+    );
+    ctl(
+        lead,
+        &[
+            "federation",
+            "refresh",
+            "--roster",
+            roster.to_str().unwrap(),
+        ],
+    );
 }

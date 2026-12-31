@@ -328,6 +328,9 @@ class Bodies:
 
     def body_tool(self, conversation, body, sender):
         request = json.loads(body[5:])
+        # A small control input drives a native tool call beyond the mailbox limit.
+        if request.get("expand_page"):
+            request["arguments"]["markdown"] += "x" * 73728
         conversation.meta["tool_reply"] = True
         self.call(conversation, request["name"], request["arguments"])
 

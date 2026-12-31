@@ -145,6 +145,7 @@ show command syntax and do not imply that resources already exist.
 | `serve` | `comb --root /private/knowledge serve` |
 | `mcp` | `comb mcp --credential /private/client.json` |
 | `credential` | `comb credential list` |
+| `set-reviewers` | `comb set-reviewers --credential /private/bridge.json --reviewer-role reviewer` |
 | `credential create` | `comb credential create reader --out /private/client.json` |
 | `credential list` | `comb credential list` |
 | `credential revoke` | `comb credential revoke 00000000-0000-4000-8000-000000000001` |
@@ -691,6 +692,23 @@ promotion limited to repeated `--reviewer-role ROLE` values. They cannot import,
 delete pages or administer credentials. Only already-admitted requests may finish
 after revocation. Lost/removed credential registry data admits no old client keys.
 An uncertain credential update fails closed until the service restarts.
+
+To change who can call `comb_promote` and `comb_decide` on an existing bridge,
+stop the Comb service on its owner. `set-reviewers` replaces the entire list.
+Repeat `--reviewer-role` for each allowed role or use `--clear` to remove all.
+The bridge ID, file and root stay the same. Restart the service after editing.
+
+```sh
+comb --root "$COMB" service stop
+comb --root "$COMB" set-reviewers --credential /private/bridge.json --reviewer-role reviewer
+comb --root "$COMB" service start
+```
+
+For example, to withdraw review privileges while the service is stopped, run
+`comb --root "$COMB" set-reviewers --credential /private/bridge.json --clear`.
+An agent can still retrieve an existing receipt using the same key and input
+after losing the role. New reviews require a currently enabled role. For a bridge
+also managed by local setup, supply the same role list when running setup again.
 
 Credential outputs, setup bridge outputs and custom server socket names cannot
 use `.hive-tmp-state-` or `.comb-tmp-admin-` followed by exactly six ASCII

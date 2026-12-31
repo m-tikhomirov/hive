@@ -4,6 +4,11 @@ use hive_input::Examples;
 
 pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     (
+        "set-reviewers",
+        "Replace reviewer roles on an existing bridge while the service is stopped",
+        "comb set-reviewers --credential /private/bridge.json --reviewer-role reviewer",
+    ),
+    (
         "upgrade",
         "Inspect and upgrade a stopped knowledge root",
         "comb upgrade --dry-run",

@@ -25,7 +25,7 @@ pub(super) fn inspect(plan: &Plan) -> Result<bool> {
             "Existing bridge has another socket; it will not be overwritten.",
         ));
     }
-    auth::inspect_bridge(&plan.root, &connection, &plan.reviewer_roles).map_err(|e| {
+    auth::inspect_bridge(&plan.root, &connection, Some(&plan.reviewer_roles)).map_err(|e| {
         invalid(
             "Existing bridge is foreign, revoked, broken, or has different reviewer \
             roles; it will not be overwritten.",

@@ -202,6 +202,7 @@ impl Context {
                 Ok(())
             }
             LocalCommand::Embed { .. } => self.prepare_knowledge("embed", false),
+            LocalCommand::SetReviewers { .. } => self.prepare_knowledge("set-reviewers", false),
             LocalCommand::Rebuild => self.prepare_knowledge("sync", false),
             LocalCommand::Mcp { connection } => {
                 if let Some(path) = &self.socket {

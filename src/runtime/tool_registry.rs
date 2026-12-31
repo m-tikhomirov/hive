@@ -47,10 +47,10 @@ pub(super) fn tools_for(
     {
         let mut all = base.as_array().cloned().unwrap_or_default();
         if remote {
-            all.push(json!({"type":"function","name":"hive_combs","description":"List known Comb exports including this node, with IDs and supported tools. Service availability is checked on use.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}));
+            all.push(json!({"type":"function","name":"hive_combs","description":"List known Comb exports and operations. The owner checks requires_reviewer operations against your role on use.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}));
         }
         if reviewer.is_some() || remote {
-            for tool in mcp::tools(reviewer.unwrap_or(false)) {
+            for tool in mcp::tools(remote || reviewer.unwrap_or(false)) {
                 let shared = remote_tool(&tool.name, remote);
                 if !shared && reviewer.is_none() {
                     continue;
@@ -59,29 +59,25 @@ pub(super) fn tools_for(
                 if shared {
                     let schema = &mut definition["inputSchema"];
                     schema["properties"]["comb_id"] = json!({"type":"string","description":"Exact ID returned by hive_combs. For comb_search alone, * searches across roots without graph traversal. Allow 1 MiB including the envelope. Omission selects only a configured local Comb."});
-                    if reviewer.is_none() {
-                        if let Some(properties) = schema["properties"].as_object_mut() {
-                            properties.remove("run");
-                            if tool.name == "comb_put" {
-                                properties.remove("expected_hash");
-                            }
-                        }
+                    let local = reviewer.is_some_and(|may_review| {
+                        may_review || !matches!(tool.name.as_str(), "comb_decide" | "comb_promote")
+                    });
+                    if !local {
                         if !schema["required"].is_array() {
                             schema["required"] = json!([]);
                         }
                         if let Some(required) = schema["required"].as_array_mut() {
                             required.push(json!("comb_id"));
-                            if matches!(
-                                tool.name.as_str(),
-                                "comb_append" | "comb_put" | "comb_capture"
-                            ) && !required.contains(&json!("request_id"))
+                            if crate::federation::knowledge::Right::from_tool(&tool.name)
+                                .is_some_and(crate::federation::knowledge::Right::writes)
+                                && !required.contains(&json!("request_id"))
                             {
                                 required.push(json!("request_id"));
                             }
                         }
                     }
                     definition["description"] = json!(format!(
-                        "{} Remote writes require an explicit stable request_id. Reuse the exact input after uncertainty. After a stale hash, reread and use a fresh key. With a comb_id, reads wrap the native reply in result alongside comb_id, node_slot and authors. Choose one ID for graphs. Remote targets do not accept run labels. Remote put creates only. Omit expected_hash on remote put.",
+                        "{} Remote writes require an explicit stable request_id. Reuse the exact input after uncertainty. After a stale hash, reread and use a fresh key. With a comb_id, reads wrap the native reply in result alongside comb_id, node_slot and authors. Choose one ID for graphs. For edits, retain the full timeline and pass expected_hash. The owner checks reviewer roles.",
                         tool.description
                     ));
                 }
@@ -220,6 +216,10 @@ fn remote_only_tools_are_pinned_and_require_a_selector() {
         "comb_list",
         "comb_links",
         "comb_backlinks",
+        "comb_put",
+        "comb_consolidate",
+        "comb_promote",
+        "comb_decide",
     ] {
         let t = tools.iter().find(|t| t["name"] == name).unwrap();
         if name.starts_with("comb_") {

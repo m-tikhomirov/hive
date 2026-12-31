@@ -117,3 +117,83 @@ fn reserved_server_socket_is_rejected_before_root_access() -> Result {
 
     Ok(())
 }
+
+#[test]
+fn set_reviewers_is_exclusive_and_keeps_bridge_identity() -> Result {
+    use super::cli;
+    use std::fs::read;
+    let private = tempfile::tempdir_in("/tmp")?;
+    let home = private.path().canonicalize()?;
+    let root = home.join("kb");
+    let other = home.join("other");
+    let connection = home.join("bridge.json");
+    let path = connection.to_str().ok_or("invalid path")?;
+    let client = home.join("client.json");
+    let client = client.to_str().ok_or("invalid path")?;
+    for dir in [&root, &other] {
+        drop(comb::Comb::init(dir)?);
+    }
+    cli(
+        &root,
+        &["credential", "create", "client", "--out", client],
+        None,
+        true,
+    )?;
+    cli(
+        &root,
+        &["credential", "create", "remote", "--bridge", "--out", path],
+        None,
+        true,
+    )?;
+    let bridge = read(&connection)?;
+    let records = root.join(".comb/credentials.json");
+    let initial = read(&records)?;
+    let grant = &[
+        "set-reviewers",
+        "--credential",
+        path,
+        "--reviewer-role",
+        "reviewer",
+    ];
+    let running = comb::Comb::open(&root)?;
+    cli(&root, grant, None, false)?;
+    drop(running);
+    cli(&other, grant, None, false)?;
+    cli(
+        &root,
+        &["set-reviewers", "--credential", client, "--clear"],
+        None,
+        false,
+    )?;
+    cli(&root, &["set-reviewers", "--credential", path], None, false)?;
+    cli(
+        &root,
+        &[
+            "set-reviewers",
+            "--credential",
+            path,
+            "--clear",
+            "--reviewer-role",
+            "other",
+        ],
+        None,
+        false,
+    )?;
+    assert_eq!(read(&records)?, initial);
+    let approved = cli(&root, grant, None, true)?;
+    assert_eq!(
+        approved["grant"]["reviewer_roles"],
+        serde_json::json!(["reviewer"])
+    );
+    assert_eq!(approved, cli(&root, grant, None, true)?);
+    let cleared = cli(
+        &root,
+        &["set-reviewers", "--credential", path, "--clear"],
+        None,
+        true,
+    )?;
+    assert_eq!(cleared["id"], approved["id"]);
+    assert_eq!(read(&connection)?, bridge);
+    assert_eq!(read(&records)?, initial);
+    Ok(())
+}

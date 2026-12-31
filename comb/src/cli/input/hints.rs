@@ -7,12 +7,14 @@ pub(in crate::cli) enum Exclusive {
     Init,
     Embed,
     Rebuild,
+    SetReviewers,
 }
 impl Exclusive {
     pub(in crate::cli) fn for_command(command: &LocalCommand) -> Option<Self> {
         match command {
             LocalCommand::Init { .. } => Some(Self::Init),
             LocalCommand::Embed { .. } => Some(Self::Embed),
+            LocalCommand::SetReviewers { .. } => Some(Self::SetReviewers),
             LocalCommand::Rebuild => Some(Self::Rebuild),
             _ => None,
         }
@@ -22,6 +24,7 @@ impl Exclusive {
             Self::Init => "init",
             Self::Embed => "embed",
             Self::Rebuild => "sync",
+            Self::SetReviewers => "set-reviewers",
         }
     }
 }

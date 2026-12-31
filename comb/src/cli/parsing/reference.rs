@@ -17,7 +17,7 @@ const ANCHORS: &[guide::Anchor] = &[
         "Comb setup and embedding flags",
     ),
     (
-        "serve|mcp|credential|credential create|credential list|credential revoke",
+        "serve|mcp|set-reviewers|credential|credential create|credential list|credential revoke",
         "comb",
         "Shared serving and MCP",
     ),

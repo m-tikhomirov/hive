@@ -38,7 +38,7 @@ fn network() -> (Harness, Harness, Harness) {
     enroll(&[(&a, "alpha"), (&b, "beta"), (&c, "master")]);
     (a, b, c)
 }
-fn enroll(nodes: &[(&Harness, &str)]) {
+pub(super) fn enroll(nodes: &[(&Harness, &str)]) {
     let a = nodes[0].0;
     let home = a.tmp.path().canonicalize().unwrap();
     let ledger = home.join("authority");
@@ -637,7 +637,7 @@ fn ended_target_rejects_queued_work_without_blocking_following_mail() {
     );
 }
 
-fn projects(b: &Harness) {
+pub(super) fn projects(b: &Harness) {
     b.edit_config(|cfg|cfg["distributed"]=json!({
         "projects":{"api":{"cwd":b.tmp.path().canonicalize().unwrap(),"roles":["reviewer"],"sandbox":"read-only"}}
     }));

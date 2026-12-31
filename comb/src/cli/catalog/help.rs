@@ -134,6 +134,16 @@ const SPECIFIC_HELP: &[(&str, &str, &str)] = &[
         "Print the installed binary identity as JSON",
     ),
     (
+        "set-reviewers",
+        "credential",
+        "Existing bridge connection file for this root",
+    ),
+    (
+        "set-reviewers",
+        "clear",
+        "Remove every reviewer role from the bridge",
+    ),
+    (
         "mcp",
         "credential",
         "Private client connection file containing the socket and credential",

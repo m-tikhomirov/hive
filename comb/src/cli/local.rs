@@ -54,6 +54,9 @@ impl LocalCommand {
                 })?;
                 serve(prepared, config)
             }
+            Self::SetReviewers { connection, roles } => Ok(Exit::Json(value(
+                service::auth::set_reviewers(&context.comb, &connection, roles)?,
+            )?)),
             Self::Mcp { connection } => mcp(connection),
             Self::Embed { args, config } => embed(context, args, config),
             Self::Rebuild => Ok(Exit::Json(value(Comb::rebuild(&context.comb)?.stats()?)?)),

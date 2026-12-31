@@ -288,7 +288,11 @@ fn read_records(path: &Path) -> Result<Records> {
 }
 
 /// Read-only setup inspection: no root lock, index opening or intent recovery.
-pub(crate) fn inspect_bridge(root: &Path, connection: &Connection, roles: &[String]) -> Result<()> {
+pub(crate) fn inspect_bridge(
+    root: &Path,
+    connection: &Connection,
+    roles: Option<&[String]>,
+) -> Result<()> {
     let (id, key) = Disk::human_authority(root)?;
     if connection.credential.comb_id != id {
         return Err(Error::forbidden());
@@ -302,11 +306,12 @@ pub(crate) fn inspect_bridge(root: &Path, connection: &Connection, roles: &[Stri
     let Grant::Bridge { reviewer_roles, .. } = &record.grant else {
         return Err(Error::forbidden());
     };
-    let mut stored = reviewer_roles.clone();
-    stored.sort();
-    stored.dedup();
-    if stored != roles {
-        return Err(Error::forbidden());
+    if let Some(expected) = roles {
+        let mut stored = reviewer_roles.clone();
+        stored.sort();
+        if stored != expected {
+            return Err(Error::forbidden());
+        }
     }
     verify(&key, &connection.credential.secret, &record.verifier)
 }
@@ -380,4 +385,44 @@ impl ConnectionExt for Connection {
             },
         })
     }
+}
+
+/// Replace only the named bridge's reviewer roles under exclusive ownership
+/// of this root. No live server request or new credential is involved.
+pub fn set_reviewers(
+    root: &Path,
+    connection: &Connection,
+    mut roles: Vec<String>,
+) -> Result<Listing> {
+    comb_protocol::service::auth::validate_reviewer_roles(&roles)?;
+    roles.sort();
+    let disk = Disk::acquire(root, false)?;
+    let registry = Registry::open(&disk, Arc::new(Health::default()))?;
+    if registry.comb_id != connection.credential.comb_id {
+        return Err(Error::forbidden());
+    }
+    let mut records = registry.records.read()?.clone();
+    let record = records
+        .credentials
+        .iter_mut()
+        .find(|r| r.id == connection.credential.id)
+        .ok_or_else(Error::forbidden)?;
+    verify(
+        &registry.key,
+        &connection.credential.secret,
+        &record.verifier,
+    )?;
+    let Grant::Bridge { reviewer_roles, .. } = &mut record.grant else {
+        return Err(Error::forbidden());
+    };
+    let changed = *reviewer_roles != roles;
+    *reviewer_roles = roles;
+    let result = Listing {
+        id: record.id.clone(),
+        grant: record.grant.clone(),
+    };
+    if changed {
+        registry.persist(records)?;
+    }
+    Ok(result)
 }

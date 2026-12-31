@@ -90,10 +90,7 @@ impl Comb {
             (ReceiptOperation::Consolidate, request, write.run),
         )?;
         let prior_target = target.replay(self)?;
-        let mark_id = RequestId::derived(crate::error::json_bytes(&(
-            ReceiptOperation::ConsolidationSource,
-            &write.request_id,
-        ))?);
+        let mark_id = write.request_id.consolidation_source()?;
         let mark = write.with_request(&mark_id);
         let source = Ticket::new(
             &mark,
@@ -204,14 +201,7 @@ impl Comb {
             Change {
                 slug,
                 operation: ReceiptOperation::Decide,
-                payload: (
-                    ReceiptOperation::Decide,
-                    slug,
-                    expected,
-                    decision,
-                    reason,
-                    write.run,
-                ),
+                payload: decision_payload(slug, expected, decision, reason, write.run),
                 target: Required(Cas::Matches(Some(expected))),
             },
             || Ok(()),
@@ -407,3 +397,39 @@ fn coverage<'a>(
 }
 
 pub use comb_protocol::request::Consolidate;
+
+fn decision_payload<'a>(
+    slug: &'a Slug,
+    expected: &'a ContentHash,
+    decision: Decision,
+    reason: &'a str,
+    run: Option<&'a str>,
+) -> impl Serialize + 'a {
+    (
+        ReceiptOperation::Decide,
+        slug,
+        expected,
+        decision,
+        reason,
+        run,
+    )
+}
+
+impl Comb {
+    pub(crate) fn replay_decision(
+        &self,
+        slug: &Slug,
+        expected: &ContentHash,
+        review: ReviewDecision<'_>,
+        write: &Write<'_>,
+    ) -> Result<Mutation> {
+        let ReviewDecision { decision, reason } = review;
+        Ticket::new(
+            write,
+            ReceiptOperation::Decide,
+            decision_payload(slug, expected, decision, reason, write.run),
+        )?
+        .replay(self)?
+        .ok_or_else(Error::configured_reviewer_required)
+    }
+}

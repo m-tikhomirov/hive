@@ -128,3 +128,32 @@ fn contextual_grant_validation_keeps_health_before_input_and_native_api_native()
     assert!(error.input().is_none());
     assert_eq!(error.code, health.check().unwrap_err().code);
 }
+
+#[test]
+fn export_allows_owner_roles_but_setup_still_checks_its_own_list() {
+    let root = tempfile::tempdir().unwrap();
+    let disk = Disk::acquire(root.path(), true).unwrap();
+    let registry = Registry::open(&disk, Arc::new(Health::default())).unwrap();
+    let mut connection = Connection {
+        format: hive_input::compatibility::Exact,
+        credential: registry
+            .create(Grant::Bridge {
+                name: "remote".into(),
+                reviewer_roles: Vec::new(),
+            })
+            .unwrap(),
+        socket: root.path().join("service.sock"),
+    };
+    drop(registry);
+    drop(disk);
+    let roles = vec!["reviewer".to_owned()];
+    set_reviewers(root.path(), &connection, roles.clone()).unwrap();
+    inspect_bridge(root.path(), &connection, None).unwrap();
+    inspect_bridge(root.path(), &connection, Some(&roles)).unwrap();
+    assert!(inspect_bridge(root.path(), &connection, Some(&[])).is_err());
+    connection.credential.secret.push('x');
+    assert!(set_reviewers(root.path(), &connection, vec![]).is_err());
+    assert!(inspect_bridge(root.path(), &connection, None).is_err());
+    connection.credential.secret.pop();
+    inspect_bridge(root.path(), &connection, Some(&roles)).unwrap();
+}

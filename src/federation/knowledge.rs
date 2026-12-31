@@ -16,6 +16,9 @@ pub(crate) enum Right {
     Capture,
     Append,
     Put,
+    Promote,
+    Consolidate,
+    Decide,
 }
 impl Right {
     #[cfg(feature = "comb")]
@@ -31,6 +34,9 @@ impl Right {
             Self::Capture => "comb_capture",
             Self::Append => "comb_append",
             Self::Put => "comb_put",
+            Self::Promote => "comb_promote",
+            Self::Decide => "comb_decide",
+            Self::Consolidate => "comb_consolidate",
         }
     }
     #[cfg(feature = "comb")]
@@ -49,10 +55,21 @@ impl Right {
         Self::Capture,
         Self::Append,
         Self::Put,
+        Self::Promote,
+        Self::Consolidate,
+        Self::Decide,
     ];
     #[cfg(feature = "comb")]
     pub fn writes(self) -> bool {
-        matches!(self, Self::Capture | Self::Append | Self::Put)
+        matches!(
+            self,
+            Self::Capture
+                | Self::Append
+                | Self::Put
+                | Self::Promote
+                | Self::Consolidate
+                | Self::Decide
+        )
     }
 }
 #[cfg(feature = "comb")]
@@ -63,6 +80,7 @@ pub(crate) struct Access {
     pub comb_id: Id,
     pub role: Option<String>,
     pub allow: Vec<Right>,
+    pub requires_reviewer: Vec<Right>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -86,6 +104,8 @@ pub(crate) struct Call {
 pub(crate) enum Outcome {
     Success { value: Value },
     ReadError { error: Value },
+    WriteError { error: Value },
+    ReviewerRequired,
     Conflict,
     Busy,
     Capacity,

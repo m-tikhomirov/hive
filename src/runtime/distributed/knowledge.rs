@@ -63,7 +63,12 @@ fn effective(agent: &Agent, scope: &Scope<'_>) -> Result<Vec<Access>> {
                 name: store.name,
                 comb_id: store.id,
                 role: role.role.clone(),
-                allow: Right::ALL.to_vec(),
+                allow: Right::ALL
+                    .iter()
+                    .copied()
+                    .filter(|r| !matches!(r, Right::Promote | Right::Decide))
+                    .collect(),
+                requires_reviewer: vec![Right::Promote, Right::Decide],
             });
         }
     }
@@ -307,7 +312,10 @@ impl Shared {
             if retained
                 && !matches!(
                     result,
-                    Outcome::Conflict | Outcome::Invalid | Outcome::Missing
+                    Outcome::Conflict
+                        | Outcome::Invalid
+                        | Outcome::Missing
+                        | Outcome::WriteError { .. }
                 )
             {
                 result = Outcome::Uncertain;
@@ -374,18 +382,6 @@ fn parse_remote(name: &str, args: &mut Value) -> comb::Result<(Right, Id, Option
         .ok_or_else(bad)?
         .parse()
         .map_err(comb::runtime_error)?;
-    for (field, disabled, message) in [
-        ("run", true, "Remote Comb calls cannot set run."),
-        (
-            "expected_hash",
-            right == Right::Put,
-            "Remote put creates only. Omit expected_hash.",
-        ),
-    ] {
-        if disabled && args.get(field).is_some() {
-            return Err(comb::Error::new("invalid_request", message));
-        }
-    }
     let key = args
         .get("request_id")
         .and_then(Value::as_str)
@@ -410,6 +406,29 @@ fn uncertain(key: Option<String>, operation: Option<String>) -> comb::Error {
     )
     .remote(key, operation, true)
 }
+fn decode_error(error: Value) -> Option<comb_protocol::Error> {
+    serde_json::from_value(error)
+        .inspect_err(|cause| {
+            crate::observability::observation_failed("hosted_comb_remote_error", cause);
+        })
+        .ok()
+}
+fn write_refusal(error: Value, key: Option<String>, operation: Option<String>) -> comb::Error {
+    let Some(native) = decode_error(error) else {
+        return uncertain(key, operation);
+    };
+    if native.file_committed || operation.is_none() {
+        return uncertain(key, operation);
+    }
+    comb::Error::new(
+        native.code.as_str(),
+        format!(
+            "{} Use a fresh request_id if you change the input.",
+            native.message
+        ),
+    )
+    .remote(key, operation, false)
+}
 impl Outcome {
     fn hosted(self, key: Option<String>, operation: Option<String>) -> comb::Result<Value> {
         let (code, message, uncertain) = match self {
@@ -428,19 +447,20 @@ impl Outcome {
                 return Ok(value);
             }
             Self::ReadError { error } if operation.is_none() => {
-                let native: comb_protocol::Error =
-                    serde_json::from_value(error).map_err(|cause| {
-                        crate::observability::observation_failed(
-                            "hosted_comb_remote_error",
-                            &cause,
-                        );
-                        comb::Error::new("invalid_response", "Malformed remote Comb error.")
-                    })?;
-                return Err(native.into());
+                return Err(decode_error(error).map_or_else(
+                    || comb::Error::new("invalid_response", "Malformed remote Comb error."),
+                    comb::Error::from,
+                ));
             }
+            Self::WriteError { error } => return Err(write_refusal(error, key, operation)),
+            Self::ReviewerRequired => (
+                "forbidden",
+                "The Comb owner must grant your role review access on this bridge.",
+                false,
+            ),
             Self::Conflict => (
                 "conflict",
-                "Read the page again and use a fresh key. Remote put creates only.",
+                "Read the current revision and use a fresh key.",
                 false,
             ),
             Self::Capacity => (
@@ -514,16 +534,6 @@ fn refusal_releases_one_attempt_and_preserves_failed_accounting() {
     assert_eq!(release_remote(&db, "o").unwrap(), 0);
     assert!(local.release(&db).is_err());
     assert!(release_remote(&db, "o").is_err());
-}
-
-#[test]
-fn remote_disabled_fields_cannot_be_removed_by_sending_null() {
-    for (name, field) in [("comb_get", "run"), ("comb_put", "expected_hash")] {
-        let mut args = json!({"comb_id":format!("dh1.{}.1.c.7","a".repeat(32)),"slug":"notes/example",field:null});
-        let error = parse_remote(name, &mut args).unwrap_err();
-        assert_eq!(json!(error)["code"], "invalid_request");
-        assert!(args.get(field).is_some());
-    }
 }
 
 #[test]

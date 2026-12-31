@@ -375,6 +375,10 @@ fn export_store(node: &Harness, service: &mut CombService) -> Value {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Prove graph evidence parity and scoped discovery before and after the same shutdown"
+)]
 fn native_graph_evidence_and_discovery_survive_export_and_disconnection() {
     let (mut a, mut b) = pair();
     let mut local = CombService::new();
@@ -523,3 +527,5 @@ fn search_all_checks_the_owner_even_for_the_bound_local_export() {
     assert_eq!(result["groups"][0]["error"]["code"], "comb_unavailable");
     assert!(listener.wait().unwrap().success());
 }
+
+mod editing;

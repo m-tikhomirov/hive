@@ -34,7 +34,8 @@ pub(super) fn validate(cli: &Cli, path: &str) -> Result<(), Rendered> {
             }
             search_range(args.after.as_deref(), args.before.as_deref(), path)?;
         }
-        RawCommand::Credential {
+        RawCommand::SetReviewers { reviewer_role, .. }
+        | RawCommand::Credential {
             command: CredentialCommand::Create { reviewer_role, .. },
         } => {
             roles(reviewer_role, path)?;

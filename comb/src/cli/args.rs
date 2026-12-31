@@ -32,6 +32,15 @@ impl Cli {
 
 #[derive(Subcommand)]
 pub(super) enum RawCommand {
+    /// Replace reviewer roles on an existing bridge while this root is stopped.
+    SetReviewers {
+        #[arg(long)]
+        credential: PathBuf,
+        #[arg(long,required_unless_present="clear",conflicts_with="clear",value_parser=values::name)]
+        reviewer_role: Vec<String>,
+        #[arg(long)]
+        clear: bool,
+    },
     /// Install and control this root's user login service.
     Service {
         #[command(subcommand)]

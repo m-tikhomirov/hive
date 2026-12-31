@@ -20,6 +20,8 @@ enum PreparedAction<'a> {
     ),
     Capture(&'a str, Write<'a>),
     Promote(&'a Slug, &'a ContentHash, ReviewedWrite<'a>),
+    ReplayPromotion(&'a Slug, &'a ContentHash, Write<'a>),
+    ReplayDecision(&'a Slug, &'a ContentHash, Decision, &'a str, Write<'a>),
     Consolidate(&'a Consolidate, Write<'a>),
     Decide(
         &'a Slug,
@@ -47,7 +49,19 @@ impl<'op> MutationPreparation<'op> for MutationAction<'op> {
         let meta = self.metadata();
         let write =
             || -> Result<_> { Ok(authority.permit(required)?.write(meta.request_id, meta.run)) };
+        // Losing a bridge role prevents new decisions. An authenticated
+        // agent can still resolve an earlier receipt for its own principal.
+        // Neither replay action owns a ReviewedWrite or can publish a change.
+        let replay_only =
+            !authority.reviewer && matches!(authority.actor(), crate::Actor::Agent { .. });
+        let prior = || authority.write(meta.request_id, meta.run);
         Ok(PreparedMutation(match self {
+            Self::Promote(slug, expected, _) if replay_only => {
+                PreparedAction::ReplayPromotion(slug, expected, prior())
+            }
+            Self::Decide(slug, expected, decision, reason, _) if replay_only => {
+                PreparedAction::ReplayDecision(slug, expected, decision, reason, prior())
+            }
             Self::Promote(slug, expected, _) => PreparedAction::Promote(
                 slug,
                 expected,
@@ -81,7 +95,10 @@ impl PreparedMutation<'_> {
             | PreparedAction::Promote(slug, ..)
             | PreparedAction::Decide(slug, ..)
             | PreparedAction::Remove(slug, ..) => Some(slug),
-            PreparedAction::Capture(..) | PreparedAction::Consolidate(..) => None,
+            PreparedAction::ReplayPromotion(..)
+            | PreparedAction::ReplayDecision(..)
+            | PreparedAction::Capture(..)
+            | PreparedAction::Consolidate(..) => None,
         }
     }
     pub(crate) fn execute(self, comb: &mut Comb) -> Result<Response> {
@@ -95,6 +112,17 @@ impl PreparedMutation<'_> {
             comb.reconcile(slug)?;
         }
         match self.0 {
+            PreparedAction::ReplayPromotion(slug, expected, write) => Ok(Response::from(
+                comb.replay_promotion(slug, expected, &write)?,
+            )),
+            PreparedAction::ReplayDecision(slug, expected, decision, reason, write) => {
+                Ok(Response::from(comb.replay_decision(
+                    slug,
+                    expected,
+                    crate::store::ReviewDecision { decision, reason },
+                    &write,
+                )?))
+            }
             PreparedAction::Put(slug, markdown, expected, write) => Ok(Response::from(
                 comb.put_markdown(slug, markdown, expected, &write)?,
             )),

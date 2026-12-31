@@ -7,6 +7,10 @@ pub(super) enum Command {
 }
 
 pub(super) enum LocalCommand {
+    SetReviewers {
+        connection: comb::service::auth::Connection,
+        roles: Vec<String>,
+    },
     Service(hive_setup_support::service::Command, hive_log::Config),
     Logs(super::logs::Logs),
     Setup(Box<comb::setup::Prepared>),
@@ -87,6 +91,15 @@ impl TryFrom<RawCommand> for Command {
             RawCommand::Model { command } => Self::Local(Local::Model(Box::new(command))),
             RawCommand::Version { json } => Self::Local(Local::Version { json }),
             RawCommand::Init { dir } => Self::Local(Local::Init { dir }),
+            RawCommand::SetReviewers {
+                credential,
+                reviewer_role,
+                clear: _,
+            } => Self::Local(Local::SetReviewers {
+                connection: super::input::Context::new("set-reviewers", "--credential")
+                    .credential(&credential)?,
+                roles: reviewer_role,
+            }),
             RawCommand::Upgrade { dry_run } => Self::Local(Local::Upgrade { dry_run }),
             RawCommand::Serve(args) => Self::Local(serve(args)?),
             RawCommand::Mcp { credential } => Self::Local(Local::Mcp {

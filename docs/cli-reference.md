@@ -978,8 +978,9 @@ ID to address a Comb, even when names coincide. An owner can register up to
 16 active roots. Local children and remote workers use their own role.
 A branch keeps the source's Comb role. A local Comb credential is optional.
 
-Use `hive_combs` with `{}` for the agent's permitted targets on its home
-node. The owner checks availability and permissions on use. For a remote
+Use `hive_combs` with `{}` for known exports. Each entry lists ordinary
+operations in `allow` and those requiring a role grant in `requires_reviewer`.
+The owner checks availability and permissions on use. For a remote
 target, pass `comb_id` on every call. Omission always selects the saved local
 credential. For example, call `comb_get` with the ID and `slug`, then call
 `comb_append` like this.
@@ -1026,10 +1027,24 @@ and strict completeness checks. Use `comb_graph` for a page neighborhood,
 browsing. These use the owner's index and native [Comb arguments](../comb/README.md).
 
 Use `comb_capture` for an inbox note.
-Remote `comb_put` creates a page only. Omit `expected_hash` on creation.
-Use `comb_append` with `summary` and `expected_hash` for a summary revision.
-No remote calls accept a run label. Administration, review and removal stay
-local. Every remote write needs an explicit `request_id`. Keep it separate
+To edit, read `result.markdown` and `result.hash` using `comb_get`. Edit the
+summary in that Markdown, preserve its timeline exactly and submit `comb_put`
+with the hash as `expected_hash`. Omit the hash only on creation.
+`comb_append` can change the summary alongside new evidence with `summary`
+and `expected_hash`. Supply `run` for a named activity. `comb_consolidate`
+requires it and returns both native receipts under `receipts.target` and
+`receipts.note`. For example, after reading the note and target, provide both
+current hashes, the new summary and an explicit request ID.
+
+A worker acts under its own role on its home node. For `comb_promote` and
+`comb_decide`, the Comb owner must grant that role on the exported bridge.
+To grant the `reviewer` role on an existing bridge, stop the owner service
+and run `comb --root /private/knowledge set-reviewers --credential /private/remote.json --reviewer-role reviewer`.
+Restart the service with the same registration. Read the exact revision and
+evidence before deciding. See [reviewer roles](../comb/README.md#shared-serving-and-mcp).
+Administration and removal remain local.
+
+Every remote write needs an explicit `request_id`. Keep it separate
 from the returned `operation_id`. A key belongs to one agent and one target.
 After a busy or uncertain result retry with the exact key, target, operation
 and inputs. After a conflict read again and use a fresh key. A retry can
@@ -2390,7 +2405,7 @@ The external MCP server exposes these tools.
 | Tool | Arguments |
 | --- | --- |
 | `hive_agents` | List visible agents. Optional `node`, `directory_after`, `after` (standalone) and `limit` (1–200). |
-| `hive_status` | Required `target` from `hive_agents`. Returns local status or a cached remote summary. |
+| `hive_status` | Required `target` from `hive_agents`. Queries the owner for live status. Check `cached` for offline data. |
 | `hive_call` | Required `target`, `body`, `request_id`; optional `attachments` (up to ten absolute paths), `mode` (`next-turn` or `redirect`) and `timeout` (default 45, max 600 seconds). Send and wait for that message. |
 | `hive_wait_message` | Required `message_id`; optional `timeout`. Resume the same observation without resending. |
 | `hive_output` | Required artifact `id`; optional byte `offset` (default 0), `limit` (4–65,536 bytes; default 65,536). |
@@ -3360,7 +3375,7 @@ automatically corrected or routed to a different agent.
 | --- | --- |
 | `hive_spawn` | Create a child; `{"role":"reviewer","body":"Review and send findings to PARENT_ID.","lifetime":"with_parent","request_id":"reviewer-1"}`. Use `one_shot: true` to complete after pending work settles, or `from_agent` for a branch. Hosted ordinary spawns inherit the caller's directory unless overridden. For a remote worker, supply both `node` and `project`. Optional `provider`, `auth`, `model`, `effort`, `preset`, `options`, `config`, `instructions`, `cwd`, `sandbox`, `name`, `api_fallback` and `attachments` follow the [spawn settings](#spawn-and-branch-agents). `instructions` and `config` are inline text, not file paths. |
 | `hive_send` | Async input; `{"target":"AGENT_ID","body":"Review the fix.","request_id":"review-2"}`. Optional `mode` and `delay_seconds`. Optional `attachments` snapshots up to ten absolute paths. |
-| `hive_batch` | Atomic origin acceptance by default. Use `per_operation:true` for live remote work. `{"operations":[...],"request_id":"batch-1"}`. Add `"join":{}` to collect replies, then end your turn; see [joins](#collect-replies-with-a-join). |
+| `hive_batch` | Atomic origin acceptance by default. Use `per_operation:true` for live remote work. To stop collecting, send `{"close_join":"JOIN_ID","request_id":"close-1"}`. `{"operations":[...],"request_id":"batch-1"}`. Add `"join":{}` to collect replies, then end your turn; see [joins](#collect-replies-with-a-join). |
 | `hive_set_options` | Change future settings; `{"target":"AGENT_ID","options":{"model":"sonnet","effort":"low"},"request_id":"options-1"}`. Optional `config` contains native overlay text. |
 | `hive_options_catalog` | Read supported settings; `{"provider":"claude","model":"claude-sonnet-4-6"}`. Both filters are optional. |
 | `hive_set_auth` | Change future login/group; `{"target":"AGENT_ID","auth":"claude-backup","request_id":"auth-1"}`. |
@@ -3370,6 +3385,7 @@ automatically corrected or routed to a different agent.
 | `hive_complete` | Complete the caller's own task; `{"body":"Implemented and validated with ...","request_id":"done-1"}`. Refused with `join_open` while a join the caller requested is collecting before its deadline, or a join result is undelivered. |
 | `hive_terminate` | Permanently cancel a target; `{"target":"AGENT_ID","request_id":"stop-1"}`. |
 | `hive_status` | Inspect state; `{"target":"AGENT_ID"}`. |
+| `hive_nodes` | Use `{}` for members, reachability, advertised projects and Comb exports. |
 | `hive_agents` | List agents; `{"parent":"PARENT_ID","limit":100}`. Stalled mode uses `stalled_seconds` and object `stalled_after`. Optional `auth` filters by login. Use `after` for ordinary pages or `node` and `directory_after` for the enrolled directory. |
 | `hive_read` | Read events; `{"target":"AGENT_ID","after":0,"limit":100}`; also reads an artifact via its `read_target`. |
 | `hive_messages` | Read mailbox history; `{"target":"AGENT_ID","limit":100}`; older pages use `before`. |

@@ -299,6 +299,10 @@ stored authors to agent IDs when known. Keep citations scoped to `comb_id`.
 Pass the chosen `comb_id` on every remote operation. Omitting
 it selects the local binding. Reuse the same request ID when retrying a write.
 Do not copy credentials or retry a failed remote write against another root.
+For a remote edit, preserve the entire timeline from `result.markdown` and
+send `result.hash` as `expected_hash`. Reread on conflict and use a fresh key.
+When consolidating, verify both receipts. Review the current evidence before
+promoting or deciding. The owner grants review by role on its bridge.
 
 When the agent has `comb_*` tools, use `comb_search` before relying on project
 knowledge and `comb_get` to inspect the relevant page, sources and verification

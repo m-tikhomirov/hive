@@ -236,6 +236,14 @@ impl ImportId {
     }
 }
 impl RequestId {
+    /// The second receipt of a consolidation has its own stable identity.
+    pub fn consolidation_source(&self) -> crate::Result<Self> {
+        Ok(Self::derived(crate::error::json_bytes(&(
+            ReceiptOperation::ConsolidationSource,
+            self,
+        ))?))
+    }
+
     pub fn generate() -> Self {
         Self(uuid::Uuid::new_v4().to_string())
     }

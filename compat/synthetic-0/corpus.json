@@ -36,7 +36,7 @@
     },
     "mock_codex_bodies": {
       "path": "tests/fixtures/mock_codex_bodies.py",
-      "sha256": "77003606ddf92c919863f17a9f0b69fd07155ed1be33b295e6b26f301018d6d7"
+      "sha256": "c2b84679474aedce1f92fadbd242864414789aeba536c65189440c2a810fe8d8"
     },
     "mock_codex_conversation": {
       "path": "tests/fixtures/mock_codex_conversation.py",

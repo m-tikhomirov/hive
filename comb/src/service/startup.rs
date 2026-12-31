@@ -73,7 +73,7 @@ impl Prepared {
             if comb.disk.id() != binding.store || comb.disk.root.canonicalize()? != binding.root {
                 return Err(Error::forbidden());
             }
-            super::auth::inspect_bridge(&comb.disk.root, &binding.connection()?, &[])?;
+            super::auth::inspect_bridge(&comb.disk.root, &binding.connection()?, None)?;
             crate::provision::files::write_json(
                 &path.with_extension("generation"),
                 &binding.generation()?,
@@ -139,7 +139,7 @@ impl Server {
                 if disk.id() != binding.store || disk.root.canonicalize()? != binding.root {
                     return Err(Error::forbidden());
                 }
-                super::auth::inspect_bridge(&disk.root, &binding.connection()?, &[])?;
+                super::auth::inspect_bridge(&disk.root, &binding.connection()?, None)?;
             }
             check(disk)
         })?;

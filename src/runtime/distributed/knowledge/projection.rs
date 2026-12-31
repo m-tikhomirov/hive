@@ -117,7 +117,37 @@ struct Mutation {
     replayed: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Consolidated {
+    request_id: RequestId,
+    #[serde(deserialize_with = "hive_input::decode::object")]
+    note: Mutation,
+    #[serde(deserialize_with = "hive_input::decode::object")]
+    target: Mutation,
+}
+
+fn verify_pair(call: &Call, value: &Value) -> Result<(), Failure> {
+    let pair: Consolidated = hive_input::decode::object(value).map_err(Failure::Receipt)?;
+    let operation = call.operation.as_ref().ok_or(Failure::Malformed)?;
+    let note_id = pair
+        .request_id
+        .consolidation_source()
+        .map_err(Failure::Identity)?;
+    if pair.request_id.as_str() != operation.to_string()
+        || pair.target.request_id != pair.request_id
+        || pair.note.request_id != note_id
+        || pair.target.replayed != pair.note.replayed
+        || json!(pair.target.slug) != call.arguments["target"]
+        || json!(pair.note.slug) != call.arguments["note"]
+    {
+        return Err(Failure::Malformed);
+    }
+    Ok(())
+}
+
 enum Failure {
+    Identity(comb_protocol::Error),
     Malformed,
     Receipt(serde_json::Error),
     Oversized(usize),
@@ -126,6 +156,12 @@ enum Failure {
 fn present(call: &Call, raw: &Value) -> Result<Outcome, Failure> {
     let store = &call.comb_id;
     let mut value = json!({"comb_id":store});
+    if call.right == Right::Consolidate {
+        value["receipts"] = raw.clone();
+        value["operation_id"] = json!(call.operation);
+        validate(call, &value)?;
+        return Ok(Outcome::Success { value });
+    }
     let receipt: Mutation = hive_input::decode::object(raw).map_err(Failure::Receipt)?;
     let operation = call.operation.as_ref().ok_or(Failure::Malformed)?;
     if receipt.request_id.as_str() != operation.to_string() {
@@ -144,7 +180,11 @@ fn validate(call: &Call, value: &Value) -> Result<(), Failure> {
     if value["comb_id"] != json!(call.comb_id) {
         return Err(Failure::Malformed);
     }
-    let valid = if call.right.writes() {
+    let valid = if call.right == Right::Consolidate {
+        verify_pair(call, &value["receipts"])?;
+        value["operation_id"] == json!(call.operation)
+            && value.as_object().is_some_and(|fields| fields.len() == 3)
+    } else if call.right.writes() {
         value["slug"]
             .as_str()
             .is_some_and(|s| s.parse::<Slug>().is_ok())
@@ -169,6 +209,11 @@ impl Failure {
     fn report(self, peer: i64, writes: bool, phase: &'static str) -> Outcome {
         let (code, bytes, outcome) = match self {
             Self::Malformed => ("malformed", 0, Outcome::Unavailable),
+            Self::Identity(error) => {
+                tracing::warn!(name:"federation.comb_receipt_invalid",peer_slot=peer,
+                    phase=phase,error=&error as &(dyn std::error::Error+'static),decision="uncertain");
+                return Outcome::Uncertain;
+            }
             Self::Receipt(error) => {
                 tracing::warn!(name:"federation.comb_receipt_invalid",peer_slot=peer,
                     phase=phase,error=&error as &(dyn std::error::Error+'static),decision="uncertain");
@@ -244,4 +289,52 @@ fn write_receipts_must_match_both_ends_before_success() {
         received(&get, Outcome::Success { value }),
         Outcome::ResultTooLarge
     ));
+}
+
+#[test]
+fn consolidation_requires_both_bound_receipts_at_both_ends() {
+    let id = |tag| format!("dh1.{}.1.{tag}.1", "a".repeat(32)).parse().unwrap();
+    let call = Call {
+        comb_id: id("c"),
+        claim: super::Claim {
+            agent: id("a"),
+            execution: id("e"),
+            turn: id("t"),
+            role: None,
+        },
+        right: Right::Consolidate,
+        operation: Some(id("o")),
+        arguments: json!({"note":"inbox/item","target":"concepts/item"}),
+    };
+    let key: RequestId = call
+        .operation
+        .as_ref()
+        .unwrap()
+        .to_string()
+        .parse()
+        .unwrap();
+    let receipt = |slug: &str, id: &RequestId| json!({"slug":slug,"request_id":id,"hash":"a".repeat(64),"replayed":true});
+    let pair = json!({"request_id":key,"target":receipt("concepts/item",&key),"note":receipt("inbox/item",&key.consolidation_source().unwrap())});
+    let Outcome::Success { value } = project(1, &call, &pair) else {
+        panic!()
+    };
+    assert!(validate(&call, &value).is_ok());
+    for path in [
+        "/target",
+        "/note",
+        "/note/request_id",
+        "/target/slug",
+        "/note/hash",
+        "/target/replayed",
+    ] {
+        let mut bad = pair.clone();
+        *bad.pointer_mut(path).unwrap() = Value::Null;
+        assert!(matches!(project(1, &call, &bad), Outcome::Uncertain));
+        let mut reply = value.clone();
+        reply["receipts"] = bad;
+        assert!(matches!(
+            received(&call, Outcome::Success { value: reply }),
+            Outcome::Uncertain
+        ));
+    }
 }
