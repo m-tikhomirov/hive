@@ -26,7 +26,7 @@ fn directory_cursor_uses_issuer_and_serial_not_names_or_availability() {
         ..Default::default()
     };
     for (slot, stale) in [(1, false), (2, false), (3, true)] {
-        let page = scope.list(&query, None).unwrap();
+        let page = scope.list(&query).unwrap();
         let row = &page["agents"][0];
         assert_eq!(row["id"], format!("dh1.{NETWORK}.{slot}.a.1"));
         assert_eq!(row["stale"], stale);
@@ -41,17 +41,21 @@ fn directory_cursor_uses_issuer_and_serial_not_names_or_availability() {
             assert!(page["next_directory_after"].is_null());
         }
     }
+    let issued = scope.id(1, Kind::Agent, 1);
+    let refusal = denied();
+    let code = refusal.code().to_owned();
+    assert_eq!(
+        scope.cached_status(&issued, refusal).unwrap_err().code(),
+        code
+    );
     let all = AgentsArgs::default();
-    let hosted = |q| {
-        scope.list(q, Some(LOCAL)).unwrap()["agents"]
+    assert_eq!(
+        scope.list(&all).unwrap()["agents"]
             .as_array()
             .unwrap()
-            .len()
-    };
-    assert_eq!(hosted(&all), 1);
-    db.execute("INSERT INTO dh_exports VALUES(1,?1)", [LOCAL])
-        .unwrap();
-    assert_eq!(hosted(&all), 2);
+            .len(),
+        3
+    );
     db.execute(
         "UPDATE dh_peers SET alias='renamed',connected=0 WHERE slot=1",
         [],
@@ -61,16 +65,15 @@ fn directory_cursor_uses_issuer_and_serial_not_names_or_availability() {
         node: "renamed".to_owned().into(),
         ..Default::default()
     };
-    let row = scope.list(&q, None).unwrap();
+    let row = scope.list(&q).unwrap();
     assert_eq!(row["agents"][0]["id"], format!("dh1.{NETWORK}.1.a.1"));
     assert_eq!(row["agents"][0]["stale"], true);
     q.directory_after = format!("dh1.{NETWORK}.2.a.1").into();
-    assert!(scope.list(&q, None).is_err());
+    assert!(scope.list(&q).is_err());
     db.execute("UPDATE dh_peers SET seen=seen-?1 WHERE slot=1", [TTL + 1])
         .unwrap();
-    assert_eq!(hosted(&all), 1);
     assert_eq!(
-        scope.list(&all, None).unwrap()["agents"]
+        scope.list(&all).unwrap()["agents"]
             .as_array()
             .unwrap()
             .len(),

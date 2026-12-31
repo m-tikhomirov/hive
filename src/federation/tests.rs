@@ -170,7 +170,7 @@ fn roster_relay_rejects_forgery_and_recovers_after_anchor_publication() {
     let path = net.dir.path().join("key1/enrollment.json");
     let before = std::fs::read(&path).unwrap();
     assert!(mesh.queue_roster(old, revision, "different").is_err());
-    let next = net.roster.with_extension("retired");
+    let successor = net.roster.with_extension("retired");
     run(
         &net.roots[0],
         &Command::Retire {
@@ -183,11 +183,11 @@ fn roster_relay_rejects_forgery_and_recovers_after_anchor_publication() {
         &net.roots[0],
         &Command::Roster {
             authority: net.authority.clone(),
-            out: next.clone(),
+            out: successor.clone(),
         },
     )
     .unwrap();
-    let signed: Signed = load(&next).unwrap();
+    let signed: Signed = load(&successor).unwrap();
     let updated = signed.verify(&net.key).unwrap();
     let hash = format!("{:x}", Sha256::digest(encode(&updated).unwrap()));
     let mut bad = signed.clone();
@@ -566,7 +566,7 @@ fn displacing_a_reservation_does_not_create_a_turn() {
     clippy::too_many_lines,
     reason = "Compare ordered directory snapshots across one continuous enrollment"
 )]
-fn audience_changes_resync_and_withdrawal_are_isolated() {
+fn automatic_directory_is_bounded_and_replaces_old_rows_on_resync() {
     use super::directory::*;
     let net = Network::new(3);
     let (a, _a) = net.open(0).unwrap();
@@ -582,9 +582,7 @@ fn audience_changes_resync_and_withdrawal_are_isolated() {
     let network = &original.federation;
     assert_ne!(original, agent_id(&b, "0").unwrap());
     let mut published = Publisher::default();
-    let mut other = Publisher::default();
     let mut receive = Receiver::default();
-    let mut third = Receiver::default();
     let pages = |p: &mut Publisher, slot| {
         let (policy, view) = projection(&a, slot).unwrap();
         p.pages(network, 1, policy, view).unwrap()
@@ -595,16 +593,6 @@ fn audience_changes_resync_and_withdrawal_are_isolated() {
         })
         .unwrap()
     };
-    for k in 0..65 {
-        export(
-            &a,
-            &agent_id(&a, &k.to_string()).unwrap().to_string(),
-            2,
-            false,
-        )
-        .unwrap();
-    }
-    export(&a, &original.to_string(), 3, false).unwrap();
     let mut first = pages(&mut published, 2).into_iter();
     assert!(
         receive
@@ -620,26 +608,10 @@ fn audience_changes_resync_and_withdrawal_are_isolated() {
         .install(&b, 1)
         .unwrap();
     assert_eq!(count(&b), 65);
-    third
-        .accept(network, 1, pages(&mut other, 3).pop().unwrap())
-        .unwrap()
-        .unwrap()
-        .install(&c, 1)
-        .unwrap();
-    assert_eq!(count(&c), 1);
     a.execute("UPDATE agents SET state='stopped' WHERE id='1'", [])
         .unwrap();
     let delta = pages(&mut published, 2).pop().unwrap();
-    let heartbeat = pages(&mut other, 3).pop().unwrap();
     assert_eq!(serde_json::to_value(&delta).unwrap()["sequence"], 2);
-    assert_eq!(serde_json::to_value(&heartbeat).unwrap()["sequence"], 1);
-    assert!(
-        !third
-            .accept(network, 1, heartbeat)
-            .unwrap()
-            .unwrap()
-            .changed()
-    );
     receive
         .accept(network, 1, delta)
         .unwrap()
@@ -656,14 +628,31 @@ fn audience_changes_resync_and_withdrawal_are_isolated() {
         }
     }
     assert_eq!(count(&b), 64);
-    export(&a, &original.to_string(), 3, true).unwrap();
-    third
-        .accept(network, 1, pages(&mut other, 3).pop().unwrap())
-        .unwrap()
-        .unwrap()
-        .install(&c, 1)
-        .unwrap();
-    assert_eq!(count(&c), 0);
+    a.execute_batch("WITH RECURSIVE n(k) AS (VALUES(65) UNION ALL SELECT k+1 FROM n WHERE k<1100)
+       INSERT INTO agents(id,data,process_options,auth_checked_revision,task_outcome,expired,auth,state)
+       SELECT CAST(k AS TEXT),json_object('tool_catalog',3,'name','duplicate','role','reviewer'),'{}',0,'open',0,'demo','idle' FROM n;").unwrap();
+    // An issued but purged ID has no directory entry. Extraneous IDs
+    // must not consume any of the retained-agent page.
+    a.execute_batch(
+        "WITH RECURSIVE n(k) AS (VALUES(1) UNION ALL SELECT k+1 FROM n WHERE k<5000)
+        INSERT INTO dh_ids(kind,local,issuer,serial) SELECT 'm','history-'||k,1,100000+k FROM n;",
+    )
+    .unwrap();
+    let mut third = Receiver::default();
+    for page in pages(&mut Publisher::default(), 3) {
+        if let Some(cut) = third.accept(network, 1, page).unwrap() {
+            cut.install(&c, 1).unwrap();
+        }
+    }
+    assert_eq!(count(&c), 1024);
+    let newest = agent_id(&a, "1100").unwrap();
+    assert_eq!(
+        c.query_row("SELECT max(serial) FROM dh_directory", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        newest.serial
+    );
+    assert_eq!(agent_id(&a, "0").unwrap(), original);
     assert!(
         Receiver::default()
             .accept(network, 3, pages(&mut Publisher::default(), 2).remove(0))

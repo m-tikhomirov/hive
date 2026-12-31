@@ -33,16 +33,11 @@ fn configure(nodes: &mut [Harness]) -> Vec<String> {
         .collect();
     enroll(&roster);
     let mut ids = Vec::new();
-    for (i, f) in nodes.iter_mut().take(WORKERS).enumerate() {
+    for f in nodes.iter_mut().take(WORKERS) {
         f.start();
         let id=f.ok(json!({"op":"spawn","role":"implementor","cwd":f.tmp.path().canonicalize().unwrap(),"body":"reply:ready"}))["agent_id"].as_str().unwrap().to_owned();
         f.settled(&id);
         f.shutdown();
-        for (j, name) in names.iter().enumerate() {
-            if i != j {
-                ctl(f, &["federation", "export", "--agent", &id, "--to", name]);
-            }
-        }
         ids.push(id);
     }
     for (i, node) in nodes.iter().enumerate() {
@@ -53,17 +48,6 @@ fn configure(nodes: &mut [Harness]) -> Vec<String> {
             format!("proof from slot {}", i + 1),
         )
         .unwrap();
-        let exports: Vec<_> = (0..WORKERS)
-            .filter(|j| *j != i)
-            .map(|j| json!({"peer":j+1,"root":root,"agent":ids.get(i)}))
-            .collect();
-        let imports: Vec<_> = (1..=MASTER)
-            .filter(|j| *j != i + 1 && i < WORKERS)
-            .map(|j| json!({"peer":j,"agent":ids[i]}))
-            .collect();
-        node.edit_config(|c| {
-            c["distributed"] = json!({"file_imports":imports,"file_exports":exports});
-        });
     }
     ids
 }

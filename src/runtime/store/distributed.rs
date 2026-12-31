@@ -35,7 +35,7 @@ impl Shared {
         self.with(move |core| {
             let db = core.store().distributed();
             let (policy, mut visible) = directory::projection(db, peer)?;
-            crate::runtime::distributed::Scope::read(db)?.attention(core, peer, &mut visible)?;
+            crate::runtime::distributed::Scope::read(db)?.attention(&mut visible)?;
             Ok((policy, visible))
         })
         .await

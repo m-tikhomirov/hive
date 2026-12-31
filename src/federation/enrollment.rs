@@ -784,30 +784,6 @@ fn edit_enrollment(
             }
             return Ok(json!({"message_id":message,"skip":true}));
         }
-        Command::Export {
-            agent,
-            to,
-            withdraw,
-        } => {
-            let list = anchor.roster()?;
-            let peer = list
-                .members
-                .iter()
-                .find(|m| !m.retired && m.alias == *to && m.slot != binding.slot)
-                .ok_or_else(|| {
-                    input(
-                        "federation export",
-                        "--to",
-                        Code::InvalidValue,
-                        "the alias of another active member listed by hivectl nodes",
-                    )
-                })?;
-            let tx = db.unchecked_transaction().runtime()?;
-            super::directory::reconcile(&tx, &list, binding.slot)?;
-            super::directory::export(&tx, agent, peer.slot, *withdraw)?;
-            tx.commit().runtime()?;
-            return Ok(json!({"agent_id":agent,"node":to,"exported":!withdraw}));
-        }
         Command::Pause => anchor.paused = true,
         Command::Resume => anchor.paused = false,
 
@@ -1034,6 +1010,9 @@ pub(crate) struct Installation {
     pub(crate) operator: bool,
 }
 impl Installation {
+    pub(crate) fn slot(&self) -> i64 {
+        self.anchor.borrow().binding.slot
+    }
     pub(crate) fn admit(path: &Path, db: &mut Connection) -> Result<Option<Self>> {
         let Some(root) = path
             .parent()
@@ -1068,7 +1047,7 @@ impl Installation {
             VALUES(1,?1,?2,?3,?4,?5,?6,?7,?8)
             ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,used=excluded.used,ceiling=excluded.ceiling",
             params![binding.federation,binding.slot,dir,binding.authority,roster.revision,used,ceiling,member.operator]).runtime()?;
-        super::directory::reconcile(&tx, &roster, binding.slot)?;
+        super::directory::reconcile(&tx, &roster)?;
         tx.execute("UPDATE dh_peers SET connected=0 WHERE connected!=0", [])
             .runtime()?;
         tx.commit().runtime()?;
@@ -1113,7 +1092,7 @@ impl Installation {
         *current = next;
         db.execute("UPDATE dh_node SET revision=?1 WHERE id=1", [list.revision])
             .runtime()?;
-        super::directory::reconcile(db, &list, current.binding.slot)?;
+        super::directory::reconcile(db, &list)?;
         Ok(Arc::new(mesh))
     }
     pub(crate) fn ensure_capacity(&self, db: &Connection) -> Result<()> {

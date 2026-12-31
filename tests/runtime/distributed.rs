@@ -164,7 +164,7 @@ fn signed_roster_reaches_a_running_peer_and_a_returning_member() {
     a.shutdown();
 }
 
-fn export(f: &mut Harness, to: &str) -> String {
+fn peer_agent(f: &mut Harness) -> String {
     f.start();
     let id = f.spawn("reply:ready");
     assert!(id.starts_with("dh1."), "{id}");
@@ -190,7 +190,6 @@ fn export(f: &mut Harness, to: &str) -> String {
             .contains(".m.")
     );
     f.shutdown();
-    ctl(f, &["federation", "export", "--agent", &id, "--to", to]);
     id
 }
 
@@ -212,10 +211,10 @@ fn see(f: &Harness, alias: &str, id: &str) {
 }
 
 #[test]
-fn two_owners_agree_on_addresses_and_replace_disconnected_exports() {
+fn two_owners_agree_on_addresses_and_replace_disconnected_snapshots() {
     let (mut a, mut b) = pair();
-    let first = export(&mut a, "beta");
-    let second = export(&mut b, "alpha");
+    let first = peer_agent(&mut a);
+    let second = peer_agent(&mut b);
     a.start();
     b.start();
     see(&a, "beta", &second);
@@ -229,38 +228,30 @@ fn two_owners_agree_on_addresses_and_replace_disconnected_exports() {
         second
     );
     b.shutdown();
+    let cached = ctl(&a, &["status", &second]);
+    assert_eq!(cached["remote"], true, "{cached}");
+    assert_eq!(cached["agent"]["stale"], true, "{cached}");
+    assert_eq!(cached["agent"]["online"], false, "{cached}");
     for args in [&["nodes"][..], &["federation", "doctor"][..]] {
         let rows = ctl(&b, args);
         assert_eq!(rows["nodes"][0]["online"], false, "{rows}");
         assert_eq!(rows["nodes"][0]["stale"], true, "{rows}");
     }
-    ctl(
-        &b,
-        &[
-            "federation",
-            "export",
-            "--agent",
-            &second,
-            "--to",
-            "alpha",
-            "--withdraw",
-        ],
-    );
     b.start();
+    b.ok(json!({"op":"terminate","target":second}));
     see(&b, "alpha", &first);
     support::wait::wait_until(
         support::wait::TEST_TIMEOUT,
         support::wait::POLL_INTERVAL,
-        "withdrawn on resnapshot",
+        "ended agents leave the active directory",
         || {
             let rows = a.ok(json!({"op":"agents","node":"beta"}));
             (rows["agents"] == json!([])).then_some(())
         },
     );
-    assert!(
-        a.call(json!({"op":"status","target":second}))
-            .get("error")
-            .is_some()
+    assert_eq!(
+        a.ok(json!({"op":"status","target":second}))["agent"]["ended"],
+        true
     );
     b.shutdown();
     a.shutdown();
@@ -269,7 +260,7 @@ fn two_owners_agree_on_addresses_and_replace_disconnected_exports() {
 #[test]
 fn disconnected_send_resumes_exactly_one_external_call() {
     let (mut a, mut b) = pair();
-    let target = export(&mut b, "alpha");
+    let target = peer_agent(&mut b);
     a.start();
     b.start();
     see(&a, "beta", &target);
@@ -382,12 +373,8 @@ fn received(f: &Harness, agent: &str, sender: &str, body: &str) -> Value {
 )]
 fn hosted_exchange_survives_operator_outage_and_tracks_terminal_failure() {
     let (mut a, mut b, mut master) = network();
-    let left = export(&mut a, "beta");
-    let right = export(&mut b, "alpha");
-    ctl(
-        &b,
-        &["federation", "export", "--agent", &right, "--to", "master"],
-    );
+    let left = peer_agent(&mut a);
+    let right = peer_agent(&mut b);
     a.start();
     b.start();
     master.start();
@@ -414,6 +401,15 @@ fn hosted_exchange_survives_operator_outage_and_tracks_terminal_failure() {
         .unwrap();
     let range = ctl(&a, &["output", artifact, "--limit", "64"]);
     assert_eq!(range["artifact_id"], artifact);
+    let history = remote_tool(&a, &left, "hive_read", json!({"target":right}));
+    let target = history["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|v| v["data"]["artifact"]["read_target"].as_str())
+        .unwrap();
+    let chunk = remote_tool(&a, &left, "hive_read", json!({"target":target,"limit":64}));
+    assert_eq!(chunk["text"], range["text"]);
     assert!(
         range["text"]
             .as_str()
@@ -476,17 +472,88 @@ fn hosted_exchange_survives_operator_outage_and_tracks_terminal_failure() {
 }
 
 #[test]
-fn withdrawn_target_consumes_skip_before_other_queued_work() {
+fn live_retirement_settles_unattempted_mail_and_wakes_the_sender_once() {
+    let (mut a, mut b, mut c) = network();
+    let right = peer_agent(&mut b);
+    a.start();
+    let left = a.spawn("reply:ready");
+    a.settled(&left);
+    a.expect_err(json!({"op":"status","target":right}), "daemon_unavailable");
+    // No directory entry has ever arrived. Only the stable public ID is known.
+    let queued = remote_tool(
+        &a,
+        &left,
+        "hive_send",
+        json!({"target":right,"body":"ping","request_id":"pending"}),
+    );
+    assert_eq!(queued["delivery_state"], "queued_remote");
+    let external = a.ok(json!({"op":"send","target":right,"body":"not delivered"}));
+    let home = a.tmp.path().canonicalize().unwrap();
+    let authority = home.join("authority");
+    let roster = home.join("retired.json");
+    ctl(
+        &a,
+        &[
+            "federation",
+            "retire",
+            "--authority",
+            authority.to_str().unwrap(),
+            "--slot",
+            "2",
+        ],
+    );
+    ctl(
+        &a,
+        &[
+            "federation",
+            "roster",
+            "--authority",
+            authority.to_str().unwrap(),
+            "--out",
+            roster.to_str().unwrap(),
+        ],
+    );
+    ctl(
+        &c,
+        &[
+            "federation",
+            "refresh",
+            "--roster",
+            roster.to_str().unwrap(),
+        ],
+    );
+    c.start();
+    let notice = format!(
+        "Remote delivery of {} ended with undeliverable.",
+        queued["message_id"].as_str().unwrap()
+    );
+    received(&a, &left, "hive", &notice);
+    let result = a.ok(json!({"op":"message_result","message_id":external["message_id"]}));
+    assert_eq!(result["delivery_state"], "undeliverable", "{result}");
+    assert_eq!(result["outcome"], "cancelled");
+    a.shutdown();
+    a.start();
+    assert_eq!(
+        a.ok(json!({"op":"messages","target":left}))["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["body"] == notice)
+            .count(),
+        1
+    );
+    a.shutdown();
+    c.shutdown();
+}
+
+#[test]
+fn ended_target_rejects_queued_work_without_blocking_following_mail() {
     let (mut a, mut b) = pair();
-    let first = export(&mut b, "alpha");
+    let first = peer_agent(&mut b);
     b.start();
     let second = b.spawn("reply:second");
     b.settled(&second);
     b.shutdown();
-    ctl(
-        &b,
-        &["federation", "export", "--agent", &second, "--to", "alpha"],
-    );
     a.start();
     b.start();
     see(&a, "beta", &first);
@@ -506,19 +573,10 @@ fn withdrawn_target_consumes_skip_before_other_queued_work() {
     b.shutdown();
     let blocked = a.ok(json!({"op":"send","target":first,"body":"must not be delivered"}));
     let next = a.ok(json!({"op":"send","target":second,"body":"reply:after"}));
-    ctl(
-        &b,
-        &[
-            "federation",
-            "export",
-            "--agent",
-            &first,
-            "--to",
-            "alpha",
-            "--withdraw",
-        ],
-    );
+    a.shutdown();
     b.start();
+    b.ok(json!({"op":"terminate","target":first}));
+    a.start();
     let result = ctl(
         &a,
         &[
@@ -531,8 +589,8 @@ fn withdrawn_target_consumes_skip_before_other_queued_work() {
     );
     assert_eq!(result["result"]["output"]["text"], "reply:after");
     let proof = a.ok(json!({"op":"message_result","message_id":admitted["message_id"]}));
-    assert_eq!(proof["delivery_state"], "accepted", "{proof}");
-    assert_eq!(proof["outcome"], "observation_unavailable", "{proof}");
+    assert_eq!(proof["delivery_state"], "completed", "{proof}");
+    assert_eq!(proof["outcome"], "replied", "{proof}");
     assert_eq!(
         a.ok(json!({"op":"message_result","message_id":blocked["message_id"]}))["delivery_state"],
         "rejected"
@@ -548,8 +606,7 @@ fn withdrawn_target_consumes_skip_before_other_queued_work() {
 
 fn projects(b: &Harness) {
     b.edit_config(|cfg|cfg["distributed"]=json!({
-        "projects":{"api":{"cwd":b.tmp.path().canonicalize().unwrap(),"roles":["reviewer"],"sandbox":"read-only"}},
-        "grants":[{"peer":3,"project":"api","sandbox":"read-only","allow":["spawn","status","history","output","approvals","respond","interrupt","stop","resume","terminate"]}]
+        "projects":{"api":{"cwd":b.tmp.path().canonicalize().unwrap(),"roles":["reviewer"],"sandbox":"read-only"}}
     }));
 }
 #[test]
@@ -563,12 +620,13 @@ fn operator_project_worker_lifecycle_is_owner_bound_and_idempotent() {
     a.start();
     b.start();
     master.start();
-    let other = export_after_start(&mut b, "master");
+    let other = b.spawn("reply:other");
+    b.settled(&other);
     see(&master, "beta", &other);
-    master.expect_err(json!({"op":"read","target":other}), "invalid_request");
+    master.ok(json!({"op":"read","target":other}));
     let request =
         json!({"op":"spawn","role":"reviewer","node":"beta","project":"api","body":"reply:from-b"});
-    a.expect_err(request.clone(), "invalid_request");
+    a.ok(json!({"op":"read","target":other}));
     master.expect_err(json!({"op":"spawn","role":"reviewer","node":"beta","project":"api","sandbox":"full-access","body":"bad"}),"invalid_request");
     let failed = support::command(cli_binary())
         .arg("--state-dir")
@@ -819,28 +877,11 @@ fn operator_project_worker_lifecycle_is_owner_bound_and_idempotent() {
     assert_eq!(master.call_id("project-worker", request), spawned);
 }
 
-fn export_after_start(f: &mut Harness, to: &str) -> String {
-    let id = f.spawn("reply:other");
-    f.settled(&id);
-    f.shutdown();
-    ctl(f, &["federation", "export", "--agent", &id, "--to", to]);
-    f.start();
-    id
-}
-
 #[test]
-fn only_an_explicit_coordinator_can_launch_a_remote_worker_and_receive_a_reply() {
+fn any_hosted_agent_can_launch_a_remote_worker_and_receive_a_reply() {
     let (mut a, mut b, _) = network();
-    let lead = export(&mut a, "beta");
-    let grant =
-        json!({"peer":2,"project":"api","agent":lead,"allow":["spawn"],"sandbox":"read-only"});
-    a.edit_config(|cfg| cfg["distributed"] = json!({"coordinators":[grant]}));
+    let lead = peer_agent(&mut a);
     projects(&b);
-    b.edit_config(|cfg| {
-        cfg["distributed"]["grants"].as_array_mut().unwrap().push(
-            json!({"peer":1,"agent":lead,"project":"api","sandbox":"read-only","allow":["spawn"]}),
-        );
-    });
     a.start();
     b.start();
     see(&b, "alpha", &lead);
@@ -856,16 +897,24 @@ fn only_an_explicit_coordinator_can_launch_a_remote_worker_and_receive_a_reply()
     assert!(status["agent"]["parent_id"].is_null());
     assert_eq!(status["agent"]["lifetime"], "independent");
     assert_eq!(status["agent"]["sandbox"], "read-only");
+    let terminated = remote_tool(
+        &a,
+        &lead,
+        "hive_terminate",
+        json!({"target":child,"request_id":"stop-child"}),
+    );
+    assert_eq!(terminated["agent_id"], child, "{terminated}");
+    b.wait_purgeable(child);
 }
 
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "Follow one file through grant changes, source loss, replay and quota exhaustion"
+    reason = "Follow one file through source loss, replay and quota exhaustion"
 )]
-fn snapshots_cross_nodes_only_with_both_grants_and_replay_without_the_source() {
+fn snapshots_cross_nodes_and_replay_without_the_source() {
     let (mut a, mut b) = pair();
-    let target = export(&mut b, "alpha");
+    let target = peer_agent(&mut b);
     let home = a.tmp.path().canonicalize().unwrap();
     let root = home.join("export");
     fs::create_dir(&root).unwrap();
@@ -878,12 +927,9 @@ fn snapshots_cross_nodes_only_with_both_grants_and_replay_without_the_source() {
         fs::write(&path, b"fixture").unwrap();
         path
     };
+    #[cfg(feature = "comb")]
     a.edit_config(|c| {
-        c["distributed"] = json!({"file_exports":[{"root":root,"peer":2}]});
-        #[cfg(feature = "comb")]
-        {
-            c["roles"]["reviewer"]["comb"] = json!({"credential_file":credential});
-        }
+        c["roles"]["reviewer"]["comb"] = json!({"credential_file":credential});
     });
     a.start();
     b.start();
@@ -891,19 +937,7 @@ fn snapshots_cross_nodes_only_with_both_grants_and_replay_without_the_source() {
     let request = |p: &std::path::Path| json!({"op":"send","target":target,"body":"reply:confirmed","attachments":[p]});
     #[cfg(feature = "comb")]
     assert!(a.call(request(&credential))["error"].is_object());
-    let refused = a.ok(request(&file));
-    support::wait::wait_until(
-        support::wait::TEST_TIMEOUT,
-        support::wait::POLL_INTERVAL,
-        "denied import",
-        || {
-            let status = a.ok(json!({"op":"message_result","message_id":refused["message_id"]}));
-            (status["outcome"] == "cancelled" && status["delivery_error"] == "rejected")
-                .then_some(())
-        },
-    );
     b.shutdown();
-    b.edit_config(|c| c["distributed"] = json!({"file_imports":[{"agent":target,"peer":1}]}));
     let link = root.join("link");
     std::os::unix::fs::symlink(&file, &link).unwrap();
     let alias = root.join("alias");
@@ -914,7 +948,7 @@ fn snapshots_cross_nodes_only_with_both_grants_and_replay_without_the_source() {
     let oversized = root.join("large");
     fs::write(&oversized, vec![0; 256 * 1024 + 1]).unwrap();
     assert!(a.call(request(&oversized))["error"].is_object());
-    let secret = home.join("private.txt");
+    let secret = home.join(".hidden.txt");
     fs::write(&secret, b"private").unwrap();
     assert!(a.call(request(&secret))["error"].is_object());
     let receipt = a.call_id("file-once", request(&file));
@@ -1083,19 +1117,6 @@ fn malformed_federation_options_never_create_the_state_root() {
                 "PRIVATE",
             ],
             "--message",
-        ),
-        (
-            vec![
-                "--state-dir",
-                state,
-                "federation",
-                "export",
-                "--agent",
-                "PRIVATE",
-                "--to",
-                "master",
-            ],
-            "--agent",
         ),
         (
             vec![

@@ -18,7 +18,7 @@ const PAGE: usize = 64;
 pub(crate) const FRESH: i64 = 15;
 pub(crate) const TTL: i64 = 300;
 
-pub(super) fn reconcile(db: &Connection, roster: &Roster, local: i64) -> Result<()> {
+pub(super) fn reconcile(db: &Connection, roster: &Roster) -> Result<()> {
     // A higher signed revision invalidates every unconfirmed old projection.
     db.execute(
         "DELETE FROM dh_directory WHERE owner IN (SELECT slot FROM dh_peers WHERE revision<>?1)",
@@ -40,11 +40,6 @@ pub(super) fn reconcile(db: &Connection, roster: &Roster, local: i64) -> Result<
         )
         .runtime()?;
     }
-    db.execute(
-        "DELETE FROM dh_exports WHERE audience=?1 OR audience NOT IN(SELECT slot FROM dh_peers)",
-        [local],
-    )
-    .runtime()?;
     Ok(())
 }
 
@@ -69,57 +64,13 @@ pub(crate) fn agent_id(db: &Connection, local: &str) -> Result<Id> {
 pub(crate) fn retire_stream(db: &Connection, peer: i64) -> Result<()> {
     // A terminal report proves admission even if its receipt was lost.
     db.execute("UPDATE dh_outbox SET state=CASE WHEN outcome IS NOT NULL THEN 'accepted' WHEN attempted=0 THEN 'undeliverable' ELSE 'uncertain' END,body=NULL WHERE peer=?1 AND state='queued_remote'", [peer]).runtime()?;
+    // A retired slot can never return a decision. Preserve confirmed
+    // operations and close the rest without treating them as refusals.
+    db.execute("UPDATE dh_operations SET response=json_object('uncertain','owner_retired') WHERE peer=?1 AND response IS NULL",[peer]).runtime()?;
     db.execute("DELETE FROM dh_outcomes WHERE peer=?1", [peer])
         .runtime()?;
     Ok(())
 }
-pub(crate) fn export(db: &Connection, agent: &str, peer: i64, withdraw: bool) -> Result<()> {
-    let id: Id = agent.parse()?;
-    if id.kind != Kind::Agent {
-        return Err(invalid());
-    }
-    let local: String = db
-        .query_row(
-            "SELECT local FROM dh_ids b,dh_node n WHERE n.federation=?1 AND n.slot=?2
-        AND b.issuer=n.slot AND b.serial=?3 AND b.kind='a'",
-            params![id.federation, id.issuer, id.serial],
-            |r| r.get(0),
-        )
-        .optional()
-        .runtime()?
-        .ok_or_else(denied)?;
-    let changed = if withdraw {
-        // Withdrawing and regranting before reconnect must not release old input.
-        db.execute(
-            "UPDATE dh_outbox SET skip=1 WHERE peer=?1 AND sender=?2 AND state='queued_remote'",
-            params![peer, local],
-        )
-        .runtime()?;
-        db.execute(
-            "DELETE FROM dh_exports WHERE audience=?1 AND agent=?2",
-            params![peer, local],
-        )
-        .runtime()?
-    } else {
-        let ok=db.query_row("SELECT EXISTS(SELECT 1 FROM agents WHERE id=?1 AND ended_at IS NULL AND json_extract(data,'$.tool_catalog')=3)
-           AND ((SELECT count(*) FROM dh_exports WHERE audience=?2)<?3 OR EXISTS(SELECT 1 FROM dh_exports WHERE audience=?2 AND agent=?1))",
-           params![local,peer,LIMIT],|r|r.get::<_,bool>(0)).runtime()?;
-        if !ok {
-            return Err(denied());
-        }
-        db.execute(
-            "INSERT INTO dh_exports(audience,agent) VALUES(?1,?2) ON CONFLICT DO NOTHING",
-            params![peer, local],
-        )
-        .runtime()?
-    };
-    if changed != 0 {
-        db.execute("UPDATE dh_peers SET policy=policy+1 WHERE slot=?1", [peer])
-            .runtime()?;
-    }
-    Ok(())
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Summary {
@@ -204,11 +155,16 @@ pub(crate) fn projection(db: &Connection, peer: i64) -> Result<(i64, Projection)
         .optional()
         .runtime()?
         .ok_or_else(denied)?;
-    let mut stmt=db.prepare_cached("SELECT b.serial,json_extract(a.data,'$.name'),json_extract(a.data,'$.role'),a.state
-        FROM dh_exports x JOIN agents a ON a.id=x.agent JOIN dh_ids b ON b.kind='a' AND b.local=x.agent
-        WHERE x.audience=?1 AND a.ended_at IS NULL AND json_extract(a.data,'$.tool_catalog')=3 LIMIT ?2").runtime()?;
+    let mut stmt = db
+        .prepare_cached(
+            "SELECT b.serial,json_extract(a.data,'$.name'),json_extract(a.data,'$.role'),a.state
+        FROM dh_retained b CROSS JOIN agents a ON a.id=b.local
+        WHERE b.issuer=(SELECT slot FROM dh_node) AND a.ended_at IS NULL
+        AND json_extract(a.data,'$.tool_catalog')=3 ORDER BY b.serial DESC LIMIT ?1",
+        )
+        .runtime()?;
     let rows = stmt
-        .query_map(params![peer, LIMIT + 1], |r| {
+        .query_map([LIMIT], |r| {
             Ok((
                 r.get(0)?,
                 Summary {
@@ -222,9 +178,6 @@ pub(crate) fn projection(db: &Connection, peer: i64) -> Result<(i64, Projection)
         .runtime()?
         .collect::<rusqlite::Result<Projection>>()
         .runtime()?;
-    if rows.len() > MAX_VISIBLE {
-        return Err(denied());
-    }
     for row in rows.values() {
         row.check()?;
     }
@@ -393,10 +346,6 @@ impl Cut {
                 .runtime()?;
             }
         }
-        // Only a complete cut proves a grant loss. A partially transferred
-        // snapshot temporarily invalidates discovery, never queued delivery.
-        db.execute("UPDATE dh_outbox SET skip=1 WHERE state='queued_remote' AND peer=?1 AND skip=0
-            AND NOT EXISTS(SELECT 1 FROM dh_directory WHERE owner=?1 AND serial=dh_outbox.recipient)",[peer]).runtime()?;
         let count = db
             .query_row(
                 "SELECT count(*) FROM dh_directory WHERE owner=?1",

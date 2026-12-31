@@ -44,16 +44,6 @@ impl Scope<'_> {
         }
         Ok(())
     }
-    fn granted(&self, sender: &str, to: &Id) -> Result<bool> {
-        self.db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM dh_directory WHERE owner=?1 AND serial=?2)
-            AND (?3='human' OR EXISTS(SELECT 1 FROM dh_exports WHERE agent=?3 AND audience=?1))",
-                params![to.issuer, to.serial, sender],
-                |r| r.get(0),
-            )
-            .runtime()
-    }
     fn sender(&self, sender: &str) -> Result<Option<Id>> {
         (sender != "human")
             .then(|| agent_id(self.db, sender))
@@ -78,7 +68,7 @@ impl Scope<'_> {
     ) -> Result<Value> {
         let peer = to.issuer;
         self.verify(&to, peer, Kind::Agent)?;
-        if peer == self.slot || !self.granted(sender, &to)? {
+        if peer == self.slot || !self.member(peer)? {
             return Err(denied());
         }
         if !self.room(peer)? {
@@ -145,14 +135,10 @@ impl Scope<'_> {
     }
     #[cfg(test)]
     fn head(&self, peer: i64) -> Result<Option<Envelope>> {
-        self.next_envelope(peer, &crate::federation::operations::Policy::default())
+        self.next_envelope(peer)
             .map(|v| v.map(|item| item.envelope))
     }
-    fn next_envelope(
-        &self,
-        peer: i64,
-        policy: &crate::federation::operations::Policy,
-    ) -> Result<Option<Outbound>> {
+    fn next_envelope(&self, peer: i64) -> Result<Option<Outbound>> {
         let Some((seq,message,serial,sender,recipient,text,digest,skip,has_files,check))=self.db.query_row(
             "SELECT o.seq,o.message,b.serial,o.sender,o.recipient,o.body,o.digest,o.skip,o.has_files,o.identity_check FROM dh_outbox o
              JOIN dh_ids b ON b.local=o.message AND b.kind='m'
@@ -171,10 +157,10 @@ impl Scope<'_> {
         }
         let mut loss = None;
         let mut letter = None;
-        if !skip && self.granted(&sender, &to)? {
+        if !skip && self.member(peer)? {
             let from = self.sender(&sender)?;
             let files = if has_files {
-                self.outgoing_files(&message, peer, policy, from.as_ref())?
+                self.outgoing_files(&message, peer)?
             } else {
                 Ok(Vec::new())
             };
@@ -282,8 +268,8 @@ impl Scope<'_> {
         let Some(target) = self
             .db
             .query_row(
-                "SELECT r.local FROM dh_retained r JOIN dh_exports e ON e.agent=r.local
-            WHERE r.issuer=?1 AND r.serial=?2 AND e.audience=?3",
+                "SELECT r.local FROM dh_retained r WHERE r.issuer=?1 AND r.serial=?2
+            AND EXISTS(SELECT 1 FROM dh_peers WHERE slot=?3)",
                 params![self.slot, to.serial, peer],
                 |r| r.get::<_, String>(0),
             )
@@ -313,9 +299,7 @@ impl Scope<'_> {
     ) -> Result<Decision> {
         let peer = id.issuer;
         self.verify(&letter.to, self.slot, Kind::Agent)?;
-        if !letter.files.is_empty()
-            && (!Self::import_allowed(core, peer, &letter.to) || files.len() != letter.files.len())
-        {
+        if files.len() != letter.files.len() {
             return Ok(Decision::Rejected);
         }
         let external = letter.from.is_none();
@@ -509,10 +493,7 @@ impl Shared {
         }).await?;
         let envelope = if queued {
             self.with(move |core| {
-                core.atomic(|core| {
-                    Scope::read(core.store().distributed())?
-                        .next_envelope(peer, &core.config().distributed)
-                })
+                core.atomic(|core| Scope::read(core.store().distributed())?.next_envelope(peer))
             })
             .await?
         } else {

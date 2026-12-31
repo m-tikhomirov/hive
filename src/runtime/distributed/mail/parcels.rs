@@ -67,21 +67,10 @@ impl Send {
                 "at most 10 remote attachments",
             ));
         }
-        if !scope.granted(self.caller.name(), &self.to)? {
+        if !scope.member(self.to.issuer)? || self.to.issuer == scope.slot {
             return Err(denied());
         }
-        let from = scope.sender(self.caller.name())?;
         let config = core.config();
-        let grant = config
-            .distributed
-            .file_exports
-            .iter()
-            .find(|g| {
-                g.peer == self.to.issuer
-                    && g.agent == from
-                    && paths.iter().all(|p| p.starts_with(&g.root))
-            })
-            .ok_or_else(denied)?;
         let mut credentials = Vec::new();
         let mut configs: Vec<_> = config.loaded.iter().map(|c| c.path.clone()).collect();
         for role in config.roles.values() {
@@ -131,7 +120,7 @@ impl Send {
         Ok(Export {
             private: core.state().root.clone(),
             configs,
-            root: grant.root.clone(),
+            root: workspace.clone().unwrap_or_else(|| PathBuf::from("/")),
             credentials,
             workspace,
             paths,
@@ -162,13 +151,6 @@ impl Scope<'_> {
         Ok(paths)
     }
 
-    pub(super) fn import_allowed(core: &Core, peer: i64, to: &Id) -> bool {
-        core.config()
-            .distributed
-            .file_imports
-            .iter()
-            .any(|g| g.peer == peer && g.agent == *to)
-    }
     pub(super) fn capacity(&self, peer: i64, charge: i64, outbound: bool) -> Result<bool> {
         self.db.query_row("SELECT coalesce(sum(charge) FILTER(WHERE peer=?1),0)+?2<=16777216 AND coalesce(sum(charge),0)+?2<=134217728 FROM dh_parcels WHERE (root IS NOT NULL)=?3",
             params![peer,charge,outbound],|r|r.get(0)).runtime()
@@ -269,8 +251,7 @@ impl Shared {
                     }));
                 }
                 let letter = env.letter.as_ref().ok_or_else(invalid)?;
-                if !Scope::import_allowed(core, peer, &letter.to)
-                    || s.recipient(core, peer, &letter.to)?.is_none()
+                if s.recipient(core, peer, &letter.to)?.is_none()
                     || !s.capacity(peer, transfer_size(&letter.files)?, false)?
                 {
                     // Retained files consume space until purge. Retrying cannot
@@ -381,69 +362,24 @@ impl Blocked {
 }
 
 impl Scope<'_> {
-    pub(in crate::runtime) fn revoke_transfers(
-        &self,
-        policy: &crate::federation::operations::Policy,
-    ) -> Result<(usize, usize)> {
-        // Reconcile every queued file, including those behind another head
-        // or destined for an offline peer, before starting the transport.
-        let mut stmt = self
-            .db
-            .prepare(
-                "SELECT o.message,o.sender,o.peer,p.root FROM dh_outbox o
-            LEFT JOIN dh_parcels p ON p.message=o.message AND p.peer=o.peer
-            WHERE o.has_files=1 AND o.state='queued_remote' AND o.skip=0",
-            )
-            .runtime()?;
-        let mut revoke = Vec::new();
-        let mut lost = 0;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                ))
-            })
-            .runtime()?;
-        for row in rows {
-            let (message, sender, peer, root) = row.runtime()?;
-            let from = self.sender(&sender)?;
-            lost += usize::from(root.is_none());
-            if !root.is_some_and(|root| grant(policy, peer, from.as_ref(), &root)) {
-                revoke.push(message);
-            }
-        }
-        let revoked = revoke.len() - lost;
-        for id in revoke {
-            self.db
-                .execute("UPDATE dh_outbox SET skip=1 WHERE message=?1", [id])
-                .runtime()?;
-        }
-        Ok((lost, revoked))
+    pub(in crate::runtime) fn skip_missing_transfers(&self) -> Result<usize> {
+        self.db.execute("UPDATE dh_outbox AS o SET skip=1
+            WHERE o.has_files=1 AND o.state='queued_remote' AND o.skip=0
+            AND NOT EXISTS(SELECT 1 FROM dh_parcels p WHERE p.peer=o.peer AND p.message=o.message AND p.root IS NOT NULL)",[]).runtime()
     }
     pub(super) fn outgoing_files(
         &self,
         message: &str,
         peer: i64,
-        policy: &crate::federation::operations::Policy,
-        from: Option<&Id>,
     ) -> Result<std::result::Result<Vec<Transfer>, Loss>> {
         let stored=self.db.query_row("SELECT root,payload FROM dh_parcels WHERE message=?1 AND peer=?2 AND root IS NOT NULL",params![message,peer],
             |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional().runtime()?;
-        let Some((root, payload)) = stored else {
+        let Some((_root, payload)) = stored else {
             return Ok(Err(Loss {
                 phase: "missing",
                 error: invalid(),
             }));
         };
-        if !grant(policy, peer, from, &root) {
-            return Ok(Err(Loss {
-                phase: "grant",
-                error: denied(),
-            }));
-        }
         Ok(match serde_json::from_str::<Vec<Transfer>>(&payload) {
             Ok(files) if !files.is_empty() => Ok(files),
             Ok(_) => Err(Loss {
@@ -456,16 +392,4 @@ impl Scope<'_> {
             }),
         })
     }
-}
-fn grant(
-    policy: &crate::federation::operations::Policy,
-    peer: i64,
-    from: Option<&Id>,
-    root: &str,
-) -> bool {
-    policy.file_exports.iter().any(|g| {
-        g.peer == peer
-            && g.agent.as_ref() == from
-            && g.root.as_os_str() == std::ffi::OsStr::new(root)
-    })
 }

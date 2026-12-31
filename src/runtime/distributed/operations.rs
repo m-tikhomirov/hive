@@ -6,9 +6,7 @@ use crate::{
     error::Error,
     federation::{
         mail::{Answer, Lookup},
-        operations::{
-            Change, Decision, Intent, Operation, Permission, Policy, Refusal, Reply, Token,
-        },
+        operations::{Change, Decision, Intent, Operation, Permission, Refusal, Reply, Token},
     },
     runtime::{Core, api, domain::Agent, preflight::request::Facts, store::Queries},
 };
@@ -149,13 +147,8 @@ impl Shared {
                 self.seal(peer, token, reason).await
             }
             read => {
-                let policy = self
-                    .with(|core| Ok(core.config().distributed.clone()))
-                    .await?;
                 self.peer_reader()?
-                    .directory(move |q| {
-                        Scope::read(q.distributed())?.project_view(q, &policy, peer, read)
-                    })
+                    .directory(move |q| Scope::read(q.distributed())?.project_view(q, peer, read))
                     .await
             }
         }
@@ -176,57 +169,16 @@ impl Shared {
     }
 }
 impl Scope<'_> {
-    fn operator(&self, peer: i64) -> Result<bool> {
-        self.db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM dh_peers WHERE slot=?1 AND operator=1)",
-                [peer],
-                |r| r.get(0),
-            )
-            .runtime()
-    }
     fn target(&self, q: &Queries, peer: i64, id: &Id) -> Result<Agent> {
         self.verify(id, self.slot, Kind::Agent)?;
-        let local = self.local(&id.to_string(), "a")?;
-        if !self
-            .db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM dh_exports WHERE audience=?1 AND agent=?2)",
-                params![peer, local],
-                |r| r.get::<_, bool>(0),
-            )
-            .runtime()?
-        {
+        if peer == self.slot || !self.member(peer)? {
             return Err(denied());
         }
-        q.agent(&local)
-    }
-    fn permits(
-        &self,
-        policy: &Policy,
-        peer: i64,
-        agent: &Agent,
-        right: Permission,
-    ) -> Result<bool> {
-        Ok(self.operator(peer)?
-            && policy.grants.iter().any(|g| {
-                g.peer == peer
-                    && g.agent.is_none()
-                    && g.allow.contains(&right)
-                    && policy.projects.get(&g.project).is_some_and(|p| {
-                        p.cwd == agent.cwd
-                            && agent.role.as_ref().is_some_and(|r| p.roles.contains(r))
-                            && p.sandbox.permits_child(agent.sandbox)
-                            && g.sandbox.permits_child(agent.sandbox)
-                    })
-            }))
-    }
-    fn allowed(&self, policy: &Policy, peer: i64, agent: &Agent, right: Permission) -> Result<()> {
-        if self.permits(policy, peer, agent, right)? {
-            Ok(())
-        } else {
-            Err(denied())
+        let agent = q.agent(&self.local(&id.to_string(), "a")?)?;
+        if agent.tool_catalog.number() < 3 {
+            return Err(denied());
         }
+        Ok(agent)
     }
 }
 

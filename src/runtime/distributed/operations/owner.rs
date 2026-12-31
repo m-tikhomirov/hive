@@ -92,20 +92,26 @@ impl Scope<'_> {
         intent: &Intent,
     ) -> Result<(RequestEnvelope, String)> {
         let config = core.config();
-        let policy = &config.distributed;
+        if peer == self.slot || !self.member(peer)? {
+            return Err(denied());
+        }
         if let Some(id) = &intent.agent {
             self.verify(id, peer, Kind::Agent)?;
-            if !matches!(intent.change, Change::Spawn { .. }) || self.operator(peer)? {
+            if !matches!(
+                intent.change,
+                Change::Spawn { .. }
+                    | Change::Control {
+                        action: Permission::Terminate,
+                        ..
+                    }
+            ) {
                 return Err(denied());
             }
-        } else if !self.operator(peer)? {
-            return Err(denied());
         }
         let (request, proof) = match &intent.change {
             Change::Spawn { .. } => Self::resolve_spawn(core, peer, intent)?,
             Change::Control { target, action } => {
                 let agent = self.target(core.store(), peer, target)?;
-                self.allowed(policy, peer, &agent, *action)?;
                 let args = api::TargetArgs {
                     target: agent.id.clone().into(),
                 };
@@ -114,7 +120,6 @@ impl Scope<'_> {
                     Permission::Resume => Request::Resume(args),
                     Permission::Interrupt => Request::Interrupt(args),
                     Permission::Terminate => Request::Terminate(args),
-                    _ => return Err(denied()),
                 };
                 let workspace = if *action == Permission::Resume {
                     Some(Self::workspace(peer, &agent.cwd)?)
@@ -133,7 +138,6 @@ impl Scope<'_> {
                     peer,
                     &self.qualified(&approval.agent_id, "a")?.parse()?,
                 )?;
-                self.allowed(policy, peer, &agent, Permission::Respond)?;
                 if approval.state != crate::approvals::ApprovalState::Pending {
                     return Err(Refusal::Closed.error());
                 }
@@ -187,13 +191,6 @@ impl Scope<'_> {
         if !p.roles.contains(role)
             || !p.sandbox.permits_child(chosen)
             || !intent.ceiling.permits_child(chosen)
-            || !policy.grants.iter().any(|g| {
-                g.peer == peer
-                    && g.agent == intent.agent
-                    && g.project == *project
-                    && g.allow.contains(&Permission::Spawn)
-                    && g.sandbox.permits_child(chosen)
-            })
         {
             return Err(denied());
         }
@@ -314,12 +311,6 @@ impl Core {
                         return Err(denied());
                     }
                     let agent_id = qualified("agent_id", "a")?;
-                    crate::federation::directory::export(
-                        s.db,
-                        &agent_id.to_string(),
-                        p.peer,
-                        false,
-                    )?;
                     Decision::Spawned {
                         agent_id,
                         message_id: qualified("message_id", "m")?,

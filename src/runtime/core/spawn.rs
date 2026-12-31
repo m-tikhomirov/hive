@@ -39,24 +39,6 @@ impl Core {
         facts: &Facts,
     ) -> Result<api::SpawnResponse> {
         let choice = self.spawn_choice(args, envelope, facts)?;
-        if let Some(source) = choice.source
-            && caller.agent_id().is_some()
-            && self.store.installation.is_some()
-        {
-            // A branch is a copy of the source's privileged conversation.
-            // Hosted descendants cannot inherit its federation authority.
-            let source_id =
-                crate::federation::directory::agent_id(self.store.distributed(), &source.agent.id)?;
-            if self
-                .config
-                .distributed
-                .coordinators
-                .iter()
-                .any(|g| g.agent.as_ref() == Some(&source_id))
-            {
-                return Err(crate::federation::denied());
-            }
-        }
         let identity = self.spawn_identity(caller, &choice)?;
         let caller_catalog = match identity.parent.as_ref() {
             Some(parent) => parent.tool_catalog,

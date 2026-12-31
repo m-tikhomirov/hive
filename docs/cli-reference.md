@@ -741,25 +741,19 @@ establish that a peer is reachable. For each remote member, check
 `online`, `stale` and the Unix timestamp `observed_at`. A null timestamp means
 no current observation. The local slot has `local: true` and no remote status.
 
+An enrolled node trusts every active member. Anyone using the human
+control socket on any member can operate the mesh, including answering
+approvals. Use `--operator` for a machine that runs no agents. Worker nodes
+also have human controls. Enroll only machines you trust with this authority.
+
 ### Find and share agents
 
-Enrollment gives every local agent a qualified ID, including private agents.
-It shares none by default. Run `lookup` on the owner to translate a saved
-local UUID. Stop the owner's daemon for `export` and start it again afterward.
+New federation-capable agents, including children, appear automatically.
+Agents running an older tool catalog keep their conversations and stay
+local. Look up a saved UUID on its owner to get its qualified ID.
 
 ```sh
 hivectl federation lookup --agent 00000000-0000-4000-8000-000000000001
-hivectl federation export --agent dh1.0723bf3207f7441582cdbb7dcf848cd4.3.a.42 --to master
-hivectl federation export --agent dh1.0723bf3207f7441582cdbb7dcf848cd4.3.a.42 --to master --withdraw
-```
-
-Each grant covers one active agent and one peer. A peer can see up to 1,024
-exports. An agent needs a federation-capable tool catalog to participate.
-Previously created agents keep their tools and stay local. A hosted agent
-sees a peer's exports only if its owner has also exported it to that peer.
-External callers see the exports addressed to their installation.
-
-```sh
 hivectl agents --node linux-03 --limit 20
 hivectl agents --node linux-03 --directory-after "$NEXT_DIRECTORY_AFTER" --limit 20
 hivectl status "$AGENT_ID"
@@ -768,10 +762,12 @@ hivectl status "$AGENT_ID"
 On an enrolled installation, `agents` sorts the combined directory by owner
 slot and serial. Copy `next_directory_after` to `--directory-after` with the
 same filters until it is null. The directory includes node, name, role,
-state, federation capability and freshness. Remote `status` returns the
-cached summary and refuses `--instructions`. When disconnected or more than
-15 seconds old a remote listing is stale. It disappears after five minutes.
-Reconnection refreshes the whole authorized listing. Standalone listings
+state, federation capability and freshness. The combined view caches up to
+1,024 recent active agents per peer. A saved ID still works outside the cache.
+Remote `status` asks the owner, can fall back to a cached summary when
+disconnected and refuses `--instructions`. A disconnected listing or one
+older than 15 seconds is stale. It disappears after five minutes.
+Standalone listings
 and local `--parent`, `--auth` or `--stalled` searches retain their usual
 cursors. Local filters cannot be combined with directory options.
 
@@ -786,9 +782,7 @@ target. These local handles have no meaning on another installation.
 ### Messaging across nodes
 
 Use the recipient's complete directory ID with the usual send command. Both
-nodes need the same signed roster. A hosted sender must also be exported
-to the recipient's node. Choose exports carefully because incoming messages
-can direct an agent's work. The operator can be offline while peers communicate.
+nodes must belong to the same mesh. The operator can be offline while peers communicate.
 
 ```sh
 hivectl send "$REMOTE_ID" --body "Check the deployment" --request-id check-17
@@ -813,8 +807,7 @@ hivectl output dh1.0723bf3207f7441582cdbb7dcf848cd4.3.f.9 --offset 0 --limit 655
   for an exchange that needs a later reply. A reply is a separate send to
   the authenticated sender in the message header.
 - External callers can use `--wait` or resume from the origin with the message
-  ID. Each result belongs to that message's consuming turn. The recipient
-  must still be exported. Only the originating external principal may fetch
+  ID. Each result belongs to that message's consuming turn. Only the originating external principal may fetch
   its result and read the associated JSON text artifact. A result can expire
   during compaction. The external tools `hive_call`, `hive_wait_message` and
   `hive_output` use the same checks.
@@ -827,7 +820,7 @@ new remote work from a peer for an agent with 16 unfinished inputs from
 that peer. Load affecting the whole peer defers delivery. Purge waits for
 sender-owned queued work to settle.
 
-If a grant disappears, Hive sends the message identity and digest without
+A skip sends the message identity and digest without
 the prompt. The owner either repeats a prior receipt or rejects the input
 and advances. To request this explicitly for a blocked head, stop the
 origin daemon, run `hivectl federation skip --message dh1.0723bf3207f7441582cdbb7dcf848cd4.3.m.37`, and
@@ -837,27 +830,8 @@ become uncertain. Keep damaged records offline for reconciliation.
 
 ### Attachments between nodes
 
-File sharing starts disabled. In the sender’s Hive configuration, set a
-directory and destination slot. Omit `agent` for an external sender. To
-allow a hosted agent, give it a separate entry with its full local agent ID.
-The agent may send only files inside its own working directory.
-
-```yaml
-distributed:
-  file_exports:
-    - peer: 2
-      root: /home/max/project/share
-```
-
-On the receiving machine, grant the sending slot access to one exported
-recipient. Substitute the actual ID and restart both daemons.
-
-```yaml
-distributed:
-  file_imports:
-    - peer: 1
-      agent: dh1.0723bf3207f7441582cdbb7dcf848cd4.2.a.41
-```
+A hosted agent can attach files from its own working directory.
+Human callers can supply files from other directories too.
 
 ```sh
 hivectl send "$REMOTE_ID" --body "Review this report" \
@@ -865,7 +839,7 @@ hivectl send "$REMOTE_ID" --body "Review this report" \
 ```
 
 Use a dedicated directory containing only material you intend to share.
-Hive accepts up to ten regular files from a single export directory, at
+Hive accepts up to ten regular files, at
 most 256 KiB combined per message. Use absolute canonical paths without
 hidden components, symlinks or hard links. Private Hive state, enrollment,
 signing directories and configured credential directories are excluded.
@@ -878,20 +852,14 @@ message. A path on the sender is never a substitute. Each direction has
 16 MiB per peer and 128 MiB total, charging file size plus 1 KiB per entry.
 Settlement releases outgoing bytes. Incoming snapshots count until their
 messages are purged. A full retention quota rejects new attachment messages
-so that text can still pass. A lost snapshot, or a removed export grant
-at daemon startup, triggers an automatic skip with the original message
+so that text can still pass. A lost snapshot triggers an automatic skip with the original message
 identity. Temporary publication failures defer delivery. Use the explicit
 skip command above for a head that cannot make progress.
 
 ### Remote projects and controls
 
-A node owner opts into remote operations in the local Hive configuration.
-Keep membership keys and the user socket in separate operating system
-accounts on the operator and each worker. Use an operator-only slot to
-control other machines. A worker cannot claim that identity.
-
-For example, on the worker `linux-03` in slot 3, grant the operator in slot 1
-the following rights. The `reviewer` role must already exist on this worker.
+Set up each project once on its owner. Any member can delegate a task to
+this project. For example, on `linux-03`, first define the `reviewer` role.
 Set `cwd` to the absolute canonical directory on the worker.
 
 ```yaml
@@ -901,11 +869,6 @@ distributed:
       cwd: /srv/projects/api
       roles: [reviewer]
       sandbox: read-only
-  grants:
-    - peer: 1
-      project: api
-      sandbox: read-only
-      allow: [spawn, status, history, output, approvals, respond, interrupt, stop, resume, terminate]
 ```
 
 Set each project to its canonical directory. Hive refuses a symlink or a
@@ -914,17 +877,10 @@ controls and approval responses, the CLI prints a generated retry ID to
 standard error before sending if you omit `--request-id`. Save it until you
 have a confirmed result.
 
-Restart the daemon after configuration changes. A grant for an existing
-agent requires an export to the operator, an exact match on the project's
-directory and role, and a sandbox within both ceilings. Give each operator
-only the permissions it needs. `status` allows a live summary. Without it,
-the operator sees the usual cached directory entry. `history` allows event
-kinds and retained assistant text, which can include sensitive project
-information. Tool arguments, attachments and raw provider events are
-omitted. `output` additionally allows paging text-only artifacts from that
-history. Older events without a safe text projection omit the body.
-`approvals` reveals the agent's questions, including their instructions
-and requested inputs. `respond` allows a binding decision.
+Restart the daemon after configuration changes. Remote history shows event
+kinds and retained assistant text. Use `output` to page large text artifacts.
+Older events without a text projection omit the body. Approvals include the
+question and requested inputs. Each answer records its origin.
 
 ```sh
 hivectl spawn reviewer --node linux-03 --project api --body "Review the current changes" --request-id review-17
@@ -940,8 +896,7 @@ hivectl terminate "$AGENT_ID" --request-id terminate-17
 ```
 
 The worker selects local credentials, capacity, provider settings and
-instructions. Remote spawn creates an independent agent and exports it to
-the caller's node. You can also supply a name and a permitted sandbox mode.
+instructions. Remote spawn creates an independent agent on the project owner. You can also supply a name and a permitted sandbox mode.
 Keep branches, parent-bound lifetimes, local paths, provider overrides and
 batches on one machine.
 
@@ -957,24 +912,10 @@ has changed. If the owner hasn't acted, that lookup closes the operation
 as refused. Use a new key only for a new decision after checking current
 state. A retry cannot apply the command to a later turn.
 
-To delegate remote spawn, export the coordinator to the worker, then add a
-grant on each side. For a coordinator on slot 2, add this entry to
-`distributed.coordinators` on slot 2.
-
-```yaml
-- peer: 3
-  agent: dh1.0723bf3207f7441582cdbb7dcf848cd4.2.a.42
-  project: api
-  sandbox: read-only
-  allow: [spawn]
-```
-
-On slot 3, add the same entry to `distributed.grants` with `peer: 2`. Use
-the coordinator's real qualified ID in both entries. The coordinator can
-now call `hive_spawn` with `node`, `project`, `role`, `body` and `request_id`.
-Its own sandbox also limits the child. The new worker receives the
-coordinator's reply address. It gains no right to spawn on another node.
-A configured role alone cannot confer a coordinator's authority.
+Any mesh agent can call `hive_spawn` with `node`, `project`, `role`, `body`
+and `request_id`. The caller's sandbox limits the child unless its node allows
+widening. The project sandbox always sets an upper bound. The new worker
+receives the coordinator's reply address.
 
 ### An agent on one node uses Comb on another
 
@@ -1080,14 +1021,16 @@ a registration file for a copy or for a rotated bridge.
 
 Stop the affected daemon before changing its installation. To rename a node
 use `hivectl federation update --authority /private/membership --slot 2
---alias linux-02`. The slot, grants and pending requests stay bound to that
+--alias linux-02`. The slot and pending requests stay bound to that
 installation. To change an
 address use `hivectl federation update --authority /private/membership --slot 2 --address 10.20.0.4:7447`. To rotate a key, run `keygen` with a fresh subdirectory
 inside the current identity directory on the affected machine and supply `--certificate "$NEW_CERTIFICATE"` to
 `update`. For permanent revocation use `hivectl federation retire --authority /private/membership --slot 2` and block that peer on the private network.
-Export the new roster to a fresh file and run `hivectl federation refresh --roster /private/roster-next.json` on all remaining installations. Add
-`--new-key /private/hive-identity/next` on the rotating node. Restart the daemons.
-Peers on different revisions suspend exchanges until they agree.
+Export the new roster to a fresh file and run `hivectl federation refresh --roster /private/roster-next.json` on one stopped member, then restart it. Connected peers relay newer signed
+rosters and reconnect before exchanging work. A returning machine needs
+a reachable member it already recognizes. Refresh it manually if necessary.
+On a rotating node, refresh locally with `--new-key /private/hive-identity/next`.
+Only the authority can sign a new roster.
 
 Use `hivectl federation pause` and `hivectl federation resume` while stopped
 to disable or enable networking without losing identities. Local allocation

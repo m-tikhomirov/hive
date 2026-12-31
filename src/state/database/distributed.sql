@@ -100,17 +100,6 @@ CREATE TRIGGER dh_forget AFTER DELETE ON agents
 BEGIN
     DELETE FROM dh_retained WHERE local=old.id;
 END;
-CREATE TABLE dh_exports(
-    audience INTEGER NOT NULL,
-    agent TEXT NOT NULL,
-    PRIMARY KEY(audience,agent)
-) STRICT;
-CREATE INDEX dh_by_agent ON dh_exports(agent,audience);
-CREATE TRIGGER dh_unexport AFTER DELETE ON agents
-WHEN EXISTS(SELECT 1 FROM dh_exports WHERE agent=old.id)
-BEGIN
-    DELETE FROM dh_exports WHERE agent=old.id;
-END;
 -- This association survives delivery compaction. A steer shares a provider
 -- turn but cannot bind a second name because it did not claim a turn.
 CREATE TABLE dh_turn_names(

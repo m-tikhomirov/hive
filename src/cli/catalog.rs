@@ -27,12 +27,6 @@ pub(super) const COMMANDS: &[(&str, &[&str])] = &[
         &["hivectl federation lookup --agent 00000000-0000-4000-8000-000000000001"],
     ),
     (
-        "federation export",
-        &[
-            "hivectl federation export --agent dh1.0723bf3207f7441582cdbb7dcf848cd4.3.a.42 --to master",
-        ],
-    ),
-    (
         "federation skip",
         &["hivectl federation skip --message dh1.0723bf3207f7441582cdbb7dcf848cd4.3.m.37"],
     ),

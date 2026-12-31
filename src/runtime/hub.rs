@@ -142,6 +142,7 @@ pub(super) struct StartedHub {
 #[derive(Clone)]
 pub struct Hub {
     pub(super) enrolled: bool,
+    pub(super) local_slot: Option<i64>,
     pub(super) routes: Arc<super::distributed::Routes>,
     pub(super) operator_only: bool,
     pub(super) transfer_slots: Arc<tokio::sync::Semaphore>,
@@ -189,7 +190,12 @@ impl Hub {
         uncertain: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<StartedHub> {
         // Fail before starting services if the initial committed state cannot be read.
-        let enrolled = core.store().installation.is_some();
+        let local_slot = core
+            .store()
+            .installation
+            .as_ref()
+            .map(crate::federation::Installation::slot);
+        let enrolled = local_slot.is_some();
         if enrolled {
             Self::reconcile_files(&core)?;
         }
@@ -242,6 +248,7 @@ impl Hub {
         Ok(StartedHub {
             hub: Self {
                 operator_only,
+                local_slot,
                 enrolled,
                 routes: Arc::default(),
                 transfer_slots: Arc::new(tokio::sync::Semaphore::new(8)),
@@ -321,15 +328,11 @@ mod failure_tests;
 
 impl Hub {
     fn reconcile_files(core: &Core) -> Result<()> {
-        let (lost, revoked) = core.store().atomic(|store| {
-            super::distributed::Scope::read(store.distributed())?
-                .revoke_transfers(&core.config().distributed)
+        let lost = core.store().atomic(|store| {
+            super::distributed::Scope::read(store.distributed())?.skip_missing_transfers()
         })?;
         if lost > 0 {
             tracing::warn!(name:"federation.transfer_missing",count=lost,decision="skip");
-        }
-        if revoked > 0 {
-            tracing::info!(name:"federation.transfer_revoked",count=revoked,decision="skip");
         }
         Ok(())
     }

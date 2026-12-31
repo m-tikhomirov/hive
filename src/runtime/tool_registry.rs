@@ -10,6 +10,10 @@ use sha2::{Digest, Sha256};
 /// Both the worker and provider callback queue retire these on interrupt.
 pub(super) fn deferred(name: &str, args: &Value) -> bool {
     (name == "hive_spawn" && args.get("node").is_some())
+        || (matches!(name, "hive_read" | "hive_status" | "hive_terminate")
+            && args["target"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("dh1.") || s.starts_with("artifact:dh1.")))
         || (cfg!(feature = "comb") && (name.starts_with("comb_") || name == "hive_combs"))
 }
 #[cfg(test)]

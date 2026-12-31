@@ -15,17 +15,20 @@ async fn poisoned_registry_cannot_strand_admission_or_idle_waits_or_spin_interru
         .await
         .unwrap();
     let mut transport = WorkerTransport::new(&fixture, serde_json::json!({}));
+    transport.use_claude_callbacks();
     let incoming = transport.hold_incoming();
     let turns = Arc::new(Semaphore::new(1));
     let _held = turns.clone().acquire_owned().await.unwrap();
     let notify = Notify::new();
     let mut permit = None;
+    let mut hub = fixture.hub.clone();
+    hub.local_slot = Some(1);
     {
         let mut driver = SessionLoop {
             applied_turn_selection: agent.desired_selection(),
             selection: agent.desired_selection(),
             relaunch: false,
-            execution: ExecutionHandle::new(&fixture.hub, "agent", "execution"),
+            execution: ExecutionHandle::new(&hub, "agent", "execution"),
             state: SessionState::from(&agent),
             rpc: &mut transport.session,
             shutdown: &shutdown,
@@ -92,9 +95,50 @@ async fn poisoned_registry_cannot_strand_admission_or_idle_waits_or_spin_interru
         );
         driver.handle_frame(spawn).await.unwrap();
         assert_eq!(driver.pending_tools.len(), 1);
+        for (id, name, target) in [
+            (12, "hive_status", "dh1.remote"),
+            (13, "hive_read", "dh1.remote"),
+            (14, "hive_read", "artifact:dh1.remote"),
+            (15, "hive_terminate", "dh1.remote"),
+            (16, "hive_status", "dh1.remote"),
+            (17, "hive_status", "dh1.remote"),
+            (18, "hive_status", "dh1.remote"),
+        ] {
+            let frame = IncomingFrame::parse(
+                serde_json::json!({"id":id,"method":"item/tool/call","params":{
+                    "threadId":"thread","turnId":"turn","tool":name,"callId":format!("call-{id}"),
+                    "arguments":{"target":target}
+                }}),
+            );
+            driver.handle_frame(frame).await.unwrap();
+        }
+        assert_eq!(driver.pending_tools.len(), 8);
+        for name in ["hive_status", "hive_terminate"] {
+            let local = IncomingFrame::parse(
+                serde_json::json!({"id":19,"method":"item/tool/call","params":{
+                    "threadId":"thread","turnId":"turn","tool":name,"callId":"local",
+                    "arguments":{"target":"dh1.11112222333344445555666677778888.1.a.7"}
+                }}),
+            );
+            assert!(!driver.start_tool(&local).await.unwrap());
+        }
+
+        driver.interrupt_sent = true;
+        let retired = IncomingFrame::parse(
+            serde_json::json!({"id":20,"method":"item/tool/call","params":{
+                "threadId":"thread","turnId":"turn","tool":"hive_status","callId":"retired",
+                "arguments":{"target":"dh1.11112222333344445555666677778888.1.a.7"}
+            }}),
+        );
+        driver.handle_frame(retired).await.unwrap();
         driver.abandon_tools().await.unwrap();
         assert!(driver.pending_tools.is_empty());
     }
+    let calls = transport.callback_log();
+    assert_eq!(calls[0], serde_json::json!({"forgotten":20}));
+    assert_eq!(calls.len(), 9);
+    assert!(calls.iter().all(|c| c["forgotten"].is_number()));
+    drop(hub);
     assert!(permit.is_none());
     drop(incoming);
     transport.finish().await;

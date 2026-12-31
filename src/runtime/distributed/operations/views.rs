@@ -1,18 +1,10 @@
-//! Positive field projections. A history grant never authorizes native
-//! events, prompts, tool arguments, workspace paths or attached files.
+//! Peer views use qualified identities and return retained application data.
 use super::*;
 impl Scope<'_> {
-    pub(super) fn project_view(
-        &self,
-        q: &Queries,
-        policy: &Policy,
-        peer: i64,
-        op: Operation,
-    ) -> Result<Reply> {
+    pub(super) fn project_view(&self, q: &Queries, peer: i64, op: Operation) -> Result<Reply> {
         let value = match op {
             Operation::Status { target } => {
                 let agent = self.target(q, peer, &target)?;
-                self.allowed(policy, peer, &agent, Permission::Status)?;
                 let alias: String = self
                     .db
                     .query_row(
@@ -30,24 +22,21 @@ impl Scope<'_> {
                 limit,
             } => {
                 let agent = self.target(q, peer, &target)?;
-                self.allowed(policy, peer, &agent, Permission::History)?;
-                let output = self.permits(policy, peer, &agent, Permission::Output)?;
                 let page = crate::api::value(q.events(
                     agent.id.as_str(),
                     u64::try_from(after).map_err(|e| invalid().with_source(e))?,
                     u64::try_from(limit).map_err(|e| invalid().with_source(e))?,
                 )?);
-                self.history_page((&target, &agent), &page, output, false)?
+                self.history_page((&target, &agent), &page, false)?
             }
-            Operation::Attach { .. } => self.attach_view(q, policy, peer, op)?,
-            Operation::Output { .. } => self.output_view(q, policy, peer, op)?,
-            Operation::Approvals { .. } => self.approvals_view(q, policy, peer, op)?,
+            Operation::Attach { .. } => self.attach_view(q, peer, op)?,
+            Operation::Output { .. } => self.output_view(q, peer, op)?,
+            Operation::Approvals { .. } => self.approvals_view(q, peer, op)?,
             Operation::Approval { id } => {
                 self.verify(&id, self.slot, Kind::Approval)?;
                 let a = q.approval(&self.local(&id.to_string(), "p")?)?;
                 let target = self.qualified(&a.agent_id, "a")?.parse()?;
-                let agent = self.target(q, peer, &target)?;
-                self.allowed(policy, peer, &agent, Permission::Approvals)?;
+                self.target(q, peer, &target)?;
                 json!({"approval":{"id":id,"agent_id":target,"state":a.state,"title":a.title,"message":a.message,"schema":a.schema,"destructive":a.destructive,"native":a.native_permission.is_some(),"action":a.action,"created_at":a.created_at}})
             }
             _ => return Err(denied()),
@@ -60,50 +49,31 @@ impl Scope<'_> {
 }
 
 impl Scope<'_> {
-    // Only pending IDs travel in discovery, and only to the operator
-    // authorized to view them. The detail and answer paths recheck rights.
     pub(in crate::runtime) fn attention(
         &self,
-        core: &Core,
-        peer: i64,
         rows: &mut crate::federation::directory::Projection,
     ) -> Result<()> {
-        if !self.operator(peer)? || rows.is_empty() {
+        if rows.is_empty() {
             return Ok(());
         }
         let mut stmt = self
             .db
             .prepare_cached(
-                "SELECT a.agent,b.serial,p.serial FROM approvals a
-             JOIN dh_exports x ON x.agent=a.agent AND x.audience=?1
+                "SELECT b.serial,p.serial FROM approvals a
              JOIN dh_ids b ON b.local=a.agent AND b.kind='a'
              JOIN dh_ids p ON p.local=a.id AND p.kind='p'
-             WHERE a.state='pending' AND b.issuer=?2 AND p.issuer=?2",
+             WHERE a.state='pending' AND b.issuer=?1 AND p.issuer=?1",
             )
             .runtime()?;
-        let pending = stmt
-            .query_map(params![peer, self.slot], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                ))
+        for entry in stmt
+            .query_map([self.slot], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
             })
-            .runtime()?;
-        for item in pending {
-            let (agent, serial, approval) = item.runtime()?;
+            .runtime()?
+        {
+            let (serial, approval) = entry.runtime()?;
             if let Some(row) = rows.get_mut(&serial) {
-                let agent = core.store().agent(&agent)?;
-                match self.allowed(
-                    &core.config().distributed,
-                    peer,
-                    &agent,
-                    Permission::Approvals,
-                ) {
-                    Ok(()) => row.approval = Some(self.id(self.slot, Kind::Approval, approval)),
-                    Err(e) if e.code() == "invalid_request" => {}
-                    Err(e) => return Err(e),
-                }
+                row.approval = Some(self.id(self.slot, Kind::Approval, approval));
             }
         }
         Ok(())
@@ -111,7 +81,7 @@ impl Scope<'_> {
 }
 
 impl Scope<'_> {
-    fn attach_view(&self, q: &Queries, policy: &Policy, peer: i64, op: Operation) -> Result<Value> {
+    fn attach_view(&self, q: &Queries, peer: i64, op: Operation) -> Result<Value> {
         let Operation::Attach {
             target,
             after,
@@ -126,8 +96,6 @@ impl Scope<'_> {
             return Err(denied());
         }
         let agent = self.target(q, peer, &target)?;
-        self.allowed(policy, peer, &agent, Permission::History)?;
-        self.allowed(policy, peer, &agent, Permission::Status)?;
         let page = match (before, after) {
             (Some(before), _) => crate::api::value(q.events_before(&agent.id, before, limit)?),
             (None, Some(after)) => crate::api::value(q.events(&agent.id, after, limit)?),
@@ -135,15 +103,12 @@ impl Scope<'_> {
                 crate::api::value(q.events(&agent.id, q.tail_after(&agent.id, limit)?, limit)?)
             }
         };
-        let output = self.permits(policy, peer, &agent, Permission::Output)?;
-        let events = self.history_page((&target, &agent), &page, output, before.is_some())?;
-        let approval = if self.permits(policy, peer, &agent, Permission::Approvals)? {
+        let events = self.history_page((&target, &agent), &page, before.is_some())?;
+        let approval = {
             self.db.query_row(
                         "SELECT p.serial FROM approvals a JOIN dh_ids p ON p.local=a.id AND p.kind='p' AND p.issuer=?1
                          WHERE a.agent=?2 AND a.state='pending'",params![self.slot,agent.id],|r|r.get::<_,i64>(0)
                     ).optional().runtime()?.map(|serial|self.id(self.slot,Kind::Approval,serial))
-        } else {
-            None
         };
         let alias: String = self
             .db
@@ -160,7 +125,7 @@ impl Scope<'_> {
                         "ended_at":agent.ended_at,"approval_id":approval}}),
         )
     }
-    fn output_view(&self, q: &Queries, policy: &Policy, peer: i64, op: Operation) -> Result<Value> {
+    fn output_view(&self, q: &Queries, peer: i64, op: Operation) -> Result<Value> {
         let Operation::Output { id, offset, limit } = op else {
             return Err(denied());
         };
@@ -177,9 +142,7 @@ impl Scope<'_> {
             .optional()
             .runtime()?
             .ok_or_else(denied)?;
-        let agent = self.target(q, peer, &self.qualified(&owner, "a")?.parse()?)?;
-        self.allowed(policy, peer, &agent, Permission::History)?;
-        self.allowed(policy, peer, &agent, Permission::Output)?;
+        self.target(q, peer, &self.qualified(&owner, "a")?.parse()?)?;
         let mut output = q.output(
             &local,
             offset,
@@ -189,13 +152,7 @@ impl Scope<'_> {
         output.artifact_id = id.to_string();
         Ok(crate::api::value(output))
     }
-    fn approvals_view(
-        &self,
-        q: &Queries,
-        policy: &Policy,
-        peer: i64,
-        op: Operation,
-    ) -> Result<Value> {
+    fn approvals_view(&self, q: &Queries, peer: i64, op: Operation) -> Result<Value> {
         let Operation::Approvals {
             target,
             all,
@@ -207,7 +164,6 @@ impl Scope<'_> {
         };
 
         let agent = self.target(q, peer, &target)?;
-        self.allowed(policy, peer, &agent, Permission::Approvals)?;
         let after = if let Some((created_at, id)) = after {
             self.verify(&id, self.slot, Kind::Approval)?;
             let local = self.local(&id.to_string(), "p")?;
@@ -247,7 +203,6 @@ impl Scope<'_> {
         &self,
         (target, agent): (&Id, &Agent),
         page: &Value,
-        output: bool,
         backward: bool,
     ) -> Result<Value> {
         let mut rows = Vec::new();
@@ -260,7 +215,7 @@ impl Scope<'_> {
                             params![agent.id,event["seq"].as_i64()],|r|r.get::<_,bool>(0)).runtime()? {
                             data=json!({"text":text});
                         }
-                        else if output && let Some((artifact,bytes))=self.db.query_row("SELECT h.artifact,a.bytes FROM dh_history_outputs h JOIN artifacts a ON a.id=h.artifact
+                        else if let Some((artifact,bytes))=self.db.query_row("SELECT h.artifact,a.bytes FROM dh_history_outputs h JOIN artifacts a ON a.id=h.artifact
                             WHERE h.agent=?1 AND h.event=?2",params![agent.id,event["seq"].as_i64()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).optional().runtime()? {
                             data=json!({"artifact":{"id":self.qualified(&artifact,"f")?,"bytes":bytes}});
                         }

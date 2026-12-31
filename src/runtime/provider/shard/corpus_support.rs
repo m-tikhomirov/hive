@@ -150,6 +150,15 @@ pub(crate) struct IncomingHold {
 }
 
 impl WorkerTransport {
+    pub(crate) fn use_claude_callbacks(&mut self) {
+        let config = super::super::claude::SessionConfig::for_test("thread", "/tmp".into());
+        Arc::get_mut(&mut self.session.shard).unwrap().backend =
+            super::super::Backend::Claude(Arc::new(config));
+    }
+    pub(crate) fn callback_log(&self) -> Vec<Value> {
+        self.sent.lock_or_panic().clone()
+    }
+
     /// Retain quiet incoming channels for tests that exercise real session waits.
     pub(crate) fn hold_incoming(&mut self) -> IncomingHold {
         let (events, received) = mpsc::channel(1);
@@ -195,6 +204,10 @@ impl WorkerTransport {
                     command = queues.essential.recv() => command,
                 };
                 match command {
+                    Some(Cmd::ForgetTool(id, reply)) => {
+                        captured.lock_or_panic().push(json!({"forgotten":id}));
+                        let _ = reply.send(Ok(()));
+                    }
                     Some(Cmd::Send(value, reply)) => {
                         captured.lock_or_panic().push(crate::api::value(value));
                         let _ = reply.send(Ok(()));

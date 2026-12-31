@@ -283,6 +283,7 @@ errors! {
     DaemonBinaryMismatch => daemon_binary_mismatch,
     IncompatibleProtocol => incompatible_protocol,
     RemoteRefused => remote_refused,
+    RemoteOperationUncertain => remote_operation_uncertain,
     RemoteReadFailed => remote_read_failed,
     ReplayUnavailable => replay_unavailable,
     SessionMismatch => session_mismatch,

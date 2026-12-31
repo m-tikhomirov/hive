@@ -58,7 +58,6 @@ pub(super) const ROWS: &[Row] = &[
     ("federation join", "authority_key", Reject("")),
     ("agents", "after limit stalled", Reject("bad")),
     ("federation lookup", "agent", Reject("not-a-uuid")),
-    ("federation export", "agent to", Reject("bad_name")),
     ("agents", "parent auth node directory_after", Reject("")),
     ("agents", "stalled_after", Reject("invalid-json")),
     ("approvals", "limit timeout", Reject("bad")),

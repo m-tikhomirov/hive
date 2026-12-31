@@ -147,6 +147,13 @@ fn interrupt_retires_comb_callbacks_not_yet_delivered_to_the_worker() {
     retire_queued("comb_get", json!({"slug":"concepts/test"}));
 }
 #[test]
+fn interrupt_retires_queued_local_qualified_status() {
+    retire_queued(
+        "hive_status",
+        json!({"target":"dh1.11112222333344445555666677778888.1.a.7"}),
+    );
+}
+#[test]
 fn interrupt_retires_queued_remote_spawns() {
     retire_queued(
         "hive_spawn",

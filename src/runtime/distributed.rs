@@ -138,40 +138,21 @@ fn prepare(
         return Ok(Route::Local(Box::new(request), false));
     }
     let scope = Scope::read(queries.distributed())?;
-    match &request.request {
-        Request::Agents(a) => {
-            if a.auth.is_missing() && a.parent.is_missing() && !a.stalled_requested() {
-                return scope.list(a, owner).map(Route::Reply);
-            }
-            if !a.node.is_missing() || !a.directory_after.is_missing() {
-                return Err(Op::Agents.error(
-                    hive_input::Code::ConflictingArguments,
-                    if a.node.is_missing() {
-                        "/directory_after"
-                    } else {
-                        "/node"
-                    },
-                    "omit directory options with parent, auth or stalled selectors",
-                ));
-            }
+    if let Request::Agents(a) = &request.request {
+        if a.auth.is_missing() && a.parent.is_missing() && !a.stalled_requested() {
+            return scope.list(a).map(Route::Reply);
         }
-        Request::Status(a) => {
-            if let Some(target) = a.target.as_str()
-                && target.starts_with("dh1.")
-            {
-                let id = scope.requested(target, Kind::Agent, "/target")?;
-                if id.issuer != scope.slot {
-                    remote_status(a)?;
-                    let row = scope
-                        .rows(owner, Some(id.issuer), (0, id.serial - 1), 1)?
-                        .pop()
-                        .filter(|r| r["id"] == target)
-                        .ok_or_else(denied)?;
-                    return Ok(Route::Reply(json!({"remote":true,"agent":row})));
-                }
-            }
+        if !a.node.is_missing() || !a.directory_after.is_missing() {
+            return Err(Op::Agents.error(
+                hive_input::Code::ConflictingArguments,
+                if a.node.is_missing() {
+                    "/directory_after"
+                } else {
+                    "/node"
+                },
+                "omit directory options with parent, auth or stalled selectors",
+            ));
         }
-        _ => {}
     }
     let version = request.control_protocol;
     let mut raw = request.into_raw();
@@ -214,7 +195,21 @@ impl<'a> Scope<'a> {
             )
             .runtime()
     }
-    fn list(&self, args: &AgentsArgs, owner: Option<&str>) -> Result<Value> {
+    fn cached_status(&self, target: &Id, error: crate::error::Error) -> Result<Value> {
+        if error.code() != "daemon_unavailable" {
+            return Err(error);
+        }
+        let peer = target.issuer;
+        let mut row = self
+            .rows(Some(peer), (peer, target.serial - 1), 1)?
+            .pop()
+            .filter(|row| row["id"] == target.to_string())
+            .ok_or(error)?;
+        row["stale"] = json!(true);
+        row["online"] = json!(false);
+        Ok(json!({"remote":true,"agent":row}))
+    }
+    fn list(&self, args: &AgentsArgs) -> Result<Value> {
         use super::api::pagination::{number, rows};
         use hive_input::Code;
         let page =
@@ -278,7 +273,7 @@ impl<'a> Scope<'a> {
             return Err(bad_cursor());
         }
         let (slot, serial) = cursor.map_or((0, 0), |id| (id.issuer, id.serial));
-        let mut agents = self.rows(owner, filter, (slot, serial), limit + 1)?;
+        let mut agents = self.rows(filter, (slot, serial), limit + 1)?;
         let mut next = None;
         if u64::try_from(agents.len()).map_err(|e| invalid().with_source(e))? > n {
             agents.pop();
@@ -289,7 +284,6 @@ impl<'a> Scope<'a> {
 
     fn rows(
         &self,
-        owner: Option<&str>,
         filter: Option<i64>,
         (mut slot, serial): (i64, i64),
         limit: i64,
@@ -303,18 +297,17 @@ impl<'a> Scope<'a> {
         let mut statement=self.db.prepare_cached("
            SELECT b.issuer,b.serial,p.alias,json_extract(a.data,'$.name'),json_extract(a.data,'$.role'),a.state,?1,1,
                     coalesce(json_extract(a.data,'$.tool_catalog')=3,0),a.ended_at IS NOT NULL,
-                    EXISTS(SELECT 1 FROM dh_exports e WHERE e.agent=a.id)
+                    a.ended_at IS NULL AND coalesce(json_extract(a.data,'$.tool_catalog')=3,0)
              FROM dh_retained b CROSS JOIN dh_ids original ON original.kind='a' AND original.local=b.local
                 AND original.issuer=b.issuer AND original.serial=b.serial
              CROSS JOIN dh_peers p ON p.slot=b.issuer CROSS JOIN agents a ON a.id=b.local
-             WHERE b.issuer=?8 AND (?2 IS NULL OR b.issuer=?2) AND b.serial > CASE WHEN ?3=?8 THEN ?4 WHEN ?3<?8 THEN 0 ELSE 9223372036854775807 END
+             WHERE b.issuer=?7 AND (?2 IS NULL OR b.issuer=?2) AND b.serial > CASE WHEN ?3=?7 THEN ?4 WHEN ?3<?7 THEN 0 ELSE 9223372036854775807 END
            UNION ALL
            SELECT d.owner,d.serial,p.alias,d.name,d.role,d.state,p.seen,p.connected,1,0,1
              FROM dh_directory d JOIN dh_peers p ON p.slot=d.owner
              WHERE p.seen BETWEEN ?1-?5 AND ?1 AND (?2 IS NULL OR p.slot=?2) AND (d.owner,d.serial)>(?3,?4)
-             AND (?6 IS NULL OR EXISTS(SELECT 1 FROM dh_exports e WHERE e.audience=p.slot AND e.agent=?6))
-           ORDER BY 1,2 LIMIT ?7").runtime()?;
-        let page=statement.query_map(params![now,filter,slot,serial,TTL,owner,limit,self.slot],|r|{
+           ORDER BY 1,2 LIMIT ?6").runtime()?;
+        let page=statement.query_map(params![now,filter,slot,serial,TTL,limit,self.slot],|r|{
             let issuer=r.get::<_,i64>(0)?;
             let id=Id{federation:self.network.clone(),issuer,kind:Kind::Agent,serial:r.get(1)?};
             let seen=r.get::<_,i64>(6)?;
@@ -346,7 +339,7 @@ impl Scope<'_> {
         let now = crate::convert::capped_i64(crate::state::now());
         let mut stmt=self.db.prepare_cached(
             "SELECT d.owner,d.serial,p.alias,d.name,d.role,d.state,p.connected AND p.seen>=?1-?2,
-                    CASE WHEN local.operator=1 THEN d.approval END
+                    d.approval
              FROM dh_directory d JOIN dh_peers p ON d.owner=p.slot JOIN dh_peers local ON local.slot=?3
              WHERE p.seen BETWEEN ?1-?4 AND ?1 ORDER BY d.owner,d.serial LIMIT ?5").runtime()?;
         let room = super::read_api::TREE_ROWS.saturating_sub(items.len());

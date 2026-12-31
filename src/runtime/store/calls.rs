@@ -50,14 +50,8 @@ impl Store {
         };
         // History uses its own text-only artifact. It never shares a
         // range authorization or provider event with a message-bound caller.
-        let verified = self.installation.is_some()
-            && model_text
-            && text
-            && self.sql().query_row(
-                "SELECT EXISTS(SELECT 1 FROM dh_exports WHERE agent=?1)",
-                [&agent.id],
-                |r| r.get::<_, bool>(0),
-            )?;
+        let verified =
+            self.installation.is_some() && model_text && text && agent.tool_catalog.number() == 3;
         let large = if verified
             && data.to_string().len() > crate::runtime::store::events::INLINE_EVENT_BYTES
         {

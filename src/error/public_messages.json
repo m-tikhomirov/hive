@@ -3,6 +3,9 @@
     "The owner returned an invalid or mismatched remote view.",
     "The owner could not read the requested data. Check the owner daemon logs."
   ],
+  "remote_operation_uncertain": [
+    "The owner retired before confirming the operation. The outcome is uncertain. Do not resubmit this work."
+  ],
   "remote_refused": [
     "The owner could not complete this operation. This request ID is closed. Use a new ID for a new attempt."
   ],

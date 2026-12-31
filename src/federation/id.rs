@@ -156,15 +156,6 @@ fn offline_id(
         Err(hive_input::validate::Violation::invalid(expected))
     }
 }
-pub(super) fn export_agent(
-    s: &str,
-) -> std::result::Result<String, hive_input::validate::Violation> {
-    offline_id(
-        s,
-        Kind::Agent,
-        "a qualified dh1 agent ID from federation lookup",
-    )
-}
 pub(super) fn message(s: &str) -> std::result::Result<String, hive_input::validate::Violation> {
     offline_id(
         s,

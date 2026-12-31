@@ -22,11 +22,9 @@ fn node(slot: i64) -> (tempfile::TempDir, Core) {
         }
         db.execute("INSERT INTO dh_streams(peer) VALUES(?1)", [peer])
             .unwrap();
-        db.execute("INSERT INTO dh_exports VALUES(?1,?2)", params![peer, LOCAL])
-            .unwrap();
         db.execute(
-            "INSERT INTO dh_directory(owner,serial,name,role,state) VALUES(?1,1,NULL,NULL,'idle')",
-            [peer],
+            "INSERT INTO dh_peers(slot,alias,operator,revision) VALUES(?1,?2,0,1)",
+            params![peer, format!("node-{peer}")],
         )
         .unwrap();
     }
@@ -98,7 +96,7 @@ fn lost_receipts_and_rollbacks_preserve_single_mailbox_input() {
         .query_row("SELECT count(*) FROM messages", [], |r| r.get(0))
         .unwrap();
     assert_eq!(count, 1);
-    // Simulate loss of both acknowledgements and withdrawal at the origin.
+    // Simulate loss of both acknowledgements and a manual skip at the origin.
     b.store()
         .message_state(&message, MessageState::Failed)
         .unwrap();
@@ -116,7 +114,10 @@ fn lost_receipts_and_rollbacks_preserve_single_mailbox_input() {
             .unwrap(),
         1
     );
-    scope(&a).db.execute("DELETE FROM dh_exports", []).unwrap();
+    scope(&a)
+        .db
+        .execute("UPDATE dh_outbox SET skip=1", [])
+        .unwrap();
     scope(&b)
         .db
         .execute_batch(
@@ -141,7 +142,7 @@ fn lost_receipts_and_rollbacks_preserve_single_mailbox_input() {
 }
 
 #[test]
-fn queue_bound_is_per_peer_and_withdrawal_skips_only_the_revoked_sender() {
+fn queue_bound_is_per_peer_and_known_ids_need_no_directory_entry() {
     let (_a, a) = node(1);
     let (_b, b) = node(2);
     enqueue(&a, 2, LOCAL).unwrap();
@@ -151,18 +152,8 @@ fn queue_bound_is_per_peer_and_withdrawal_skips_only_the_revoked_sender() {
     assert_eq!(enqueue(&a, 2, LOCAL).unwrap_err().code(), "daemon_busy");
     enqueue(&a, 3, LOCAL).unwrap();
     let db = scope(&a).db;
-    let id = agent_id(db, LOCAL).unwrap().to_string();
-    for withdraw in [true, false] {
-        crate::federation::directory::export(db, &id, 2, withdraw).unwrap();
-        assert_eq!(
-            enqueue(&a, 2, LOCAL).unwrap_err().code(),
-            if withdraw {
-                "invalid_request"
-            } else {
-                "daemon_busy"
-            }
-        );
-    }
+    db.execute("UPDATE dh_outbox SET skip=1 WHERE peer=2 AND seq=1", [])
+        .unwrap();
     assert!(scope(&a).head(3).unwrap().unwrap().letter.is_some());
     for decision in [Decision::Rejected, Decision::Accepted] {
         let packet = scope(&a).head(2).unwrap().unwrap();
@@ -197,15 +188,13 @@ fn outcome_is_proof_of_admission_at_retirement() {
 fn corrupt_or_missing_snapshots_are_skipped_with_original_identity() {
     let (_temp, core) = node(1);
     let s = scope(&core);
-    let policy: crate::federation::operations::Policy =
-        serde_json::from_value(json!({"file_exports":[{"peer":2,"root":"/share"}]})).unwrap();
     let file = Transfer::capture("report".into(), b"accepted");
     let parcel = Some(("/share".into(), vec![file]));
     s.enqueue_message("human", s.id(2, Kind::Agent, 1), "content".into(), parcel)
         .unwrap();
     s.db.execute_batch("SAVEPOINT damage; UPDATE dh_outbox SET digest=lower(hex(zeroblob(32)));")
         .unwrap();
-    assert!(s.next_envelope(2, &policy).is_err());
+    assert!(s.next_envelope(2).is_err());
     assert_eq!(
         s.db.query_row("SELECT attempted+skip FROM dh_outbox", [], |r| r
             .get::<_, i64>(0))
@@ -214,7 +203,7 @@ fn corrupt_or_missing_snapshots_are_skipped_with_original_identity() {
     );
     s.db.execute_batch("ROLLBACK TO damage; RELEASE damage")
         .unwrap();
-    let env = s.next_envelope(2, &policy).unwrap().unwrap().envelope;
+    let env = s.next_envelope(2).unwrap().unwrap().envelope;
     let mut item = env.letter.unwrap().files.remove(0);
     assert_eq!(item.unpack().unwrap(), b"accepted");
     item.data = "YmFk".into();
@@ -223,10 +212,10 @@ fn corrupt_or_missing_snapshots_are_skipped_with_original_identity() {
         .unwrap();
     enqueue(&core, 3, "human").unwrap();
     assert!(s.head(3).unwrap().is_some());
-    let item = s.next_envelope(2, &policy).unwrap().unwrap();
+    let item = s.next_envelope(2).unwrap().unwrap();
     assert_eq!(item.loss.unwrap().phase, "empty_payload");
     let skipped = item.envelope;
-    assert!(s.next_envelope(2, &policy).unwrap().unwrap().loss.is_none());
+    assert!(s.next_envelope(2).unwrap().unwrap().loss.is_none());
     assert_eq!(skipped.key, env.key);
     assert!(skipped.letter.is_none());
     s.settle(
@@ -247,11 +236,9 @@ fn corrupt_or_missing_snapshots_are_skipped_with_original_identity() {
 }
 
 #[test]
-fn restored_export_cannot_revive_an_offline_transfer_behind_another_head() {
+fn missing_offline_transfer_behind_another_head_is_skipped() {
     let (_temp, core) = node(1);
     let s = scope(&core);
-    let policy: crate::federation::operations::Policy =
-        serde_json::from_value(json!({"file_exports":[{"peer":2,"root":"/share"}]})).unwrap();
     enqueue(&core, 2, "human").unwrap();
     let parcel = Some((
         "/share".into(),
@@ -259,13 +246,10 @@ fn restored_export_cannot_revive_an_offline_transfer_behind_another_head() {
     ));
     s.enqueue_message("human", s.id(2, Kind::Agent, 1), "content".into(), parcel)
         .unwrap();
-    assert_eq!(
-        s.revoke_transfers(&crate::federation::operations::Policy::default())
-            .unwrap(),
-        (0, 1)
-    );
-    assert_eq!(s.revoke_transfers(&policy).unwrap(), (0, 0));
-    let first = s.next_envelope(2, &policy).unwrap().unwrap().envelope;
+    s.db.execute("DELETE FROM dh_parcels", []).unwrap();
+    assert_eq!(s.skip_missing_transfers().unwrap(), 1);
+    assert_eq!(s.skip_missing_transfers().unwrap(), 0);
+    let first = s.next_envelope(2).unwrap().unwrap().envelope;
     assert!(first.letter.is_some());
     s.settle(
         &core,
@@ -277,7 +261,7 @@ fn restored_export_cannot_revive_an_offline_transfer_behind_another_head() {
     )
     .unwrap();
     assert!(
-        s.next_envelope(2, &policy)
+        s.next_envelope(2)
             .unwrap()
             .unwrap()
             .envelope

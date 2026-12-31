@@ -196,7 +196,7 @@ impl Shared {
                         value
                     }
                     Some(Answer::Expired) => return Err(expired()),
-                    Some(Answer::Denied) if self.operator_only => {
+                    Some(Answer::Denied) if caller.is_human() => {
                         let op = crate::federation::operations::Operation::Output {
                             id: id.clone(),
                             offset,
@@ -418,12 +418,10 @@ impl Scope<'_> {
         let Some((local,message,serial))=self.db.query_row(
             "SELECT b.local,i.message,i.serial FROM dh_ids b
                 JOIN dh_inbound i ON i.message=CASE WHEN b.kind='m' THEN b.local ELSE (SELECT message FROM dh_ranges WHERE artifact=b.local) END
-                JOIN dh_exports e ON e.agent=i.recipient AND e.audience=i.peer
                 WHERE b.issuer=?1 AND b.serial=?2 AND b.kind=?3 AND i.peer=?4 AND i.external=1",
             params![id.issuer,id.serial,id.kind.code(),peer],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get(2)?))
         ).optional().runtime()? else{
-            // Withdrawal removes read access, not the origin's admission
-            // receipt. Only a failed range lookup can fall back to history.
+            // Only a failed range lookup can fall back to history.
             return Ok(match lookup {
                 Lookup::Result{..}=>Answer::Unavailable,
                 _=>Answer::Denied,

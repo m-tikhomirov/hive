@@ -22,6 +22,9 @@ pub(super) async fn response(pending: &mut [Pending<'_>]) -> (usize, Reply) {
     })
     .await
 }
+fn hive_call(name: &str) -> bool {
+    name.starts_with("hive_") && name != "hive_combs"
+}
 impl SessionLoop<'_> {
     async fn reject_busy_tool(&mut self, frame: &IncomingFrame, name: &str) -> Result<()> {
         #[cfg(feature = "comb")]
@@ -32,7 +35,7 @@ impl SessionLoop<'_> {
             "Agent is interrupting or already has eight pending remote or Comb calls.",
         )));
         #[cfg(feature = "comb")]
-        let value = if name == "hive_spawn" {
+        let value = if hive_call(name) {
             value
         } else {
             api::value(api::ValueError {
@@ -48,12 +51,24 @@ impl SessionLoop<'_> {
             .await?;
         Ok(())
     }
+    fn local_call(&self, name: &str, args: &Value) -> bool {
+        let (Some(local), Some(target)) =
+            (self.execution.shared.local_slot, args["target"].as_str())
+        else {
+            return false;
+        };
+        matches!(name, "hive_read" | "hive_status" | "hive_terminate")
+            && target
+                .strip_prefix("artifact:")
+                .unwrap_or(target)
+                .parse::<crate::federation::id::Id>()
+                .is_ok_and(|id| id.issuer == local)
+    }
     pub(super) async fn start_tool(&mut self, frame: &IncomingFrame) -> Result<bool> {
         let params = frame.params();
         let Some(name) = params.raw_tool().as_str() else {
             return Ok(false);
         };
-        let spawn = name == "hive_spawn";
         if !crate::runtime::tool_registry::deferred(name, params.arguments()) {
             return Ok(false);
         }
@@ -63,11 +78,17 @@ impl SessionLoop<'_> {
         let matching = self.active.as_ref().is_some_and(|active| {
             params.thread_id() == Some(self.thread_id) && params.turn_id() == Some(&active.turn_id)
         });
+        if self.rpc.antigravity() && !matching {
+            return Ok(false);
+        }
         if !self.rpc.codex() && (self.interrupt_sent || !matching) {
             // The codec may already have retired a callback that was queued to
             // this worker. Never send an unknown-ID reply into the next turn.
             self.rpc.forget_tool(frame.raw_id().clone()).await?;
             return Ok(true);
+        }
+        if self.local_call(name, params.arguments()) {
+            return Ok(false);
         }
         let Some(active) = self.active.as_ref().filter(|a| {
             params.thread_id() == Some(self.thread_id) && params.turn_id() == Some(&a.turn_id)
@@ -79,7 +100,7 @@ impl SessionLoop<'_> {
             return Ok(true);
         }
         let turn = active.turn_id.clone();
-        let future: Pin<Box<dyn Future<Output = Reply> + Send + '_>> = if spawn {
+        let future: Pin<Box<dyn Future<Output = Reply> + Send + '_>> = if hive_call(name) {
             let frame = frame.clone();
             let execution = self.execution;
             Box::pin(async move {

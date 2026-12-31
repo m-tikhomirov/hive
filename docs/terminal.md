@@ -26,15 +26,14 @@ window, a killed multiplexer session or a dropped SSH connection).
 ## Working across nodes
 
 On an enrolled installation, `hivectl tui` combines the local tree with
-exported agents. Each label includes the node name. An offline label marks
-a cached observation. The attention queue includes pending approvals shared
-with this operator while their owner is online. The owner rechecks your
-grant and whether the question is still open when you answer.
+active agents from other members. Each label includes the node name.
+An offline label marks a cached observation. The attention queue includes
+pending approvals on connected nodes. The owner checks whether the
+question is still open when you answer.
 
-To watch a remote agent, use an operator slot with both `history` and
-`status` on that project. Run `hivectl attach "$REMOTE_ID"` or select its
+Run `hivectl attach "$REMOTE_ID"` or select its
 row. Remote views poll committed events, so provider previews stay on the
-owner. `hivectl read "$REMOTE_ID" --follow` needs the history grant.
+owner. `hivectl read "$REMOTE_ID" --follow` also works across the mesh.
 Reconnects continue at the last cursor for that agent. To resume by hand,
 pair the event number with the very same ID using `--after`.
 

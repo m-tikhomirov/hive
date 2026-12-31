@@ -119,49 +119,33 @@ impl Origin {
     }
     fn authorize(&self, core: &Core, peer: i64, change: Change) -> Result<Intent> {
         let scope = Scope::read(core.store().distributed())?;
+        if peer == scope.slot || !scope.member(peer)? || self.caller.is_system() {
+            return Err(denied());
+        }
         let mut ceiling = Sandbox::FullAccess;
         let agent = if let Some(local) = self.caller.agent_id() {
-            let Change::Spawn { project, .. } = &change else {
+            if !matches!(
+                change,
+                Change::Spawn { .. }
+                    | Change::Control {
+                        action: Permission::Terminate,
+                        ..
+                    }
+            ) {
                 return Err(denied());
-            };
+            }
             let agent = self.caller.checked_agent(core.store())?;
             crate::runtime::core::eligible(&agent)?;
             if agent.control.is_some() || agent.turn_id.is_none() || agent.redirect_pending {
                 return Err(denied());
             }
             let id = crate::federation::directory::agent_id(scope.db, local)?;
-            let grant = core
-                .config()
-                .distributed
-                .coordinators
-                .iter()
-                .find(|g| {
-                    g.peer == peer
-                        && g.project == *project
-                        && g.agent.as_ref() == Some(&id)
-                        && g.allow.contains(&Permission::Spawn)
-                })
-                .ok_or_else(denied)?;
-            if self.caller.is_system()
-                || !scope
-                    .db
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM dh_exports WHERE audience=?1 AND agent=?2)",
-                        params![peer, local],
-                        |r| r.get::<_, bool>(0),
-                    )
-                    .runtime()?
-            {
-                return Err(denied());
+            if !core.config().runtime.allow_spawn_widening {
+                ceiling = agent.sandbox;
             }
-            ceiling = if grant.sandbox.permits_child(agent.sandbox) {
-                agent.sandbox
-            } else {
-                grant.sandbox
-            };
             Some(id)
         } else {
-            if !self.caller.is_human() || !scope.operator(scope.slot)? {
+            if !self.caller.is_human() {
                 return Err(denied());
             }
             None
@@ -191,12 +175,13 @@ impl Origin {
         if id.issuer == scope.slot {
             return Ok(Start::Local);
         }
-        if !self.caller.is_human() || !scope.operator(scope.slot)? {
-            return if matches!(request.request, Request::Status(_)) {
-                Ok(Start::Local)
-            } else {
-                Err(denied())
-            };
+        if !self.caller.is_human()
+            && !matches!(
+                request.request,
+                Request::Status(_) | Request::Read(_) | Request::Terminate(_)
+            )
+        {
+            return Err(denied());
         }
         self.for_target(core, request, id)
     }
@@ -308,6 +293,14 @@ impl Origin {
                         .map_err(|e| Op::Attach.error(e.code, e.field, e.expected))?,
                 }
             }
+            Request::Read(a) if id.kind == Kind::Artifact => Operation::Output {
+                id,
+                offset: number(&a.after, 0, "/after")
+                    .map_err(|e| e.for_request(&request.request))?,
+                limit: number(&a.limit, 65536, "/limit")
+                    .and_then(api::pagination::bytes)
+                    .map_err(|e| e.for_request(&request.request))?,
+            },
             Request::Read(a) if id.kind == Kind::Agent => Operation::History {
                 target: id,
                 after: i64::try_from(
@@ -372,6 +365,13 @@ fn bad_approval_cursor() -> Error {
 fn address_kind(request: &Request) -> (Kind, &'static str) {
     match request {
         Request::Respond(_) | Request::Approval(_) => (Kind::Approval, "/approval_id"),
+        Request::Read(a)
+            if a.target
+                .as_str()
+                .is_some_and(|id| id.starts_with("artifact:")) =>
+        {
+            (Kind::Artifact, "/target")
+        }
         Request::Approvals(_) => (Kind::Agent, "/agent"),
         _ => (Kind::Agent, "/target"),
     }
@@ -379,7 +379,10 @@ fn address_kind(request: &Request) -> (Kind, &'static str) {
 fn address(request: &Request) -> Option<&str> {
     match request {
         Request::Status(a) => a.target.as_str(),
-        Request::Read(a) => a.target.as_str(),
+        Request::Read(a) => a
+            .target
+            .as_str()
+            .map(|id| id.strip_prefix("artifact:").unwrap_or(id)),
         Request::Attach(a) => a.target.as_str(),
         Request::Approvals(a) => a.agent.as_str(),
         Request::Approval(a) => a.approval_id.as_str(),
@@ -431,6 +434,52 @@ impl Shared {
             .await?;
         self.dispatch_operation(start, origin, args).await
     }
+    async fn read_operation(&self, peer: i64, op: Operation) -> Result<Option<Route>> {
+        let fallback = match &op {
+            Operation::Status { target } => Some(target.clone()),
+            _ => None,
+        };
+        match self.rpc(peer, op).await {
+            Ok(Reply::View { mut value }) => {
+                if let Some(events) = value.get_mut("events").and_then(Value::as_array_mut) {
+                    for event in events {
+                        if let Some(id) = event["data"]["artifact"]["id"].as_str() {
+                            let target = format!("artifact:{id}");
+                            event["data"]["artifact"]["read_target"] = json!(target);
+                        }
+                    }
+                }
+                if value.get("agent").is_some() {
+                    let alias: String = self
+                        .peer_reader()?
+                        .directory(move |q| {
+                            q.distributed()
+                                .query_row(
+                                    "SELECT alias FROM dh_peers WHERE slot=?1",
+                                    [peer],
+                                    |r| r.get(0),
+                                )
+                                .runtime()
+                        })
+                        .await?;
+                    value["agent"]["node"] = Value::String(alias);
+                }
+                Ok(Some(Route::Reply(value)))
+            }
+            Err(error) if let Some(target) = fallback => {
+                self.peer_reader()?
+                    .directory(move |q| {
+                        let scope = Scope::read(q.distributed())?;
+                        scope
+                            .cached_status(&target, error)
+                            .map(|v| Some(Route::Reply(v)))
+                    })
+                    .await
+            }
+            Err(e) => Err(e),
+            _ => Err(denied()),
+        }
+    }
     async fn dispatch_operation(
         &self,
         start: Start,
@@ -439,32 +488,7 @@ impl Shared {
     ) -> Result<Option<Route>> {
         let (peer, token, intent) = match start {
             Start::Local => return Ok(None),
-            Start::Read(peer, op) => {
-                let fallback = matches!(op, Operation::Status { .. });
-                return match self.rpc(peer, op).await {
-                    Ok(Reply::View { mut value }) => {
-                        if value.get("agent").is_some() {
-                            let alias: String = self
-                                .peer_reader()?
-                                .directory(move |q| {
-                                    q.distributed()
-                                        .query_row(
-                                            "SELECT alias FROM dh_peers WHERE slot=?1",
-                                            [peer],
-                                            |r| r.get(0),
-                                        )
-                                        .runtime()
-                                })
-                                .await?;
-                            value["agent"]["node"] = Value::String(alias);
-                        }
-                        Ok(Some(Route::Reply(value)))
-                    }
-                    Err(error) if fallback && error.code() != "remote_read_failed" => Ok(None),
-                    Err(e) => Err(e),
-                    _ => Err(denied()),
-                };
-            }
+            Start::Read(peer, op) => return self.read_operation(peer, op).await,
             Start::Done(value) => return finished(value),
             Start::Resume(peer, token) => (peer, token, None),
             Start::Prepare(peer, intent) => {
@@ -555,6 +579,10 @@ impl Shared {
                         )
                         .runtime()?;
                     if retained != encoded {
+                        let concurrent: Value = unpack(&retained)?;
+                        if concurrent["uncertain"] == "owner_retired" {
+                            return Ok(concurrent);
+                        }
                         return Err(denied());
                     }
                     Ok(view)
@@ -571,6 +599,11 @@ fn unconfirmed(peer: i64, phase: &'static str, error: Error) -> Error {
     busy().with_source(error)
 }
 fn finished(value: Value) -> Result<Option<Route>> {
+    if value["uncertain"] == "owner_retired" {
+        return Err(Error::remote_operation_uncertain(
+            "The owner retired before confirming the operation. The outcome is uncertain. Do not resubmit this work.",
+        ));
+    }
     if let Some(reason) = value.get("refused") {
         Err(serde_json::from_value::<Refusal>(reason.clone())
             .map_err(|e| invalid().with_source(e))?
@@ -683,5 +716,27 @@ fn object_shaped_remote_spawn_enums_are_not_strings() {
             remote_spawn_fields(&envelope, args),
             Err(Error::Input { .. })
         ));
+    }
+}
+
+#[test]
+fn retirement_closes_only_operations_without_a_confirmation() {
+    let tmp = crate::runtime::test_directory();
+    let db = crate::runtime::open_for_enrollment(&tmp.path().join("runtime.sqlite")).unwrap();
+    db.execute_batch("INSERT INTO dh_operations(id,peer,token,response) VALUES ('pending',1,'t',NULL),('done',1,'u','{}'),('other',2,'v',NULL)").unwrap();
+    for _ in 0..2 {
+        crate::federation::directory::retire_stream(&db, 1).unwrap();
+        let response = |id: &str| {
+            db.query_row(
+                "SELECT response FROM dh_operations WHERE id=?1",
+                [id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .unwrap()
+        };
+        let result = finished(unpack(&response("pending").unwrap()).unwrap());
+        assert!(matches!(result,Err(e) if e.code()=="remote_operation_uncertain"));
+        assert_eq!(response("done").as_deref(), Some("{}"));
+        assert!(response("other").is_none());
     }
 }

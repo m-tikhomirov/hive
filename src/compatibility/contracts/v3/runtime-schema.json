@@ -252,10 +252,6 @@
     "sql": "CREATE TRIGGER dh_bind_t AFTER UPDATE OF data ON agents\nWHEN EXISTS(SELECT 1 FROM dh_node)\n AND new.execution_id IS NOT NULL\n AND json_extract(new.data,'$.last_attempted_turn.execution')=new.execution_id\n AND json_extract(new.data,'$.last_attempted_turn.message') IS NOT NULL\n AND (json_extract(new.data,'$.last_attempted_turn.execution') IS NOT json_extract(old.data,'$.last_attempted_turn.execution')\n   OR json_extract(new.data,'$.last_attempted_turn.message') IS NOT json_extract(old.data,'$.last_attempted_turn.message'))\nBEGIN\n    UPDATE dh_node SET used=used+1 WHERE id=1;\n    INSERT INTO dh_ids(kind,local,issuer,serial) SELECT 't',json_array(new.id,new.execution_id,json_extract(new.data,'$.last_attempted_turn.message')),slot,used FROM dh_node;\nEND"
   },
   {
-    "name": "dh_by_agent",
-    "sql": "CREATE INDEX dh_by_agent ON dh_exports(agent,audience)"
-  },
-  {
     "name": "dh_capture_fork",
     "sql": "CREATE TRIGGER dh_capture_fork AFTER INSERT ON branches WHEN EXISTS(SELECT 1 FROM dh_node)\nBEGIN\n    INSERT INTO dh_fork_points(agent,serial)\n      SELECT new.agent,t.serial\n      FROM agents a JOIN dh_turn_names t ON t.native=new.source_turn\n        AND t.execution=CASE WHEN a.turn_id IS NOT NULL THEN a.execution_id\n             WHEN json_extract(a.data,'$.last_finished_turn.message') IS NOT NULL\n             THEN json_extract(a.data,'$.last_finished_turn.execution') END\n      WHERE a.id=new.source\n      UNION ALL\n      SELECT new.agent,f.serial FROM agents a JOIN dh_fork_points f ON f.agent=a.id\n      WHERE a.id=new.source AND a.turn_id IS NULL\n        AND json_extract(a.data,'$.last_finished_turn.message') IS NULL\n        AND json_extract(a.data,'$.last_finished_turn.turn')=new.source_turn;\nEND"
   },
@@ -278,10 +274,6 @@
   {
     "name": "dh_expiring",
     "sql": "CREATE INDEX dh_expiring ON dh_permits(expires)"
-  },
-  {
-    "name": "dh_exports",
-    "sql": "CREATE TABLE dh_exports(\n    audience INTEGER NOT NULL,\n    agent TEXT NOT NULL,\n    PRIMARY KEY(audience,agent)\n) STRICT"
   },
   {
     "name": "dh_forget",
@@ -430,10 +422,6 @@
   {
     "name": "dh_turn_names",
     "sql": "CREATE TABLE dh_turn_names(\n    execution TEXT NOT NULL,\n    native TEXT NOT NULL,\n    serial INTEGER NOT NULL,\n    PRIMARY KEY(execution,native)\n) STRICT, WITHOUT ROWID"
-  },
-  {
-    "name": "dh_unexport",
-    "sql": "CREATE TRIGGER dh_unexport AFTER DELETE ON agents\nWHEN EXISTS(SELECT 1 FROM dh_exports WHERE agent=old.id)\nBEGIN\n    DELETE FROM dh_exports WHERE agent=old.id;\nEND"
   },
   {
     "name": "event_retention",

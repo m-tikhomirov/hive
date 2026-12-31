@@ -297,10 +297,10 @@ impl Mesh {
         self.queue_roster(signed, revision, &remote.roster_hash)
     }
     pub(super) fn queue_roster(&self, signed: Signed, revision: i64, hash: &str) -> Result<()> {
+        use sha2::Digest as _;
         let proof = self.proof.as_ref().ok_or_else(denied)?;
         let updated = signed.verify(&proof.authority)?;
         super::enrollment::check_update(&self.roster, &updated)?;
-        use sha2::Digest as _;
         if updated.revision != revision
             || hash != format!("{:x}", sha2::Sha256::digest(encode(&updated)?))
             || updated.member(self.me.slot)?.certificate != self.me.certificate

@@ -11,8 +11,7 @@ fn owner() -> (tempfile::TempDir, Core) {
     let mut config=crate::config::Config::parse(&json!({
         "auth_profiles":{"main":{"provider":"codex","method":"subscription"}},
         "roles":{"test":{"auth":"main","model":"gpt-5.6-sol","sandbox":"read-only"}},
-        "distributed":{"projects":{"api":{"cwd":workspace,"roles":["test"],"sandbox":"read-only"}},
-            "grants":[{"peer":1,"project":"api","allow":["interrupt","stop","spawn","resume","history","output","approvals"],"sandbox":"read-only"}]}
+        "distributed":{"projects":{"api":{"cwd":workspace,"roles":["test"],"sandbox":"read-only"}}}
     }).to_string()).unwrap();
     config.loaded = Some(crate::config::ConfigurationIdentity {
         path: "config".into(),
@@ -36,8 +35,6 @@ fn owner() -> (tempfile::TempDir, Core) {
                 })
                 .build(),
         )
-        .unwrap();
-    db.execute("INSERT INTO dh_exports VALUES(1,?1)", [LOCAL])
         .unwrap();
     (root, core)
 }
@@ -115,7 +112,7 @@ fn sealed_and_expired_controls_cannot_apply_to_a_later_turn() {
     ));
 }
 #[test]
-fn coordinator_cannot_exercise_operator_grants_or_borrow_them_via_role() {
+fn any_hosted_agent_can_spawn_but_cannot_interrupt() {
     let (_root, core) = owner();
     let mut intent = interrupt(&core);
     intent.agent = Some(Id {
@@ -135,10 +132,8 @@ fn coordinator_cannot_exercise_operator_grants_or_borrow_them_via_role() {
         name: None,
         sandbox: None,
     };
-    assert!(
-        core.prepare_peer(1, &intent, &digest(&intent).unwrap())
-            .is_err()
-    );
+    core.prepare_peer(1, &intent, &digest(&intent).unwrap())
+        .unwrap();
     intent.agent = None;
     assert!(
         core.prepare_peer(2, &intent, &digest(&intent).unwrap())
@@ -224,7 +219,6 @@ fn project_history_excludes_unverified_notices_of_any_size() {
     let Reply::View { value } = s
         .project_view(
             store,
-            &core.config().distributed,
             1,
             Operation::History {
                 target,
@@ -281,7 +275,6 @@ fn local_only_approvals_do_not_consume_a_page_or_leak_through_its_cursor() {
         let Reply::View { value } = scope
             .project_view(
                 store,
-                &core.config().distributed,
                 1,
                 Operation::Approvals {
                     target: target.clone(),

@@ -118,18 +118,6 @@ pub(crate) enum Command {
         #[arg(long,value_parser=id::comb)]
         comb_id: String,
     },
-    /// Share one local agent with a peer or withdraw that grant while stopped.
-    Export {
-        /// Qualified ID of a local agent from the agent directory.
-        #[arg(long,value_parser=id::export_agent)]
-        agent: String,
-        /// Alias of the peer entitled to discover and contact this agent.
-        #[arg(long,value_parser=id::alias)]
-        to: String,
-        /// Remove this export and its messaging rights.
-        #[arg(long)]
-        withdraw: bool,
-    },
     /// Skip an outstanding stream head by its qualified message ID while stopped.
     Skip {
         /// Origin-issued ID of the oldest pending message on this stream.
