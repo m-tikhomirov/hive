@@ -131,7 +131,7 @@ impl Scope<'_> {
                         ));
                     }
                     Ok(d) => d,
-                    Err(e) if plan.independent => Destination::Refused(Box::new(e)),
+                    Err(e) if plan.independent => refused(e),
                     Err(e) => return Err(at_index(e, i)),
                 };
                 plan.destinations.push(destination);
@@ -231,11 +231,24 @@ impl Shared {
                     _ => return Err(invalid()),
                 },
                 Ok(None) => {}
-                Err(e) if inner.independent => *dest = Destination::Refused(Box::new(e)),
+                Err(e) if inner.independent => *dest = refused(e),
                 Err(e) => return Err(at_index(e, i)),
             }
         }
         env.mesh_batch = Some(plan);
         Ok(())
     }
+}
+
+fn infrastructure(e: &Error) -> bool {
+    matches!(e.code(), "database_error" | "internal_error" | "state_io")
+        || (e.code() == "invalid_request"
+            && std::error::Error::source(e).is_some()
+            && !e.is_input_path_error())
+}
+fn refused(e: Error) -> Destination {
+    if infrastructure(&e) {
+        tracing::warn!(name:"federation.batch_prepare_failed",code=e.code(),error=&e as &(dyn std::error::Error+'static),decision="reject_item");
+    }
+    Destination::Refused(Box::new(e))
 }

@@ -15,6 +15,35 @@ use crate::{
 use std::collections::HashMap;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
+// One counter per authenticated connection, even with many failed keys.
+// A successful poll of another key must not reset the outage.
+fn collection_failure(
+    peer: i64,
+    phase: &'static str,
+    errors: &std::sync::Mutex<crate::federation::Attempts>,
+    e: &Error,
+) -> Answer {
+    use crate::locks::MutexExt;
+    let (answer, decision) = match e.code() {
+        "artifact_unavailable" | "unknown_artifact" | "invalid_artifact_offset" => {
+            // This settles the member. It is not a poll that we will retry.
+            tracing::warn!(name:"federation.lookup_failed",peer_slot=peer,phase=phase,code=e.code(),
+                error=e as &(dyn std::error::Error+'static),decision="artifact_unavailable");
+            return Answer::ArtifactUnavailable;
+        }
+        "invalid_request" | "unsupported_operation" => (Answer::Denied, "denied"),
+        _ => (Answer::ReadFailed, "read_failed"),
+    };
+    let mut attempts = errors.lock_or_panic();
+    if attempts.report_after_quiet(phase, e) {
+        let n = attempts.count;
+        drop(attempts);
+        tracing::warn!(name:"federation.lookup_failed",peer_slot=peer,phase=phase,code=e.code(),attempt=n,
+            error=e as &(dyn std::error::Error+'static),decision=decision);
+    }
+    answer
+}
+
 pub(crate) type Probe = (Lookup, oneshot::Sender<Answer>, oneshot::Sender<()>);
 pub(in crate::runtime) type Routes = Mutex<HashMap<i64, mpsc::Sender<Probe>>>;
 enum Action {
@@ -67,21 +96,23 @@ impl Shared {
         started.try_recv().map_err(|_| ())?;
         Ok(answer)
     }
-    pub(crate) async fn answer(&self, peer: i64, lookup: Lookup) -> Result<Answer> {
-        if matches!(
-            lookup,
-            Lookup::Collection { .. } | Lookup::Overflow { .. } | Lookup::Release { .. }
-        ) {
-            return Ok(self.answer_collection(peer, lookup).await.unwrap_or_else(|e|{
-                let result=match e.code(){
-                    "artifact_unavailable" | "unknown_artifact" | "invalid_artifact_offset"=>Answer::ArtifactUnavailable,
-                    "invalid_request"|"unsupported_operation"=>Answer::Denied,
-                    _=>Answer::Unavailable,
-                };
-                tracing::warn!(name:"federation.lookup_failed",peer_slot=peer,phase="collection",code=e.code(),
-                    error=&e as &(dyn std::error::Error+'static),decision="unavailable");
-                result
-            }));
+    pub(crate) async fn answer(
+        &self,
+        peer: i64,
+        lookup: Lookup,
+        errors: &std::sync::Mutex<crate::federation::Attempts>,
+    ) -> Result<Answer> {
+        let phase = match &lookup {
+            Lookup::Collection { .. } => Some("collect"),
+            Lookup::Release { .. } => Some("release"),
+            Lookup::Overflow { .. } => Some("overflow"),
+            _ => None,
+        };
+        if let Some(phase) = phase {
+            return Ok(self
+                .answer_collection(peer, lookup)
+                .await
+                .unwrap_or_else(|e| collection_failure(peer, phase, errors, &e)));
         }
         if let Lookup::Knowledge { call } = lookup {
             #[cfg(feature = "comb")]

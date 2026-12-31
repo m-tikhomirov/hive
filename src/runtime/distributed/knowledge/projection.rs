@@ -44,12 +44,18 @@ fn qualify(scope: &Scope<'_>, ids: BTreeSet<String>) -> HiveResult<BTreeMap<Stri
     }
     Ok(map)
 }
-pub(super) async fn read(hub: &Shared, call: &Call, outcome: Outcome) -> HiveResult<Outcome> {
+pub(super) async fn read(
+    hub: &Shared,
+    peer: i64,
+    call: &Call,
+    outcome: Outcome,
+) -> HiveResult<Outcome> {
     let Outcome::Success { value: raw } = outcome else {
         return Ok(outcome);
     };
-    if crate::runtime::api::encoded_len(&raw) > super::MAX_REPLY {
-        return Ok(Outcome::ResultTooLarge);
+    let bytes = crate::runtime::api::encoded_len(&raw);
+    if bytes > super::MAX_REPLY {
+        return Ok(Failure::Oversized(bytes).report(peer, false, "projection"));
     }
     let mut ids = BTreeSet::new();
     if call.right == Right::Get {
@@ -65,7 +71,12 @@ pub(super) async fn read(hub: &Shared, call: &Call, outcome: Outcome) -> HiveRes
     let mut value =
         json!({"comb_id":call.comb_id,"node_slot":call.comb_id.issuer,"authors":authors});
     value["result"] = raw;
-    Ok(received(call, Outcome::Success { value }))
+    Ok(check_reply(
+        peer,
+        "projection",
+        call,
+        Outcome::Success { value },
+    ))
 }
 fn native_read(call: &Call, v: &Value) -> bool {
     let raw = &v["result"];
@@ -230,19 +241,18 @@ pub(super) fn project(peer: i64, call: &Call, raw: &Value) -> Outcome {
     present(call, raw).unwrap_or_else(|e| e.report(peer, call.right.writes(), "projection"))
 }
 pub(super) fn received(call: &Call, outcome: Outcome) -> Outcome {
+    check_reply(call.comb_id.issuer, "peer_reply", call, outcome)
+}
+fn check_reply(peer: i64, phase: &'static str, call: &Call, outcome: Outcome) -> Outcome {
     let bytes =
         crate::runtime::api::encoded_len(&(u64::MAX, super::Answer::Knowledge(outcome.clone())));
     if bytes > super::MAX_REPLY {
-        return Failure::Oversized(bytes).report(
-            call.comb_id.issuer,
-            call.right.writes(),
-            "peer_reply",
-        );
+        return Failure::Oversized(bytes).report(peer, call.right.writes(), phase);
     }
     if let Outcome::Success { value } = &outcome
         && let Err(error) = validate(call, value)
     {
-        return error.report(call.comb_id.issuer, call.right.writes(), "peer_reply");
+        return error.report(peer, call.right.writes(), phase);
     }
     outcome
 }

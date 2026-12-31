@@ -41,6 +41,7 @@ const HANDSHAKE: Duration = Duration::from_secs(6);
 const CALLS: usize = 8;
 #[derive(Default)]
 struct Calls {
+    collection_errors: Arc<std::sync::Mutex<Attempts>>,
     last_sent: u64,
     last_received: u64,
     waiting: std::collections::BTreeMap<
@@ -74,8 +75,9 @@ impl Calls {
             return Err(denied());
         }
         self.last_received = id;
+        let errors = self.collection_errors.clone();
         self.answering
-            .spawn(async move { hub.answer(peer, query).await.map(|v| (id, v)) });
+            .spawn(async move { hub.answer(peer, query, &errors).await.map(|v| (id, v)) });
         Ok(())
     }
     fn ready(&mut self) -> Result<Option<(u64, mail::Answer)>> {
@@ -153,6 +155,10 @@ impl Outage {
         if counter.sample(phase, Some(error), std::time::Instant::now(), slot == 0) {
             let attempt = counter.count;
             drop(counter);
+            if matches!(phase, "roster_sent" | "roster_queued" | "roster_pending") {
+                tracing::info!(name:"federation.roster_relay",peer_slot=slot,phase=phase,attempt=attempt,decision="reconnect");
+                return;
+            }
             tracing::warn!(name:"federation.link_failed",peer_slot=slot, phase=phase, attempt=attempt,
                 code=error.code(),error=error as &(dyn std::error::Error+'static),decision="reconnect");
         }
@@ -284,41 +290,70 @@ impl Mesh {
         self.proof = Some(Proof { signed, authority });
         self
     }
-    async fn relay(&self, stream: &mut Stream, remote: &Hello) -> Result<()> {
+    async fn relay(
+        &self,
+        stream: &mut Stream,
+        remote: &Hello,
+        phase: &mut &'static str,
+    ) -> Result<()> {
+        *phase = "roster_rejected";
         let proof = self.proof.as_ref().ok_or_else(denied)?;
         let revision = remote
             .revision
             .parse::<i64>()
             .map_err(|e| denied().with_source(e))?;
         if revision < self.roster.revision {
-            return send(stream, &proof.signed).await;
+            *phase = "roster_transfer";
+            send(stream, &proof.signed).await?;
+            *phase = "roster_sent";
+            return Ok(());
         }
         if revision == self.roster.revision {
+            *phase = "roster_conflict";
             return Err(denied());
         }
+        *phase = "roster_transfer";
         let signed: Signed = receive(stream, MAX_FRAME).await?;
-        self.queue_roster(signed, revision, &remote.roster_hash)
+        *phase = "roster_rejected";
+        self.queue_roster(signed, revision, &remote.roster_hash, phase)
     }
-    pub(super) fn queue_roster(&self, signed: Signed, revision: i64, hash: &str) -> Result<()> {
+    pub(super) fn queue_roster(
+        &self,
+        signed: Signed,
+        revision: i64,
+        hash: &str,
+        phase: &mut &'static str,
+    ) -> Result<()> {
         use sha2::Digest as _;
         let proof = self.proof.as_ref().ok_or_else(denied)?;
         let updated = signed.verify(&proof.authority)?;
         super::enrollment::check_update(&self.roster, &updated)?;
         if updated.revision != revision
             || hash != format!("{:x}", sha2::Sha256::digest(encode(&updated)?))
-            || updated.member(self.me.slot)?.certificate != self.me.certificate
         {
+            return Err(denied());
+        }
+        let local = updated
+            .member(self.me.slot)
+            .inspect_err(|_| *phase = "local_retired")?;
+        if local.certificate != self.me.certificate {
+            *phase = "local_key_changed";
             return Err(denied());
         }
         // One valid successor suffices. If another peer is further ahead,
         // the next connection will continue from the newly persisted roster.
-        self.updates.send_if_modified(|pending| {
+        let queued = self.updates.send_if_modified(|pending| {
             if pending.is_some() {
                 return false;
             }
             *pending = Some(signed);
             true
         });
+        *phase = if queued {
+            "roster_queued"
+        } else {
+            "roster_pending"
+        };
         Ok(())
     }
     #[cfg(test)]
@@ -396,13 +431,16 @@ impl Mesh {
         }
         uuid::Uuid::parse_str(&remote.nonce).map_err(|e| denied().with_source(e))?;
         if remote.roster_hash != hello.roster_hash || remote.revision != hello.revision {
-            context.phase = "roster_mismatch";
-            self.relay(&mut stream, &remote).await?;
+            self.relay(&mut stream, &remote, &mut context.phase).await?;
             // Neither side admits application traffic until a fresh TLS
             // connection agrees on the new roster.
             return Err(denied());
         }
         Ok((stream, peer.slot))
+    }
+    pub(crate) fn log_installation(&self) {
+        let count = self.roster.members.iter().filter(|m| !m.retired).count();
+        tracing::info!(name:"federation.roster_installed",sequence=self.roster.revision,count=count);
     }
     fn bind(&self) -> Result<TcpListener> {
         let socket = std::net::TcpListener::bind(self.me.address).map_err(Error::state_io_from)?;

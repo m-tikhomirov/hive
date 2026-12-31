@@ -14,7 +14,7 @@ fn command(f: &Harness, binary: &str, root: &std::path::Path) -> std::process::C
         .arg(f.tmp.path().join("claude"));
     command
 }
-fn records(f: &Harness) -> Vec<Value> {
+pub(super) fn records(f: &Harness) -> Vec<Value> {
     let path = f.root.join("runtime/logs/hive-daemon.jsonl");
     assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
     let bytes = fs::read(path).unwrap();

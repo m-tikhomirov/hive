@@ -234,7 +234,7 @@ impl Shared {
         )
         .await?;
         if !call.right.writes() {
-            return projection::read(self, &call, outcome).await;
+            return projection::read(self, peer, &call, outcome).await;
         }
         if let Some(id) = call.operation {
             // A previous submission without a durable rejection could have
@@ -336,13 +336,22 @@ async fn invoke(
                     tracing::warn!(name:"federation.comb_connection_failed",peer_slot=peer,phase=phase, code=e.code.as_str(),error=&e as &(dyn std::error::Error+'static),decision="reject_call");
                     Outcome::Unavailable
                 }
-                Err(e) if !call.right.writes() => Outcome::ReadError {
-                    error: json!(mcp::tool_error(call.right.tool(), e)),
-                },
+                Err(e) if !call.right.writes() => read_refusal(peer, call.right, e),
                 Err(e) => service_refusal(peer, &e, previous_uncertainty),
             }
         }
     })
+}
+fn read_refusal(peer: i64, right: Right, e: comb_protocol::Error) -> Outcome {
+    // Client transport and decoding errors have a local source. Normal
+    // request outcomes (including incomplete graphs) arrive over the wire.
+    if std::error::Error::source(&e).is_some() || e.code == comb_protocol::ErrorCode::Forbidden {
+        tracing::warn!(name:"federation.comb_reply_failed",peer_slot=peer,phase="service_reply",
+            code=e.code.as_str(),error=&e as &(dyn std::error::Error+'static),decision="reject_result");
+    }
+    Outcome::ReadError {
+        error: json!(mcp::tool_error(right.tool(), e)),
+    }
 }
 fn service_refusal(peer: i64, e: &comb_protocol::Error, previous_uncertainty: bool) -> Outcome {
     use comb_protocol::ErrorCode as Code;

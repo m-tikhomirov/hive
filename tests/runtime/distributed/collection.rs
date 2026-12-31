@@ -322,6 +322,12 @@ fn restart_seals_the_original_token_and_never_starts_a_missing_slot() {
     until(&b, "select count(*) from dh_sources where closed=1", 1);
     until(&a, "select count(*) from dh_collect", 0);
     a.shutdown();
+    let events = crate::logging::records(&a);
+    for event in ["recovery.remote_not_started", "recovery.remote_unconfirmed"] {
+        let recovered: Vec<_> = events.iter().filter(|e| e["event"] == event).collect();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0]["count"], 1);
+    }
     // Repeat the close after losing the first acknowledgement.
     db(&a)
         .execute(
@@ -735,5 +741,48 @@ fn later_interruption_does_not_end_a_reusable_delegation() {
             "select count(*) from join_members where outcome='completed'"
         ),
         1
+    );
+}
+
+#[test]
+fn failed_release_is_observable_and_recovers_without_a_second_delivery() {
+    let (mut a, mut b) = pair();
+    let target = peer_agent(&mut b);
+    a.start();
+    b.start();
+    see(&a, "beta", &target);
+    db(&b).execute_batch("CREATE TRIGGER fail_release BEFORE UPDATE OF closed ON dh_sources BEGIN SELECT RAISE(ABORT,'private-fault-text'); END;").unwrap();
+    let accepted = a.ok(json!({"op":"batch","join":{},"operations":[
+        {"op":"send","target":target,"body":"reply:done","request_id":"retry-close"}]}));
+    let result = wait_join(&a, &accepted);
+    assert_eq!(result["members"][0]["outcome"], "completed");
+    let log =
+        |f: &Harness| fs::read_to_string(f.root.join("runtime/logs/hive-daemon.jsonl")).unwrap();
+    let wait = |event: &str| {
+        support::wait::wait_until(
+            support::wait::TEST_TIMEOUT,
+            support::wait::POLL_INTERVAL,
+            "collection diagnostic",
+            || log(&a).contains(event).then_some(()),
+        );
+    };
+    wait("federation.collection_retry");
+    db(&b).execute_batch("DROP TRIGGER fail_release").unwrap();
+    until(&a, "select count(*) from dh_collect", 0);
+    wait("federation.collection_restored");
+    assert_eq!(
+        count(&b, "select count(*) from dh_sources where closed=1"),
+        1
+    );
+    b.shutdown();
+    assert!(!log(&b).contains("private-fault-text"));
+    let events = crate::logging::records(&b);
+    assert!(
+        events
+            .iter()
+            .any(|e| e["event"] == "federation.lookup_failed"
+                && e["phase"] == "release"
+                && e["decision"] == "read_failed"
+                && e["attempt"] == 1)
     );
 }

@@ -205,7 +205,10 @@ fn roster_relay_rejects_forgery_and_recovers_after_anchor_publication() {
     let revision = old.verify(&net.key).unwrap().revision;
     let path = net.dir.path().join("key1/enrollment.json");
     let before = std::fs::read(&path).unwrap();
-    assert!(mesh.queue_roster(old, revision, "different").is_err());
+    assert!(
+        mesh.queue_roster(old, revision, "different", &mut "roster_rejected")
+            .is_err()
+    );
     let successor = net.roster.with_extension("retired");
     run(
         &net.roots[0],
@@ -228,15 +231,23 @@ fn roster_relay_rejects_forgery_and_recovers_after_anchor_publication() {
     let hash = format!("{:x}", Sha256::digest(encode(&updated).unwrap()));
     let mut bad = signed.clone();
     bad.signature = B64.encode([0; 64]);
-    assert!(mesh.queue_roster(bad, updated.revision, &hash).is_err());
+    let mut phase = "roster_rejected";
     assert!(
-        mesh.queue_roster(signed.clone(), updated.revision + 1, &hash)
+        mesh.queue_roster(bad, updated.revision, &hash, &mut phase)
             .is_err()
     );
     assert!(
-        mesh.queue_roster(signed.clone(), updated.revision, "bad")
+        mesh.queue_roster(signed.clone(), updated.revision + 1, &hash, &mut phase)
             .is_err()
     );
+    assert!(
+        mesh.queue_roster(signed.clone(), updated.revision, "bad", &mut phase)
+            .is_err()
+    );
+    assert_eq!(phase, "roster_rejected");
+    mesh.queue_roster(signed.clone(), updated.revision, &hash, &mut phase)
+        .unwrap();
+    assert_eq!(phase, "roster_queued");
     assert_eq!(std::fs::read(path).unwrap(), before);
     let current = |db: &rusqlite::Connection| {
         db.query_row("SELECT revision FROM dh_node", [], |r| r.get::<_, i64>(0))

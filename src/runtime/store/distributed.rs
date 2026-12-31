@@ -17,20 +17,26 @@ impl Shared {
         &self,
         signed: crate::federation::Signed,
     ) -> Result<std::sync::Arc<crate::federation::Mesh>> {
-        self.with(move |core| {
-            let mesh = core.atomic(|core| {
-                let store = core.store();
-                store
-                    .installation
-                    .as_ref()
-                    .ok_or_else(crate::federation::invalid)?
-                    .install_update(&store.connection, signed)
-            })?;
-            directory::Inventory::publish(core.store().distributed(), &core.config().distributed)?;
-            core.retirement_notices()?;
-            Ok(mesh)
-        })
-        .await
+        let installed = self
+            .with(move |core| {
+                let mesh = core.atomic(|core| {
+                    let store = core.store();
+                    store
+                        .installation
+                        .as_ref()
+                        .ok_or_else(crate::federation::invalid)?
+                        .install_update(&store.connection, signed)
+                })?;
+                directory::Inventory::publish(
+                    core.store().distributed(),
+                    &core.config().distributed,
+                )?;
+                core.retirement_notices()?;
+                Ok(mesh)
+            })
+            .await?;
+        installed.log_installation();
+        Ok(installed)
     }
     pub(crate) async fn accept_inventory(
         &self,

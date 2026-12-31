@@ -16,7 +16,6 @@ mod source;
 pub(super) use slots::BatchSlot;
 
 enum Overflow {
-    Retry,
     Lost,
     Text(String),
 }
@@ -86,21 +85,52 @@ impl Scope<'_> {
     }
 }
 
+fn collection_error(reply: Option<Answer>) -> crate::error::Error {
+    use crate::error::Error;
+    match reply {
+        Some(Answer::ReadFailed) => Error::remote_read_failed(
+            "The owner could not read the requested data. Check the owner daemon logs.",
+        ),
+        None | Some(Answer::Unavailable) => {
+            Error::daemon_unavailable("The remote owner is unavailable.")
+        }
+        _ => denied(),
+    }
+}
+
 impl Shared {
     // One pump per authenticated link. Requests use the same bounded RPC
     // slots as interactive reads. Dropping the link leaves durable work.
     pub(crate) async fn collect_from(&self, peer: i64) -> std::convert::Infallible {
         let mut after = String::new();
+        let mut attempts = crate::federation::Attempts::default();
+        let mut failed = false;
         loop {
             tokio::time::sleep(Duration::from_millis(300)).await;
-            if let Err(error) = self.collect_page(peer, &mut after).await {
-                tracing::warn!(name:"federation.collection_retry",peer_slot=peer,phase="collect",
-                    code=error.code(),error=&error as &(dyn std::error::Error+'static),decision="retry");
+            let mut phase = "scan";
+            if let Err(error) = self.collect_page(peer, &mut after, &mut phase).await {
+                failed = true;
+                if attempts.report(phase, Some(&error)) {
+                    tracing::warn!(name:"federation.collection_retry",peer_slot=peer,phase=phase,attempt=attempts.count,
+                        code=error.code(),error=&error as &(dyn std::error::Error+'static),decision="retry");
+                }
                 tokio::time::sleep(Duration::from_secs(2)).await;
+            } else if after.is_empty() {
+                // Reset only after a whole sweep without an error.
+                if !failed && attempts.count != 0 {
+                    tracing::info!(name:"federation.collection_restored",peer_slot=peer,count=attempts.count);
+                    attempts = crate::federation::Attempts::default();
+                }
+                failed = false;
             }
         }
     }
-    async fn collect_page(&self, peer: i64, after: &mut String) -> Result<()> {
+    async fn collect_page(
+        &self,
+        peer: i64,
+        after: &mut String,
+        phase: &mut &'static str,
+    ) -> Result<()> {
         let cursor = after.clone();
         let jobs = self
             .peer_reader()?
@@ -113,9 +143,18 @@ impl Shared {
         for work in jobs {
             *after = work.key.to_string();
             match work.phase.as_str() {
-                "close" => self.release_collection(work).await?,
-                "seal" => self.recover_operation(peer, work.key).await?,
-                "collect" => self.collect_member(work).await?,
+                "close" => {
+                    *phase = "release";
+                    self.release_collection(work).await?;
+                }
+                "seal" => {
+                    *phase = "seal";
+                    self.recover_operation(peer, work.key).await?;
+                }
+                "collect" => {
+                    *phase = "collect";
+                    self.collect_member(work, phase).await?;
+                }
                 _ => return Err(invalid()),
             }
         }
@@ -123,40 +162,49 @@ impl Shared {
     }
 
     async fn release_collection(&self, work: Work) -> Result<()> {
-        if matches!(self.probe(work.peer,Lookup::Release{key:work.key.clone()}).await,
-             Some(Answer::Released{key}) if key==work.key)
-        {
-            self.with(move |core| {
-                core.store()
-                    .distributed()
-                    .execute(
-                        "DELETE FROM dh_collect WHERE key=?1 AND phase='close'",
-                        [work.key.to_string()],
-                    )
-                    .runtime()?;
-                Ok(())
-            })
-            .await?;
+        let reply = self
+            .probe(
+                work.peer,
+                Lookup::Release {
+                    key: work.key.clone(),
+                },
+            )
+            .await;
+        if !matches!(&reply,Some(Answer::Released{key}) if *key==work.key) {
+            return Err(collection_error(reply));
         }
-        Ok(())
+        self.with(move |core| {
+            core.store()
+                .distributed()
+                .execute(
+                    "DELETE FROM dh_collect WHERE key=?1 AND phase='close'",
+                    [work.key.to_string()],
+                )
+                .runtime()?;
+            Ok(())
+        })
+        .await
     }
 
-    async fn collect_member(&self, work: Work) -> Result<()> {
-        let Some(Answer::Collection {
-            key,
-            member: Some(mut member),
-        }) = self
+    async fn collect_member(&self, work: Work, phase: &mut &'static str) -> Result<()> {
+        let reply = self
             .probe(
                 work.peer,
                 Lookup::Collection {
                     key: work.key.clone(),
                 },
             )
-            .await
-        else {
-            return Ok(());
+            .await;
+        let mut member = match reply {
+            // A queued letter may not have reached the owner yet.
+            Some(Answer::Unavailable) => return Ok(()),
+            Some(Answer::Collection { key, member }) if key == work.key => {
+                let Some(member) = member else { return Ok(()) };
+                member
+            }
+            other => return Err(collection_error(other)),
         };
-        if key != work.key || member.outcome == JoinOutcome::Pending {
+        if member.outcome == JoinOutcome::Pending {
             return Err(denied());
         }
         for (completed, entry) in [
@@ -166,8 +214,10 @@ impl Shared {
             if let Some(output) = entry
                 && output.read_target.is_some()
             {
-                let text = match self.copy_overflow(&work, completed, &output.text).await? {
-                    Overflow::Retry => return Ok(()),
+                *phase = "overflow";
+                let copied = self.copy_overflow(&work, completed, &output.text).await?;
+                *phase = "collect";
+                let text = match copied {
                     Overflow::Lost => {
                         // Preserve what the worker could prove, without advertising
                         // a broken owner path or presenting a preview as complete.
@@ -213,7 +263,7 @@ impl Shared {
             {
                 Some(Answer::Output(page)) => page,
                 Some(Answer::ArtifactUnavailable) => return Ok(Overflow::Lost),
-                _ => return Ok(Overflow::Retry),
+                other => return Err(collection_error(other)),
             };
             if page.offset != offset
                 || page.next_offset <= offset

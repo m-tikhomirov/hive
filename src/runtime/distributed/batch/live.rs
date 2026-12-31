@@ -106,15 +106,27 @@ impl Shared {
     ) -> Result<()> {
         let Reservation { slot, peer, intent } = reservation;
         if let Err(e) = slot.clone().issue(self, caller, op, (peer, intent)).await {
-            tracing::info!(name:"federation.batch_decision",peer_slot=peer,code=e.code(),decision="check_receipt");
             // Once there is a token only the owner's decision (or retirement)
             // can settle this slot. The collection pump reconciles lost replies.
-            self.with(move|core|core.atomic(|core|{
+            let refusal = if e.code()=="daemon_unavailable" {
+                json!({"error":{"code":"not_started","message":"The peer was unavailable before dispatch."}})
+            } else {json!({"error":e})}.to_string();
+            let saved = self.with(move|core|core.atomic(|core|{
                 core.store().distributed().execute("UPDATE dh_slots SET result=?4,intent=NULL
                     WHERE sender=?1 AND batch=?2 AND position=?3 AND operation IS NULL AND result IS NULL",
-                    params![slot.sender,slot.batch,slot.position,if e.code()=="daemon_unavailable"{json!({"error":{"code":"not_started","message":"The peer was unavailable before dispatch."}})}else{json!({"error":e})}.to_string()]).runtime()?;
-                Ok(())
-            })).await?;
+                    params![slot.sender,slot.batch,slot.position,refusal]).runtime()
+            })).await;
+            let decision = match saved {
+                Ok(1) => "not_issued",
+                Ok(_) => "check_receipt",
+                Err(_) => "save_failed",
+            };
+            if super::infrastructure(&e) || saved.is_err() {
+                tracing::warn!(name:"federation.batch_issue_failed",peer_slot=peer,code=e.code(),error=&e as &(dyn std::error::Error+'static),decision=decision);
+            } else {
+                tracing::info!(name:"federation.batch_decision",peer_slot=peer,code=e.code(),decision=decision);
+            }
+            saved?;
         }
         Ok(())
     }

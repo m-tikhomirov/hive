@@ -160,6 +160,14 @@ fn signed_roster_reaches_a_running_peer_and_a_returning_member() {
     c.start();
     converged(&c);
     b.shutdown();
+    let events = crate::logging::records(&b);
+    let installed: Vec<_> = events
+        .iter()
+        .filter(|e| e["event"] == "federation.roster_installed")
+        .collect();
+    assert_eq!(installed.len(), 1);
+    assert_eq!(installed[0]["count"], 3);
+    assert!(installed[0]["sequence"].as_i64().unwrap() > 1);
     assert_eq!(ctl(&b, &["nodes"])["nodes"][0]["alias"], "renamed");
     c.shutdown();
     a.shutdown();

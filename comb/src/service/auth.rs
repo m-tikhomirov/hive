@@ -416,6 +416,7 @@ pub fn set_reviewers(
         return Err(Error::forbidden());
     };
     let changed = *reviewer_roles != roles;
+    let count = roles.len();
     *reviewer_roles = roles;
     let result = Listing {
         id: record.id.clone(),
@@ -423,6 +424,7 @@ pub fn set_reviewers(
     };
     if changed {
         registry.persist(records)?;
+        tracing::info!(name: "comb.credential_reviewers_updated", credential_id=result.id.as_str(), count=count, success=true);
     }
     Ok(result)
 }

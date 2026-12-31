@@ -34,13 +34,20 @@ impl Core {
         if self.store().installation.is_none() {
             return Ok(());
         }
-        self.atomic(|core|{
+        let (not_started, unconfirmed) = self.atomic(|core|{
             let db=core.store().distributed();
-            db.execute("UPDATE dh_slots SET intent=NULL,result=json_object('error',json_object('code','not_started'))
+            let skipped=db.execute("UPDATE dh_slots SET intent=NULL,result=json_object('error',json_object('code','not_started'))
                 WHERE operation IS NULL AND result IS NULL",[]).runtime()?;
-            db.execute("UPDATE dh_operations SET recovering=1 WHERE response IS NULL AND recovery IS NOT NULL",[]).runtime()?;
-            Ok(())
-        })
+            let pending=db.execute("UPDATE dh_operations SET recovering=1 WHERE response IS NULL AND recovery IS NOT NULL",[]).runtime()?;
+            Ok((skipped,pending))
+        })?;
+        if not_started != 0 {
+            tracing::info!(name:"recovery.remote_not_started", count=not_started);
+        }
+        if unconfirmed != 0 {
+            tracing::info!(name:"recovery.remote_unconfirmed", count=unconfirmed);
+        }
+        Ok(())
     }
 }
 impl Scope<'_> {

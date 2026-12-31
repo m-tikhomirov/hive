@@ -13,14 +13,17 @@ impl Attempts {
     pub fn report(&mut self, phase: &'static str, error: Option<&Error>) -> bool {
         self.sample(phase, error, Instant::now(), false)
     }
+    pub(crate) fn report_after_quiet(&mut self, phase: &'static str, error: &Error) -> bool {
+        self.sample(phase, Some(error), Instant::now(), true)
+    }
     pub(super) fn sample(
         &mut self,
         phase: &'static str,
         error: Option<&Error>,
         now: Instant,
-        anonymous: bool,
+        reset_after_quiet: bool,
     ) -> bool {
-        if anonymous
+        if reset_after_quiet
             && self
                 .last_failure
                 .is_some_and(|t| now.saturating_duration_since(t) >= Duration::from_secs(60))
@@ -65,5 +68,23 @@ fn transitions_are_visible_without_unbounded_alternating_warnings() {
         assert!(!counter.sample("connect", None, now, true));
     }
     assert!(counter.sample("connect", None, now + Duration::from_secs(60), true));
+    assert_eq!(counter.count, 1);
+}
+
+#[test]
+fn repeated_collection_outages_start_fresh_after_a_quiet_minute() {
+    let now = Instant::now();
+    let mut counter = Attempts::default();
+    let error = super::invalid();
+    for _ in 0..1100 {
+        counter.sample("collect", Some(&error), now, true);
+    }
+    assert!(!counter.sample("collect", Some(&error), now + Duration::from_secs(59), true));
+    assert!(counter.sample(
+        "collect",
+        Some(&error),
+        now + Duration::from_secs(119),
+        true
+    ));
     assert_eq!(counter.count, 1);
 }

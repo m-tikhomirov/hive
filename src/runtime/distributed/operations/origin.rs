@@ -697,10 +697,11 @@ impl Shared {
             .finish_operation(peer, token, intent, &args.request)
             .await;
         if result.is_err() {
-            self.with(move|core|{
+            let marked = self.with(move|core|{
                 core.store().distributed().execute("UPDATE dh_operations SET recovering=1 WHERE id=?1 AND recovery IS NOT NULL AND response IS NULL",[key]).runtime()?;
                 Ok(())
-            }).await?;
+            }).await;
+            return crate::observability::settle(result, marked, "operation_recovery_mark");
         }
         result
     }
