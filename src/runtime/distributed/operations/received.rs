@@ -14,6 +14,7 @@ pub(super) fn answer(op: &Operation, answer: Option<Answer>) -> Result<Reply> {
     }
     match answer {
         Some(Answer::Operation(reply)) => match (&*reply, op) {
+            (Reply::SelectorRefused { selector }, _) => Err(selector.for_operation(op)),
             (Reply::View { value }, _) => {
                 check(op, value)?;
                 Ok(*reply)

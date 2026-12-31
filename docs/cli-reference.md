@@ -822,7 +822,8 @@ hivectl output dh1.0723bf3207f7441582cdbb7dcf848cd4.3.f.9 --offset 0 --limit 655
   during compaction. The external tools `hive_call`, `hive_wait_message` and
   `hive_output` use the same checks.
 
-Use `--delay-seconds` for a scheduled next-turn message. The destination
+Use `--delay 10m` for a scheduled next-turn message (`delay_seconds: 600` in
+`hive_send`). The destination
 can deliver it while the origin sleeps once it has acknowledged the timer.
 Use `--mode steer` or `--mode redirect` with a live peer. Each targets the
 current execution and turn. An expired steer never moves to a later turn.

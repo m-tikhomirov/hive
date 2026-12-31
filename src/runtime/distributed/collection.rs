@@ -212,10 +212,12 @@ impl Shared {
             (true, &mut member.task_completed),
         ] {
             if let Some(output) = entry
-                && output.read_target.is_some()
+                && let Some(target) = &output.read_target
             {
                 *phase = "overflow";
-                let copied = self.copy_overflow(&work, completed, &output.text).await?;
+                let copied = self
+                    .copy_overflow(&work, completed, &output.text, target)
+                    .await?;
                 *phase = "collect";
                 let text = match copied {
                     Overflow::Lost => {
@@ -241,11 +243,13 @@ impl Shared {
         })
         .await
     }
-    async fn copy_overflow(&self, work: &Work, completed: bool, preview: &str) -> Result<Overflow> {
-        #[derive(serde::Deserialize)]
-        struct Text {
-            text: String,
-        }
+    async fn copy_overflow(
+        &self,
+        work: &Work,
+        completed: bool,
+        preview: &str,
+        target: &str,
+    ) -> Result<Overflow> {
         let mut encoded = String::new();
         let mut offset = 0;
         let mut binding = None;
@@ -265,6 +269,10 @@ impl Shared {
                 Some(Answer::ArtifactUnavailable) => return Ok(Overflow::Lost),
                 other => return Err(collection_error(other)),
             };
+            if !matches_artifact(&work.key, work.peer, target, &page.artifact_id) {
+                tracing::warn!(name:"federation.invalid_result",phase="binding",peer_slot=work.peer,decision="partial");
+                return Ok(Overflow::Lost);
+            }
             if page.offset != offset
                 || page.next_offset <= offset
                 || page.text.len() > 65536
@@ -286,7 +294,7 @@ impl Shared {
             }
             offset = page.next_offset;
         }
-        let value = match serde_json::from_str::<Text>(&encoded) {
+        let value = match hive_input::decode::from_slice::<Text>(encoded.as_bytes()) {
             Ok(v) if v.text.starts_with(preview) => v,
             Ok(_) => {
                 tracing::warn!(name:"federation.invalid_result",phase="preview",peer_slot=work.peer,decision="partial");
@@ -299,5 +307,39 @@ impl Shared {
             }
         };
         Ok(Overflow::Text(value.text))
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Text {
+    text: String,
+}
+fn matches_artifact(key: &Id, peer: i64, target: &str, artifact: &str) -> bool {
+    target.strip_prefix("artifact:") == Some(artifact)
+        && artifact.parse::<Id>().is_ok_and(|id| {
+            id.kind == Kind::Artifact && id.issuer == peer && id.federation == key.federation
+        })
+}
+
+#[test]
+fn overflow_requires_the_announced_file_and_named_text() {
+    let key: Id = format!("dh1.{}.1.o.1", "a".repeat(32)).parse().unwrap();
+    let file = format!("dh1.{}.2.f.1", key.federation);
+    let target = format!("artifact:{file}");
+    assert!(matches_artifact(&key, 2, &target, &file));
+    assert!(!matches_artifact(
+        &key,
+        2,
+        &target,
+        &file.replace(".f.1", ".f.2")
+    ));
+    assert!(!matches_artifact(&key, 1, &target, &file));
+    for raw in [
+        r#"["text"]"#,
+        r#"{"text":"ok","extra":0}"#,
+        r#"{"text":"a","text":"b"}"#,
+    ] {
+        assert!(hive_input::decode::from_slice::<Text>(raw.as_bytes()).is_err());
     }
 }

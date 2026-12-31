@@ -668,7 +668,7 @@ fn operator_project_worker_lifecycle_is_owner_bound_and_idempotent() {
     let request =
         json!({"op":"spawn","role":"reviewer","node":"beta","project":"api","body":"reply:from-b"});
     a.ok(json!({"op":"read","target":other}));
-    master.expect_err(json!({"op":"spawn","role":"reviewer","node":"beta","project":"api","sandbox":"full-access","body":"bad"}),"invalid_request");
+    master.expect_err(json!({"op":"spawn","role":"reviewer","node":"beta","project":"api","sandbox":"full-access","body":"bad"}),"invalid_value");
     let failed = support::command(cli_binary())
         .arg("--state-dir")
         .arg(&master.root)
@@ -684,7 +684,11 @@ fn operator_project_worker_lifecycle_is_owner_bound_and_idempotent() {
         ])
         .output()
         .unwrap();
-    assert!(!failed.status.success());
+    assert_eq!(failed.status.code(), Some(2));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&failed.stdout).unwrap()["error"]["field"],
+        "--project"
+    );
     let error = String::from_utf8(failed.stderr).unwrap();
     let key = error
         .split_once("--request-id ")

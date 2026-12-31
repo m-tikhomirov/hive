@@ -321,7 +321,7 @@ impl Shared {
                 result = Outcome::Uncertain;
             }
         }
-        result.hosted(key, operation)
+        result.hosted(right, key, operation)
     }
 }
 impl Scope<'_> {
@@ -413,11 +413,53 @@ fn decode_error(error: Value) -> Option<comb_protocol::Error> {
         })
         .ok()
 }
-fn write_refusal(error: Value, key: Option<String>, operation: Option<String>) -> comb::Error {
+fn mesh_input(right: Right, input: &hive_input::InputError) -> Option<hive_input::InputError> {
+    use comb_protocol::service::input::mutation::Write;
+    let kind = Write::named(right.tool().strip_prefix("comb_")?)?;
+    if !std::iter::once("")
+        .chain(kind.fields().iter().copied())
+        .any(|field| kind.pointer(field, true) == input.field())
+    {
+        return None;
+    }
+    let mut sample = kind.sample();
+    crate::runtime::tool_registry::mesh_sample(&mut sample, true);
+    hive_input::InputError::new(
+        input.code(),
+        format!(
+            "{} Use a fresh request_id if you change the input.",
+            input.message()
+        ),
+        input.field(),
+        input.expected(),
+        vec![format!("{} {sample}", right.tool())],
+    )
+    .inspect_err(|cause| crate::observability::observation_failed("comb_input_metadata", cause))
+    .ok()
+}
+fn write_refusal(
+    error: Value,
+    right: Right,
+    key: Option<String>,
+    operation: Option<String>,
+) -> comb::Error {
     let Some(native) = decode_error(error) else {
         return uncertain(key, operation);
     };
     if native.file_committed || operation.is_none() {
+        return uncertain(key, operation);
+    }
+    if let Some(input) = native.input() {
+        if let Some(mapped) = mesh_input(right, input)
+            && let Some(operation_id) = operation.clone()
+        {
+            let mut error = comb_protocol::Error::from(mapped);
+            error.request_id = key;
+            return comb::Error::Remote {
+                error: Box::new(error),
+                operation_id,
+            };
+        }
         return uncertain(key, operation);
     }
     comb::Error::new(
@@ -430,7 +472,12 @@ fn write_refusal(error: Value, key: Option<String>, operation: Option<String>) -
     .remote(key, operation, false)
 }
 impl Outcome {
-    fn hosted(self, key: Option<String>, operation: Option<String>) -> comb::Result<Value> {
+    fn hosted(
+        self,
+        right: Right,
+        key: Option<String>,
+        operation: Option<String>,
+    ) -> comb::Result<Value> {
         let (code, message, uncertain) = match self {
             Self::Success { mut value } => {
                 if !value.is_object() {
@@ -452,7 +499,7 @@ impl Outcome {
                     comb::Error::from,
                 ));
             }
-            Self::WriteError { error } => return Err(write_refusal(error, key, operation)),
+            Self::WriteError { error } => return Err(write_refusal(error, right, key, operation)),
             Self::ReviewerRequired => (
                 "forbidden",
                 "The Comb owner must grant your role review access on this bridge.",

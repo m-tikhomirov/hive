@@ -171,7 +171,7 @@ pub(crate) struct BatchOperation {
 impl BatchItem {
     // Inspect only destination selectors here. Batch items are validated
     // sequentially by the daemon after protocol negotiation.
-    pub(in crate::runtime) fn remote_candidate(&self, local: Option<i64>) -> bool {
+    pub(crate) fn remote_candidate(&self, local: Option<i64>) -> bool {
         self.requires_v3()
             || self.0["target"]
                 .as_str()

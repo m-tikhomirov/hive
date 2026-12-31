@@ -183,9 +183,23 @@ pub(crate) enum Decision {
         message_id: Option<Id>,
     },
 }
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Selector {
+    Project,
+    Role,
+    Sandbox,
+    DefaultSandbox,
+    UnknownAgent,
+    PurgedAgent,
+    Unsupported,
+}
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "state", rename_all = "snake_case")]
 pub(crate) enum Reply {
+    SelectorRefused {
+        selector: Selector,
+    },
     ClosedApproval,
     LiveRefusal {
         reason: Refusal,

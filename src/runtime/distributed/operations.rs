@@ -7,7 +7,8 @@ use crate::{
     federation::{
         mail::{Answer, Lookup},
         operations::{
-            Change, Collection, Decision, Intent, Operation, Permission, Refusal, Reply, Token,
+            Change, Collection, Decision, Intent, Operation, Permission, Refusal, Reply, Selector,
+            Token,
         },
     },
     runtime::{
@@ -89,6 +90,9 @@ impl Shared {
                 Ok(Answer::Operation(Box::new(Reply::ClosedApproval)))
             }
             Ok(Err(error)) => Ok(match error.code() {
+                _ if let Some(selector) = Selector::agent(&error) => {
+                    Answer::Operation(Box::new(Reply::SelectorRefused { selector }))
+                }
                 "invalid_request" | "unknown_approval" | "unknown_agent" | "unknown_artifact"
                 | "agent_purged" => Answer::Denied,
                 "invalid_artifact_offset" => Answer::InvalidOffset,
@@ -183,7 +187,7 @@ impl Scope<'_> {
         }
         let agent = q.agent(&self.local(&id.to_string(), "a")?)?;
         if agent.tool_catalog.number() < 3 {
-            return Err(denied());
+            return Err(Refusal::Unsupported.error());
         }
         Ok(agent)
     }
@@ -288,5 +292,68 @@ impl Refusal {
                 "The owner could not complete this operation. This request ID is closed. Use a new ID for a new attempt.",
             ),
         }
+    }
+}
+
+impl Selector {
+    fn agent(error: &Error) -> Option<Self> {
+        match error.code() {
+            "unknown_agent" => Some(Self::UnknownAgent),
+            "agent_purged" => Some(Self::PurgedAgent),
+            "unsupported_operation" => Some(Self::Unsupported),
+            _ => None,
+        }
+    }
+    fn error(self) -> Error {
+        use hive_input::Code;
+        match self {
+            Self::Project => Op::Spawn.error(
+                Code::InvalidValue,
+                "/project",
+                "a project listed on the selected node by hivectl nodes",
+            ),
+            Self::Role => Op::Spawn.error(
+                Code::InvalidValue,
+                "/role",
+                "a role listed for that project by hivectl nodes",
+            ),
+            Self::Sandbox => Op::Spawn.error(
+                Code::InvalidValue,
+                "/sandbox",
+                "a sandbox no wider than the remote project and caller allow",
+            ),
+            Self::DefaultSandbox => Error::config_invalid(
+                "The remote role default exceeds the sandbox ceiling. Set a narrower sandbox or change the owner configuration.",
+            ),
+            Self::UnknownAgent => Error::unknown_agent("No agent has this ID."),
+            Self::PurgedAgent => Error::agent_purged("This agent was permanently purged."),
+            Self::Unsupported => Refusal::Unsupported.error(),
+        }
+    }
+    fn for_operation(self, op: &Operation) -> Error {
+        use Selector::{
+            DefaultSandbox, Project, PurgedAgent, Role, Sandbox, UnknownAgent, Unsupported,
+        };
+        let applies = match op {
+            Operation::Prepare { intent, .. } => match &intent.change {
+                Change::Spawn { sandbox, .. } => {
+                    matches!(self, Project | Role)
+                        || (sandbox.is_some() && matches!(self, Sandbox))
+                        || (sandbox.is_none() && matches!(self, DefaultSandbox))
+                }
+                Change::Control { .. } | Change::Live { .. } => {
+                    matches!(self, UnknownAgent | PurgedAgent | Unsupported)
+                }
+                Change::Respond { .. } => false,
+            },
+            Operation::Status { .. }
+            | Operation::History { .. }
+            | Operation::Attach { .. }
+            | Operation::Approvals { .. } => {
+                matches!(self, UnknownAgent | PurgedAgent | Unsupported)
+            }
+            _ => false,
+        };
+        if applies { self.error() } else { denied() }
     }
 }

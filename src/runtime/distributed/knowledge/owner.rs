@@ -337,6 +337,9 @@ async fn invoke(
                     Outcome::Unavailable
                 }
                 Err(e) if !call.right.writes() => read_refusal(peer, call.right, e),
+                Err(e) if e.input().is_some() => Outcome::WriteError {
+                    error: json!(mcp::tool_error(call.right.tool(), e)),
+                },
                 Err(e) => service_refusal(peer, &e, previous_uncertainty),
             }
         }

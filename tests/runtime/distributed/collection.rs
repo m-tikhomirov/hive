@@ -100,6 +100,10 @@ fn live_batch_is_explicit_and_keeps_ordered_partial_failure() {
         accepted["results"][2]["error"]["code"].is_string(),
         "{accepted}"
     );
+    assert_eq!(
+        accepted["results"][2]["error"]["field"], "/project",
+        "{accepted}"
+    );
     for i in 0..2 {
         assert!(accepted["results"][i]["agent_id"].is_string(), "{accepted}");
         assert_eq!(
@@ -784,5 +788,79 @@ fn failed_release_is_observable_and_recovers_without_a_second_delivery() {
                 && e["phase"] == "release"
                 && e["decision"] == "read_failed"
                 && e["attempt"] == 1)
+    );
+}
+
+#[test]
+fn standalone_partial_results_and_close_use_the_origin_join() {
+    let mut a = Harness::new();
+    a.start();
+    let local = a.spawn("reply:ready");
+    a.settled(&local);
+    let args = json!({"op":"batch","per_operation":true,"join":{},"operations":[
+        {"op":"send","target":local,"body":"hold","request_id":"good"},
+        {"op":"send","target":local,"body":null,"request_id":"bad"},
+        {"op":"spawn","node":"beta","project":"api","role":"reviewer","body":"work","request_id":"remote"}]});
+    let mut remote = args["operations"][2].clone();
+    let mut atomic = json!({"op":"batch","operations":[remote]});
+    a.expect_err(atomic.clone(), "unsupported_operation");
+    atomic["per_operation"] = json!(false);
+    a.expect_err(atomic, "unsupported_operation");
+    remote.as_object_mut().unwrap().remove("request_id");
+    a.expect_err(remote, "unsupported_operation");
+    let value = a.call_id("mixed", args.clone());
+    assert!(value["results"][0]["message_id"].is_string(), "{value}");
+    assert!(value["results"][1]["error"].is_object(), "{value}");
+    assert_eq!(
+        value["results"][2]["error"]["code"], "unsupported_operation",
+        "{value}"
+    );
+    assert_eq!(a.call_id("mixed", args), value);
+    let id = value["join"]["join_id"].as_str().unwrap();
+    ctl(&a, &["batch", "--close-join", id]);
+    assert_eq!(
+        ctl(&a, &["read", &format!("join:{id}")])["state"],
+        "cancelled"
+    );
+    a.ok(json!({"op":"batch","per_operation":false,"operations":[
+        {"op":"send","target":local,"body":"reply:ok","request_id":"another"}]}));
+    a.ok(json!({"op":"terminate","target":local}));
+}
+
+#[test]
+fn mesh_batch_rejects_bad_fields_before_opening_attachments() {
+    let (mut a, mut b) = pair();
+    let target = peer_agent(&mut b);
+    a.start();
+    let invalid = json!({"op":"batch","per_operation":true,"operations":[
+        {"op":"spawn","role":"reviewer","node":"bad alias","project":"api","body":"work",
+        "attachments":["/absent-private-canary"],"request_id":"bad-node"}]});
+    let result = a.call_id("bad-destination", invalid);
+    assert_eq!(result["results"][0]["error"]["field"], "/node", "{result}");
+    let bad = json!({"op":"send","target":target,"body":null,"attachments":["/absent-private-canary"],"request_id":"bad"});
+    let mut args = json!({"op":"batch","join":{},"operations":[bad]});
+    let result = a.call_id("bad-body", args.clone());
+    assert_eq!(result["error"]["field"], "/operations/0/body", "{result}");
+    assert!(!result.to_string().contains("private-canary"));
+    args["operations"][0]["mode"] = json!(42);
+    let result = a.call_id("bad-mode", args);
+    assert_eq!(result["error"]["field"], "/operations/0/mode", "{result}");
+    assert_eq!(count(&a, "select count(*) from dh_outbox"), 0);
+    let sender = a.spawn("reply:ready");
+    a.settled(&sender);
+    let result = hosted(
+        &a,
+        &sender,
+        "hive_batch",
+        json!({"join":{},"per_operation":true,"request_id":"self-batch",
+        "operations":[{"op":"send","target":sender,"body":"self","request_id":"myself"}]}),
+        false,
+    );
+    assert!(
+        result["error"]["field"]
+            .as_str()
+            .unwrap()
+            .ends_with("/operations/0/target"),
+        "{result}"
     );
 }

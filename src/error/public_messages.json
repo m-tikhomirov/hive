@@ -70,6 +70,7 @@
     "Completion is pending the turn boundary; a join started now would be cancelled."
   ],
   "config_invalid": [
+    "The remote role default exceeds the sandbox ceiling. Set a narrower sandbox or change the owner configuration.",
     "The distributed.projects directory exceeds 32 KiB. Reduce project names or role lists.",
     "Invalid configuration; use unique profile names and supported auth fields.",
     "HIVE_LOG must be off, error, warn, info, debug or trace.",
@@ -518,6 +519,8 @@
     "Requested reasoning effort is absent from the model catalog."
   ],
   "unsupported_operation": [
+    "This installation is not enrolled. Join a Distributed Hive network before requesting remote operations.",
+    "This node already exports 16 Combs. Retire one with hivectl federation retire-comb before registering another.",
     "The owner does not support this operation for this agent or build.",
     "This installation is not enrolled. Run hivectl federation join before managing membership.",
     "Live cursors are local. Use hivectl read AGENT_ID --follow or hivectl attach AGENT_ID for a remote agent.",

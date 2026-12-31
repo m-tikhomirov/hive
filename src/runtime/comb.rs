@@ -15,6 +15,11 @@ use std::{borrow::Cow, time::Duration};
 #[serde(untagged)]
 pub(super) enum Error {
     Comb(comb_protocol::Error),
+    Remote {
+        #[serde(flatten)]
+        error: Box<comb_protocol::Error>,
+        operation_id: String,
+    },
     Native(NativeError),
 }
 #[derive(Debug, Serialize)]
@@ -58,6 +63,7 @@ impl Error {
                 error.request_id = op.request_id().map(str::to_owned);
                 error.file_committed |= submitted && op.request_id().is_some();
             }
+            Self::Remote { .. } => {} // Already bound to the remote operation and key.
             Self::Comb(error) => {
                 error.request_id = op.request_id().map(str::to_owned);
                 error.file_committed |= submitted && op.request_id().is_some();

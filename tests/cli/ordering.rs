@@ -265,3 +265,55 @@ fn auth_groups_keeps_its_absolute_state_path_check_without_config() {
     assert_eq!(result.error.message, "State directory must be absolute.");
     assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn mesh_retry_keys_are_visible_before_contact_and_invalid_close_is_local() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("absent");
+    let bad = without_config(&root)
+        .args(["batch", "--close-join", "bad-private-name"])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&bad.stdout).unwrap();
+    assert_eq!(value["error"]["field"], "--close-join");
+    assert!(!value.to_string().contains("bad-private-name"));
+    assert!(!root.exists());
+    let target = "dh1.0123456789abcdef0123456789abcdef.2.a.42";
+    let input = dir.path().join("work.json");
+    std::fs::write(
+        &input,
+        json!([{"op":"send","target":target,"body":"hi","request_id":"inner"}]).to_string(),
+    )
+    .unwrap();
+    for args in [
+        vec![
+            "batch",
+            "--per-operation",
+            "--operations-file",
+            input.to_str().unwrap(),
+        ],
+        vec!["send", target, "--body", "hi", "--mode", "redirect"],
+        vec!["send", target, "--body", "hi", "--mode", "steer"],
+    ] {
+        let out = without_config(&root).args(&args).output().unwrap();
+        assert!(!out.status.success());
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(stderr.matches("--request-id ").count(), 1, "{stderr}");
+        let key = stderr
+            .split_once("--request-id ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap();
+        assert!(uuid::Uuid::parse_str(key).is_ok());
+        let repeated = without_config(&root)
+            .args(&args)
+            .args(["--request-id", key])
+            .output()
+            .unwrap();
+        assert!(!repeated.status.success());
+        assert!(!String::from_utf8(repeated.stderr).unwrap().contains(key));
+    }
+}

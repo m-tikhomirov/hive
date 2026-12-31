@@ -198,7 +198,12 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
         json!({"comb_id":id,"slug":slug,"summary":"No hash.","source":"commit:bad","text":"Bad summary.","request_id":"missing-hash"}),
         false,
     );
-    assert_eq!(invalid["error"]["code"], "invalid_request", "{invalid}");
+    let error = &invalid["error"];
+    assert_eq!(error["code"], "missing_argument", "{invalid}");
+    assert_eq!(error["field"], "/arguments/expected_hash");
+    assert_eq!(error["request_id"], "missing-hash");
+    assert!(error["operation_id"].is_string());
+    assert_eq!(error["file_committed"], false);
     remote_tool(
         &a,
         &agent,
@@ -215,6 +220,19 @@ fn remote_writes_have_stable_receipts_and_cannot_fall_back_to_local() {
         false,
     );
     assert_eq!(graph["error"]["code"], "invalid_request");
+    let plain = remote_tool(
+        &a,
+        &agent,
+        "comb_search",
+        json!({"comb_id":"*","query":"later","mode":"text"}),
+    );
+    let nullable = remote_tool(
+        &a,
+        &agent,
+        "comb_search",
+        json!({"comb_id":"*","query":"later","mode":"text","graph":null}),
+    );
+    assert_eq!(plain, nullable);
 
     // Definite local refusals allow corrected input, never a new destination.
     let mut change = json!({"slug":slug,"text":"Local.","source":"commit:local","summary":"Local summary.","expected_hash":doc["result"]["hash"],"request_id":"local-correction"});

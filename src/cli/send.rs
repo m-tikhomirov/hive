@@ -31,7 +31,7 @@ pub(super) struct Send {
     pub(super) request_id: Option<String>,
     /// Wait for this exact message's consuming turn. Timeout does not cancel it.
     #[arg(long)]
-    wait: bool,
+    pub(super) wait: bool,
     #[arg(
         long,
         requires = "wait",

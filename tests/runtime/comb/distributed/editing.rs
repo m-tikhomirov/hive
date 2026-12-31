@@ -168,6 +168,21 @@ fn consolidate(worker: &Harness, writer: &str, owner: &Harness, service: &CombSe
     let capture = json!({"comb_id":id,"text":"Contention observed.","request_id":"evidence","run":"experiment"});
     let note = remote_tool(worker, writer, "comb_capture", capture.clone());
     let fold = json!({"comb_id":id,"note":note["slug"],"target":slug,"note_hash":note["hash"],"target_hash":initial["hash"],"summary":"Measured contention. [evidence:new]","run":"consolidate","request_id":"fold"});
+    let mut bad = fold.clone();
+    bad["summary"] = json!("  ");
+    bad["request_id"] = json!("badfold");
+    let refused = hosted(worker, writer, "comb_consolidate", bad.clone(), false);
+    let e = &refused["error"];
+    assert_eq!(e["field"], "/arguments/summary", "{e}");
+    assert_eq!(e["request_id"], "badfold");
+    assert!(e["message"].as_str().unwrap().contains("fresh request_id"));
+    assert!(e["operation_id"].is_string());
+    assert_eq!(e["file_committed"], false);
+    assert!(e["examples"][0].as_str().unwrap().contains("comb_id"));
+    assert_eq!(
+        hosted(worker, writer, "comb_consolidate", bad, false),
+        refused
+    );
     let result = remote_tool(worker, writer, "comb_consolidate", fold.clone());
     let page = service.get(slug);
     let entry = &page["page"]["timeline"][0];

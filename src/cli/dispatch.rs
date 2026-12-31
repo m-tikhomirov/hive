@@ -169,6 +169,17 @@ impl Invocation {
         }
         let distributed = match request {
             Request::Spawn(args) => !args.node.is_missing(),
+            Request::Send(a) => {
+                a.target.as_str().is_some_and(|id| id.starts_with("dh1."))
+                    && !matches!(&self.cli.command,Command::Send(args) if args.wait)
+            }
+            Request::Batch(a) => {
+                a.per_operation.get() == Some(&true)
+                    || !a.close_join.is_missing()
+                    || a.operations
+                        .get()
+                        .is_some_and(|ops| ops.iter().any(|op| op.remote_candidate(None)))
+            }
             Request::Respond(args) => args
                 .approval_id
                 .as_str()

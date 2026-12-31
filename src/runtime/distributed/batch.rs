@@ -74,8 +74,16 @@ impl Scope<'_> {
             return Ok(Destination::Local);
         }
         let op = item.operation()?;
-        match op.request.request {
+        match &op.request.request {
             Request::Send(a) => {
+                op.request.remote_fields(
+                    Op::Send,
+                    &["target", "mode", "body", "attachments", "delay_seconds"],
+                )?;
+                op.request
+                    .remote_enum(Op::Send, "mode", "next-turn, steer or redirect")?;
+                crate::runtime::scheduled::delay(a)?;
+                a.body.required(Op::Send, "/body")?;
                 let id = self.requested(
                     a.target.required(Op::Send, "/target")?,
                     Kind::Agent,
@@ -90,11 +98,23 @@ impl Scope<'_> {
                     Ok(Destination::Live(vec![]))
                 }
             }
-            Request::Spawn(_) | Request::Terminate(_) => Ok(Destination::Live(vec![])),
+            Request::Spawn(a) => {
+                op.request
+                    .spawn_change(a, false, caller.agent_id().is_some())?;
+                self.spawn_peer(a)?;
+                Ok(Destination::Live(vec![]))
+            }
+            Request::Terminate(_) => Ok(Destination::Live(vec![])),
             _ => Err(denied()),
         }
     }
-    fn prepare_batch(&self, caller: &Caller, mut env: RequestEnvelope) -> Result<RequestEnvelope> {
+}
+impl MeshBatch {
+    fn prepare_batch(
+        scope: Option<&Scope<'_>>,
+        caller: &Caller,
+        mut env: RequestEnvelope,
+    ) -> Result<RequestEnvelope> {
         let Request::Batch(args) = &env.request else {
             return Err(invalid());
         };
@@ -105,21 +125,23 @@ impl Scope<'_> {
         };
         let mut raw = env.clone().into_raw();
         if args.close_join.is_missing() {
+            let joined = args.join_options()?.is_some();
+            if let Some(options) = args.join_options()? {
+                options.deadline(crate::state::now())?;
+            }
             for (i, item) in env.checked_batch_items()?.iter().enumerate() {
                 let op = item.operation().map_err(|e| at_index(e, i))?;
-                if !args.join.is_missing()
-                    && matches!(&op.request.request,Request::Send(a) if !matches!(a.delivery_mode()?,None|Some(DeliveryMode::NextTurn)))
-                {
-                    return Err(at_index(
-                        error(
-                            Code::ConflictingArguments,
-                            "/mode",
-                            "join sends require next-turn delivery to another agent",
-                        ),
-                        i,
-                    ));
+                let raw_item = &mut raw["operations"][i];
+                let selected = match scope {
+                    Some(s) => s.destination(item, raw_item, caller),
+                    None if item.remote_candidate(None) => Err(not_enrolled()),
+                    None => Ok(Destination::Local),
+                };
+                if joined && let Request::Send(a) = &op.request.request {
+                    api::batch::joined_send(a, raw_item["target"].as_str(), caller.name())
+                        .map_err(|e| at_index(e, i))?;
                 }
-                let destination = match self.destination(item, &mut raw["operations"][i], caller) {
+                let destination = match selected {
                     Ok(Destination::Live(_)) if !plan.independent => {
                         return Err(at_index(
                             error(
@@ -150,7 +172,15 @@ impl Scope<'_> {
             let Some(key) = args.close_join.as_str() else {
                 return Err(error(Code::InvalidValue, "/close_join", "a join ID"));
             };
-            raw["close_join"] = json!(self.selected_local(key, "j", "/close_join")?);
+            if let Some(s) = scope {
+                raw["close_join"] = json!(s.selected_local(key, "j", "/close_join")?);
+            } else if !crate::federation::id::canonical_uuid(key) {
+                return Err(error(
+                    Code::InvalidValue,
+                    "/close_join",
+                    "a local join ID from this installation",
+                ));
+            }
         }
         // Keep the original external bytes as the durable fingerprint.
         env.request = RequestEnvelope::new(raw).request;
@@ -159,6 +189,25 @@ impl Scope<'_> {
     }
 }
 impl Shared {
+    pub(super) fn batch_requires_routing(
+        &self,
+        legacy: bool,
+        args: &api::BatchArgs,
+    ) -> Result<bool> {
+        let extended = !args.close_join.is_missing() || !args.per_operation.is_missing();
+        if legacy && extended {
+            return Err(crate::federation::requires_v3());
+        }
+        let remote = !legacy
+            && args.operations.get().is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|item| item.remote_candidate(self.local_slot))
+            });
+        Ok(remote
+            || !args.close_join.is_missing()
+            || (extended && args.per_operation.copied() != Some(false)))
+    }
     pub(super) async fn route_batch(
         &self,
         caller: Caller,
@@ -168,6 +217,7 @@ impl Shared {
         if caller.is_system() {
             return Err(denied());
         }
+        let enrolled = self.enrolled;
         let prepared = self
             .with({
                 let caller = caller.clone();
@@ -179,15 +229,17 @@ impl Shared {
                     {
                         return Err(denied());
                     }
-                    let scope = Scope::read(core.store().distributed())?;
+                    let scope = enrolled
+                        .then(|| Scope::read(core.store().distributed()))
+                        .transpose()?;
                     if let Some(prior) = core.replay(&caller, &id, &args)? {
-                        return Ok(Err(scope.decisions(
-                            caller.name(),
-                            &id,
-                            prior.into_value(),
-                        )?));
+                        let value = prior.into_value();
+                        return Ok(Err(match scope {
+                            Some(s) => s.decisions(caller.name(), &id, value)?,
+                            None => value,
+                        }));
                     }
-                    Ok(Ok(scope.prepare_batch(&caller, args)?))
+                    Ok(Ok(MeshBatch::prepare_batch(scope.as_ref(), &caller, args)?))
                 }
             })
             .await?;
@@ -195,6 +247,9 @@ impl Shared {
             Ok(v) => v,
             Err(old) => return Ok(old),
         };
+        if !enrolled {
+            return Ok(self.dispatch_local(caller, id, request).await?.into_value());
+        }
         self.capture_peers(&caller, &mut request).await?;
         let plan = request.mesh_batch.as_ref().ok_or_else(invalid)?.clone();
         let hub = self.clone();

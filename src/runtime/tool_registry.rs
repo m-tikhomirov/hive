@@ -32,6 +32,13 @@ fn remote_tool(name: &str, remote: bool) -> bool {
     remote
         && (name == "hive_combs" || crate::federation::knowledge::Right::from_tool(name).is_some())
 }
+#[cfg(feature = "comb")]
+pub(super) fn mesh_sample(sample: &mut Value, writes: bool) {
+    sample["comb_id"] = json!("dh1.0123456789abcdef0123456789abcdef.2.c.1");
+    if writes && !sample["request_id"].is_string() {
+        sample["request_id"] = json!("write-1");
+    }
+}
 pub(super) fn tools_for(
     catalog: crate::compatibility::AgentCatalog,
     reviewer: Option<bool>,
@@ -62,23 +69,34 @@ pub(super) fn tools_for(
                     let local = reviewer.is_some_and(|may_review| {
                         may_review || !matches!(tool.name.as_str(), "comb_decide" | "comb_promote")
                     });
+                    let mut description = tool.description;
                     if !local {
+                        let writes = crate::federation::knowledge::Right::from_tool(&tool.name)
+                            .is_some_and(crate::federation::knowledge::Right::writes);
+                        if let Some(samples) = schema["examples"].as_array_mut() {
+                            for sample in samples.iter_mut() {
+                                mesh_sample(sample, writes);
+                            }
+                            if let Some(sample) = samples.first() {
+                                let base = description
+                                    .split_once(" Example: ")
+                                    .map_or(description.as_str(), |(base, _)| base);
+                                description = format!("{base} Example: {} {sample}", tool.name);
+                            }
+                        }
                         if !schema["required"].is_array() {
                             schema["required"] = json!([]);
                         }
                         if let Some(required) = schema["required"].as_array_mut() {
                             required.push(json!("comb_id"));
-                            if crate::federation::knowledge::Right::from_tool(&tool.name)
-                                .is_some_and(crate::federation::knowledge::Right::writes)
-                                && !required.contains(&json!("request_id"))
-                            {
+                            if writes && !required.contains(&json!("request_id")) {
                                 required.push(json!("request_id"));
                             }
                         }
                     }
                     definition["description"] = json!(format!(
                         "{} Remote writes require an explicit stable request_id. Reuse the exact input after uncertainty. After a stale hash, reread and use a fresh key. With a comb_id, reads wrap the native reply in result alongside comb_id, node_slot and authors. Choose one ID for graphs. For edits, retain the full timeline and pass expected_hash. The owner checks reviewer roles.",
-                        tool.description
+                        description
                     ));
                 }
                 all.push(definition);
@@ -233,4 +251,41 @@ fn remote_only_tools_are_pinned_and_require_a_selector() {
         }
     }
     assert!(tools.iter().find(|t| t["name"] == "comb_search").unwrap()["inputSchema"]["properties"]["graph"].is_object());
+}
+
+#[cfg(all(test, feature = "comb"))]
+#[test]
+fn mesh_examples_include_selectors_and_parse_on_the_native_tool() {
+    for local in [None, Some(false)] {
+        let tools = tools_for(crate::compatibility::AgentCatalog::CURRENT, local, true);
+        for t in tools.as_array().unwrap() {
+            let schema = &t["inputSchema"];
+            if !schema["required"]
+                .as_array()
+                .is_some_and(|r| r.contains(&json!("comb_id")))
+            {
+                continue;
+            }
+            let name = t["name"].as_str().unwrap();
+            let mut sample = schema["examples"][0].clone();
+            assert!(
+                t["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("Example: {name} {sample}")),
+                "{name}"
+            );
+            for key in schema["required"].as_array().unwrap() {
+                assert!(sample.get(key.as_str().unwrap()).is_some(), "{name}: {key}");
+            }
+            let id = sample.as_object_mut().unwrap().remove("comb_id").unwrap();
+            assert!(
+                id.as_str()
+                    .unwrap()
+                    .parse::<crate::federation::id::Id>()
+                    .is_ok()
+            );
+            mcp::operation(name, sample, None).unwrap();
+        }
+    }
 }

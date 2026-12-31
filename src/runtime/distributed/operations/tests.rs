@@ -10,8 +10,8 @@ fn owner() -> (tempfile::TempDir, Core) {
     std::fs::create_dir(&workspace).unwrap();
     let mut config=crate::config::Config::parse(&json!({
         "auth_profiles":{"main":{"provider":"codex","method":"subscription"}},
-        "roles":{"test":{"auth":"main","model":"gpt-5.6-sol","sandbox":"read-only"}},
-        "distributed":{"projects":{"api":{"cwd":workspace,"roles":["test"],"sandbox":"read-only"}}}
+        "roles":{"test":{"auth":"main","model":"gpt-5.6-sol","sandbox":"read-only"},"writer":{"auth":"main","model":"gpt-5.6-sol","sandbox":"workspace-write"}},
+        "distributed":{"projects":{"api":{"cwd":workspace,"roles":["test","writer"],"sandbox":"read-only"}}}
     }).to_string()).unwrap();
     config.loaded = Some(crate::config::ConfigurationIdentity {
         path: "config".into(),
@@ -456,4 +456,63 @@ fn pre_mesh_catalog_reports_unsupported_only_for_live_prepare() {
             received::answer(request, Some(Answer::Operation(Box::new(reply)))).unwrap_err();
         assert_eq!(error.code(), code);
     }
+}
+
+#[test]
+fn selector_refusals_match_the_operation_and_owner_configuration() {
+    let (_root, core) = owner();
+    let mut intent = interrupt(&core);
+    let Change::Control { target, .. } = intent.change.clone() else {
+        panic!()
+    };
+    let prepare = |intent: &Intent| Operation::Prepare {
+        digest: digest(intent).unwrap(),
+        intent: intent.clone(),
+    };
+    let refusal_code = |op: &Operation, selector| {
+        received::answer(
+            op,
+            Some(Answer::Operation(Box::new(Reply::SelectorRefused {
+                selector,
+            }))),
+        )
+        .unwrap_err()
+        .code()
+    };
+    for op in [prepare(&intent), Operation::Status { target }] {
+        for (selector, expected) in [
+            (Selector::UnknownAgent, "unknown_agent"),
+            (Selector::PurgedAgent, "agent_purged"),
+            (Selector::Unsupported, "unsupported_operation"),
+            (Selector::Role, denied().code()),
+        ] {
+            assert_eq!(refusal_code(&op, selector), expected);
+        }
+    }
+    intent.change = Change::Spawn {
+        one_shot: false,
+        collection: None,
+        project: "api".into(),
+        role: "writer".into(),
+        body: "work".into(),
+        name: None,
+        sandbox: None,
+    };
+    let reply = core
+        .prepare_peer(1, &intent, &digest(&intent).unwrap())
+        .unwrap();
+    assert!(matches!(
+        reply,
+        Reply::SelectorRefused {
+            selector: Selector::DefaultSandbox
+        }
+    ));
+    let op = prepare(&intent);
+    assert_eq!(
+        refusal_code(&op, Selector::DefaultSandbox),
+        "config_invalid"
+    );
+    assert_eq!(refusal_code(&op, Selector::Role), "invalid_value");
+    assert_eq!(refusal_code(&op, Selector::Sandbox), denied().code());
+    assert_eq!(refusal_code(&op, Selector::UnknownAgent), denied().code());
 }

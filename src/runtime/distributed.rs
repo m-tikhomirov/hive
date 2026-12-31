@@ -40,6 +40,11 @@ pub(super) enum Route {
     Reply(Value),
     Local(Box<RequestEnvelope>, bool),
 }
+fn not_enrolled() -> crate::error::Error {
+    crate::error::Error::unsupported_operation(
+        "This installation is not enrolled. Join a Distributed Hive network before requesting remote operations.",
+    )
+}
 impl Shared {
     pub(in crate::runtime) async fn mesh_nodes(&self, caller: Caller) -> Result<Value> {
         if !self.enrolled {
@@ -59,9 +64,22 @@ impl Shared {
         request: RequestEnvelope,
         reader: Option<&Reader>,
     ) -> Result<Route> {
-        if !self.enrolled || request.control_protocol.is_some_and(|n| n < 3) {
+        let legacy = request.control_protocol.is_some_and(|n| n < 3);
+        if let Request::Batch(args) = &request.request
+            && self.batch_requires_routing(legacy, args)?
+        {
+            return self
+                .route_batch(caller.clone(), request_id.to_owned(), request)
+                .await
+                .map(Route::Reply);
+        }
+        if !self.enrolled || legacy {
+            if !legacy
+                && matches!(&request.request, Request::Spawn(a) if !a.node.is_missing() || !a.project.is_missing())
+            {
+                return Err(not_enrolled());
+            }
             if matches!(&request.request, Request::Agents(a) if !a.node.is_missing() || !a.directory_after.is_missing())
-                || matches!(&request.request, Request::Batch(a) if !a.close_join.is_missing() || !a.per_operation.is_missing())
             {
                 return Err(denied());
             }
@@ -92,13 +110,6 @@ impl Shared {
             return self
                 .peer_reader()?
                 .directory(move |q| Scope::read(q.distributed())?.task_join(&agent))
-                .await
-                .map(Route::Reply);
-        }
-        if matches!(&request.request,Request::Batch(args) if !args.close_join.is_missing() || !args.per_operation.is_missing() || args.operations.get().is_some_and(|items|items.iter().any(|item|item.remote_candidate(self.local_slot))))
-        {
-            return self
-                .route_batch(caller.clone(), request_id.to_owned(), request)
                 .await
                 .map(Route::Reply);
         }

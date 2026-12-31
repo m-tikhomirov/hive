@@ -143,3 +143,27 @@ impl BatchArgs {
         }
     }
 }
+
+pub(crate) fn joined_send(
+    send: &super::SendArgs,
+    target: Option<&str>,
+    sender: &str,
+) -> Result<()> {
+    use crate::runtime::domain::DeliveryMode;
+    if !matches!(
+        send.mode,
+        Input::Missing | Input::Valid(DeliveryMode::NextTurn)
+    ) || target == Some(sender)
+    {
+        return Err(error(
+            hive_input::Code::ConflictingArguments,
+            if target == Some(sender) {
+                "/target"
+            } else {
+                "/mode"
+            },
+            "join sends require next-turn delivery to another agent",
+        ));
+    }
+    Ok(())
+}

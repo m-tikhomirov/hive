@@ -135,13 +135,25 @@ pub(crate) fn qualified(s: &str, kind: Kind) -> bool {
     if s.parse::<Id>().is_ok_and(|v| v.kind == kind) {
         return true;
     }
+    qualified_local(s, kind.code())
+}
+pub(crate) fn join(s: &str) -> std::result::Result<String, hive_input::validate::Violation> {
+    if canonical_uuid(s) || qualified_local(s, "j") {
+        Ok(s.to_owned())
+    } else {
+        Err(hive_input::validate::Violation::invalid(
+            "a join ID returned by batch --join on this installation",
+        ))
+    }
+}
+fn qualified_local(s: &str, kind: &str) -> bool {
     let mut fields = s.split('.');
     fields.next() == Some("local")
         && fields.next().is_some_and(valid_network)
         && fields
             .next()
             .is_some_and(|n| number(n).is_ok_and(valid_slot))
-        && fields.next() == Some(kind.code())
+        && fields.next() == Some(kind)
         && fields.next().is_some_and(canonical_uuid)
         && fields.next().is_none()
 }

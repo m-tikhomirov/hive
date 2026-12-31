@@ -28,7 +28,7 @@ impl Shared {
         args.as_object_mut()
             .ok_or_else(|| comb::Error::new("invalid_request", "Expected search arguments."))?
             .remove("comb_id");
-        if args.get("graph").is_some() {
+        if !args["graph"].is_null() {
             return Err(comb::Error::new(
                 "invalid_request",
                 "Choose one comb_id to include a graph report.",

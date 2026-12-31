@@ -968,7 +968,9 @@ fn check_export_capacity(db: &Connection) -> Result<()> {
         .runtime()?
         >= 16
     {
-        return Err(denied());
+        return Err(Error::unsupported_operation(
+            "This node already exports 16 Combs. Retire one with hivectl federation retire-comb before registering another.",
+        ));
     }
     Ok(())
 }
@@ -1012,7 +1014,12 @@ fn export_comb(
             )
             .runtime()?;
         if label.is_some_and(|s| s != old) {
-            return Err(denied());
+            return Err(input(
+                "federation export-comb",
+                "--name",
+                Code::ConflictingArguments,
+                "omit --name or use the registered name for this Comb",
+            ));
         }
         return Ok(json!({"comb_id":id,"registration":path,"name":old}));
     }

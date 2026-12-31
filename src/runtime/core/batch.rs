@@ -2,10 +2,7 @@
 use super::{Caller, Core, Facts, Request, RequestEnvelope, api, invalid_request};
 use crate::{
     error::{Error, Result},
-    runtime::{
-        api::{Input, batch, joins::JoinAccepted},
-        domain::DeliveryMode,
-    },
+    runtime::api::{batch, joins::JoinAccepted},
 };
 use std::collections::HashSet;
 
@@ -150,21 +147,8 @@ impl Core {
                 "A new joined batch requires fresh, distinct operation request IDs.",
             ));
         }
-        if let Request::Send(send) = request
-            && (!matches!(
-                send.mode,
-                Input::Missing | Input::Valid(DeliveryMode::NextTurn)
-            ) || send.target.as_str() == Some(caller.name()))
-        {
-            return Err(batch::error(
-                hive_input::Code::ConflictingArguments,
-                if send.target.as_str() == Some(caller.name()) {
-                    "/target"
-                } else {
-                    "/mode"
-                },
-                "join sends require next-turn delivery to another agent",
-            ));
+        if let Request::Send(send) = request {
+            batch::joined_send(send, send.target.as_str(), caller.name())?;
         }
         Ok(())
     }

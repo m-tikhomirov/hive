@@ -250,13 +250,21 @@ impl Scope<'_> {
         {
             return Err(denied());
         }
-        let p = policy.projects.get(project).ok_or_else(denied)?;
+        let p = policy
+            .projects
+            .get(project)
+            .ok_or_else(|| Selector::Project.error())?;
+        if !p.roles.contains(role) {
+            return Err(Selector::Role.error());
+        }
         let chosen = sandbox.unwrap_or(config.roles.get(role).ok_or_else(denied)?.sandbox);
-        if !p.roles.contains(role)
-            || !p.sandbox.permits_child(chosen)
-            || !intent.ceiling.permits_child(chosen)
-        {
-            return Err(denied());
+        if !p.sandbox.permits_child(chosen) || !intent.ceiling.permits_child(chosen) {
+            return Err(if sandbox.is_some() {
+                Selector::Sandbox
+            } else {
+                Selector::DefaultSandbox
+            }
+            .error());
         }
         // Hive stores the canonical cwd. Bind the actual directory as
         // well, so replacing it during preflight invalidates the permit.
@@ -326,6 +334,19 @@ impl Core {
                 return Ok(Reply::LiveRefusal {
                     reason: Refusal::from_error(&e),
                 });
+            }
+            Err(e) if matches!(intent.change, Change::Spawn { .. }) => {
+                let selector = match &e {
+                    Error::Input { input, .. } => match input.field() {
+                        "/project" => Selector::Project,
+                        "/role" => Selector::Role,
+                        "/sandbox" => Selector::Sandbox,
+                        _ => return Err(e),
+                    },
+                    Error::ConfigInvalid { .. } => Selector::DefaultSandbox,
+                    _ => return Err(e),
+                };
+                return Ok(Reply::SelectorRefused { selector });
             }
             other => other?,
         };

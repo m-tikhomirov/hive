@@ -120,7 +120,13 @@ impl Scope<'_> {
             )
             .optional()
             .runtime()?
-            .ok_or_else(invalid)
+            .ok_or_else(|| {
+                if kind == "a" {
+                    crate::error::Error::unknown_agent("No agent has this ID.")
+                } else {
+                    invalid()
+                }
+            })
     }
     pub(super) fn requested(&self, key: &str, kind: Kind, field: &str) -> Result<Id> {
         self.parse(key, kind)

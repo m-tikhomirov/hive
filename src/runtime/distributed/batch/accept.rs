@@ -130,7 +130,8 @@ impl Item<'_> {
         op.request.request.caller_policy(caller)?;
         match self.dest {
             Destination::Local => {
-                if matches!(op.request.request, Request::Spawn(_))
+                if core.store().installation.is_some()
+                    && matches!(op.request.request, Request::Spawn(_))
                     && core
                         .store()
                         .distributed()

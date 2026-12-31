@@ -45,6 +45,8 @@ pub(super) const ROWS: &[Row] = &[
     ("federation skip", "message", Reject("bad-id")),
     ("federation retire-comb", "comb_id", Reject("bad-id")),
     #[cfg(feature = "comb")]
+    ("federation export-comb", "name", Reject("bad_name")),
+    #[cfg(feature = "comb")]
     (
         "federation export-comb",
         "knowledge_root credential_file",
@@ -79,6 +81,7 @@ pub(super) const ROWS: &[Row] = &[
     ("auth prune", "generation", Reject("bad-uuid")),
     ("auth repair", "new_state_dir", Deferred(PATH)),
     ("batch", "operations_file", Deferred(PATH)),
+    ("batch", "close_join", Reject("bad")),
     ("batch", "deadline_seconds", Reject("bad")),
     (
         "batch|complete|interrupt|purge|respond|resume|send|set-auth|set-name|set-options|spawn|stop|terminate",

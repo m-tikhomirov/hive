@@ -102,7 +102,7 @@ pub(crate) enum Command {
         #[arg(long)]
         new_key: Option<PathBuf>,
     },
-    /// Register one local Comb and its dedicated non-reviewer bridge while stopped.
+    /// Register one local Comb and its dedicated bridge while stopped.
     #[cfg(feature = "comb")]
     ExportComb {
         /// Display name in the mesh directory (defaults to comb-SERIAL).
@@ -111,7 +111,7 @@ pub(crate) enum Command {
         /// Absolute canonical path to the local Comb root.
         #[arg(long)]
         knowledge_root: PathBuf,
-        /// Absolute path to the dedicated non-reviewer bridge credential.
+        /// Absolute path to the dedicated bridge credential.
         #[arg(long)]
         credential_file: PathBuf,
     },

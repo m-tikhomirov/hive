@@ -1,6 +1,55 @@
 use super::*;
 use api::pagination::{number, rows};
 
+impl Scope<'_> {
+    pub(in crate::runtime::distributed) fn spawn_peer(&self, args: &api::SpawnArgs) -> Result<i64> {
+        let alias = args.node.required(Op::Spawn, "/node")?;
+        self.db
+            .query_row(
+                "SELECT slot FROM dh_peers WHERE alias=?1 AND slot<>?2",
+                params![alias, self.slot],
+                |r| r.get(0),
+            )
+            .optional()
+            .runtime()?
+            .ok_or_else(|| {
+                Op::Spawn.error(
+                    hive_input::Code::InvalidValue,
+                    "/node",
+                    "an active remote alias listed by hivectl nodes",
+                )
+            })
+    }
+}
+
+impl RequestEnvelope {
+    pub(in crate::runtime::distributed) fn spawn_change(
+        &self,
+        args: &api::SpawnArgs,
+        joined: bool,
+        hosted: bool,
+    ) -> Result<Change> {
+        remote_spawn_fields(self, args)?;
+        let a = args;
+        let one_shot = a.one_shot()?;
+        Ok(Change::Spawn {
+            one_shot,
+            collection: if joined && !one_shot {
+                Some(Collection::Turn)
+            } else {
+                (one_shot || hosted).then_some(Collection::Task)
+            },
+            project: a.project.required(Op::Spawn, "/project")?.into(),
+            role: a.role.required(Op::Spawn, "/role")?.into(),
+            body: a.body.required(Op::Spawn, "/body")?.into(),
+            name: a.name()?.map(str::to_owned),
+            sandbox: a
+                .sandbox
+                .optional(Op::Spawn, "/sandbox", "a supported sandbox mode")?
+                .copied(),
+        })
+    }
+}
 fn remote_spawn_fields(request: &RequestEnvelope, args: &api::SpawnArgs) -> Result<()> {
     use hive_input::Code;
     for (field, present) in [
@@ -242,41 +291,12 @@ impl Origin {
         if let Some(prior) = self.prior(core)? {
             return Ok(prior);
         }
-        remote_spawn_fields(request, a)?;
-        let alias = a.node.required(Op::Spawn, "/node")?;
-        let peer = scope
-            .db
-            .query_row(
-                "SELECT slot FROM dh_peers WHERE alias=?1 AND slot<>?2",
-                params![alias, scope.slot],
-                |r| r.get(0),
-            )
-            .optional()
-            .runtime()?
-            .ok_or_else(|| {
-                Op::Spawn.error(
-                    hive_input::Code::InvalidValue,
-                    "/node",
-                    "an active remote alias listed by hivectl nodes",
-                )
-            })?;
-        let one_shot = a.one_shot()?;
-        let change = Change::Spawn {
-            one_shot,
-            collection: if self.slot.as_ref().is_some_and(|s| s.member.is_some()) && !one_shot {
-                Some(Collection::Turn)
-            } else {
-                (one_shot || self.caller.agent_id().is_some()).then_some(Collection::Task)
-            },
-            project: a.project.required(Op::Spawn, "/project")?.into(),
-            role: a.role.required(Op::Spawn, "/role")?.into(),
-            body: a.body.required(Op::Spawn, "/body")?.into(),
-            name: a.name()?.map(str::to_owned),
-            sandbox: a
-                .sandbox
-                .optional(Op::Spawn, "/sandbox", "a supported sandbox mode")?
-                .copied(),
-        };
+        let change = request.spawn_change(
+            a,
+            self.slot.as_ref().is_some_and(|s| s.member.is_some()),
+            self.caller.agent_id().is_some(),
+        )?;
+        let peer = scope.spawn_peer(a)?;
         Ok(Start::Prepare(peer, self.authorize(core, peer, change)?))
     }
     fn mutation(&self, core: &Core, request: &RequestEnvelope, id: Id) -> Result<Start> {

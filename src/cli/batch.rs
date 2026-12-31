@@ -17,7 +17,7 @@ pub(super) struct Batch {
     #[arg(long)]
     per_operation: bool,
     /// End collection on this node without cancelling the work.
-    #[arg(long, conflicts_with_all=["operations_file","per_operation","join"])]
+    #[arg(long, value_parser=crate::federation::id::join, conflicts_with_all=["operations_file","per_operation","join"])]
     close_join: Option<String>,
     #[arg(long, value_parser = hive_input::clap::parsers::request_id)]
     /// Stable retry key (1-128 bytes, no controls); reuse with identical input.
