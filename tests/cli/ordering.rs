@@ -104,7 +104,7 @@ fn remote_commands_contact_daemon_without_config_defaults() {
             let request: Value = serde_json::from_str(&line).unwrap();
             assert_eq!(request["args"]["op"], op);
             if op == "send" {
-                assert_eq!(request["id"], "retry");
+                assert_eq!(request["id"]["request"], "retry");
             }
             writeln!(stream, "{reply}").unwrap();
         });

@@ -142,6 +142,7 @@
     "Requested event history was compacted."
   ],
   "incompatible_protocol": [
+    "This request uses the preliminary Hive 0.3.0 control envelope. Install the replacement CLI and daemon together.",
     "This agent or directory operation requires Hive control protocol 3.",
     "HIVE_CONTROL_PROTOCOL must select a supported Hive control protocol (1, 2 or 3).",
     "Native provider permissions require Hive control protocol 2.",

@@ -173,7 +173,7 @@ fn slow_reader_receives_a_complete_large_daemon_response() {
         stream,
         "{}",
         json!({"protocol":hive::compatibility::CONTROL_PROTOCOL,
-            "id":"slow-reader","args":{"op":"messages","target":id,"limit":200}})
+            "id":{"request":"slow-reader"},"args":{"op":"messages","target":id,"limit":200}})
     )
     .unwrap();
     // Force server-side backpressure. Nonblocking accepted sockets used to stop

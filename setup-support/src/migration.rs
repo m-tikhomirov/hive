@@ -108,6 +108,7 @@ pub struct Engine<'a> {
     root: &'a Path,
     admin: &'a Path,
     marker: &'a Path,
+    marker_number: fn(&Path) -> Result<u32>,
     owner: &'a dyn Fn() -> Result<()>,
 }
 impl<'a> Engine<'a> {
@@ -133,8 +134,17 @@ impl<'a> Engine<'a> {
             root,
             admin,
             marker,
+            marker_number: |p| Ok(storage::record::<hive_input::compatibility::Marker>(p)?.format),
             owner,
         })
+    }
+
+    /// Use Hive's exact published state markers throughout staging and recovery.
+    #[must_use]
+    pub fn with_hive_marker(mut self) -> Self {
+        self.marker_number =
+            |p| Ok(storage::record::<hive_input::compatibility::HiveMarker>(p)?.number());
+        self
     }
 
     /// Zero-write inspection: never creates locks, backup directories or scratch.

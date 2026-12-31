@@ -355,7 +355,7 @@ fn lost_ack_proxy(f: &Harness) -> (PathBuf, support::ThreadGuard<Value>) {
             let request: Value = serde_json::from_str(&line).unwrap();
             let committed = runtime::client(
                 &root,
-                request["id"].as_str().unwrap(),
+                request["id"]["request"].as_str().unwrap(),
                 request["args"].clone(),
             )
             .unwrap();

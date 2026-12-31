@@ -38,6 +38,7 @@ pub(super) fn keygen(dir: &Path) -> Result<Value> {
 #[serde(deny_unknown_fields)]
 struct Binding {
     format: u32,
+    trust: hive_input::compatibility::Mesh,
     federation: String,
     slot: i64,
     authority: String,
@@ -116,7 +117,8 @@ impl Anchor {
             return Err(damaged());
         }
         self.check_registration(db, &roster)?;
-        transport::Mesh::new(&self.key, roster, b.slot)
+        Ok(transport::Mesh::new(&self.key, roster, b.slot)?
+            .with_proof(self.signed.clone(), b.authority.clone()))
     }
     fn check_registration(&self, db: &Connection, roster: &Roster) -> Result<()> {
         let b = &self.binding;
@@ -190,6 +192,7 @@ fn binding(
         .runtime()?;
     Ok(Binding {
         format: 1,
+        trust: hive_input::compatibility::Mesh::TrustedMesh,
         root,
         directory,
         authority: authority.into(),
@@ -864,6 +867,25 @@ fn rotation_key(binding: &Binding, dir: &Path, updated: &Roster) -> Result<Key> 
         .map_err(|e| key_argument(Code::InvalidFile).with_source(e))?;
     Ok(key)
 }
+pub(super) fn check_update(old: &Roster, updated: &Roster) -> Result<()> {
+    if updated.revision <= old.revision
+        || updated.federation != old.federation
+        || updated.members.len() < old.members.len()
+        || old.members.iter().zip(&updated.members).any(|(a, b)| {
+            a.operator != b.operator
+                || (a.retired && a != b)
+                || if a.certificate == b.certificate {
+                    a.generation != b.generation
+                } else {
+                    a.generation >= b.generation
+                }
+        })
+    {
+        return Err(damaged());
+    }
+    Ok(())
+}
+
 fn refresh(
     binding: &Binding,
     anchor: &mut Anchor,
@@ -884,21 +906,7 @@ fn refresh(
             "a newer signed roster revision than the installed one",
         ));
     }
-    if updated.revision <= old.revision
-        || updated.federation != old.federation
-        || updated.members.len() < old.members.len()
-        || old.members.iter().zip(&updated.members).any(|(a, b)| {
-            a.operator != b.operator
-                || (a.retired && a != b)
-                || if a.certificate == b.certificate {
-                    a.generation != b.generation
-                } else {
-                    a.generation >= b.generation
-                }
-        })
-    {
-        return Err(damaged());
-    }
+    check_update(&old, &updated)?;
     let member = updated.member(binding.slot).map_err(|e| {
         input(
             "federation refresh",
@@ -1084,6 +1092,30 @@ impl Installation {
             mesh,
         }))
     }
+    // The supervisor has stopped the old links. The durable anchor leads
+    // SQLite as it does on offline refresh. Admission repairs an interrupted
+    // transition from the signed anchor before serving another request.
+    pub(crate) fn install_update(
+        &self,
+        db: &Connection,
+        signed: Signed,
+    ) -> Result<Arc<transport::Mesh>> {
+        let mut current = self.anchor.borrow_mut();
+        if encode(&read(&current.binding.root)?)? != encode(&*current)? {
+            return Err(damaged());
+        }
+        let mut next = current.clone();
+        next.signed = signed;
+        let list = next.roster()?;
+        check_update(&current.roster()?, &list)?;
+        let mesh = next.validate(&next.binding.root, db)?;
+        next.store()?;
+        *current = next;
+        db.execute("UPDATE dh_node SET revision=?1 WHERE id=1", [list.revision])
+            .runtime()?;
+        super::directory::reconcile(db, &list, current.binding.slot)?;
+        Ok(Arc::new(mesh))
+    }
     pub(crate) fn ensure_capacity(&self, db: &Connection) -> Result<()> {
         let remaining: i64 = db
             .query_row("SELECT ceiling-used FROM dh_node WHERE id=1", [], |r| {
@@ -1154,6 +1186,7 @@ fn backfill(db: &mut Connection, member: &Member) -> Result<()> {
 fn federation_identity_contract() {
     let binding = Binding {
         format: 1,
+        trust: hive_input::compatibility::Mesh::TrustedMesh,
         federation: "0".repeat(32),
         slot: 1,
         authority: "fixture".into(),

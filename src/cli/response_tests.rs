@@ -78,7 +78,10 @@ impl Stub {
                     .unwrap();
                 let mut line = String::new();
                 BufReader::new(&stream).read_line(&mut line).unwrap();
-                let request: Value = serde_json::from_str(&line).unwrap();
+                let mut request: Value = serde_json::from_str(&line).unwrap();
+                if request["protocol"] == 3 {
+                    request["id"] = request["id"]["request"].take();
+                }
                 if request["id"] == "hive-control-protocol-probe" && request["args"]["op"] == "ping"
                 {
                     let hash = "a".repeat(64);

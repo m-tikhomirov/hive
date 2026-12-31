@@ -102,6 +102,68 @@ fn enroll(nodes: &[(&Harness, &str)]) {
     }
 }
 
+#[test]
+fn signed_roster_reaches_a_running_peer_and_a_returning_member() {
+    let (mut a, mut b, mut c) = network();
+    let home = a.tmp.path().canonicalize().unwrap();
+    let authority = home.join("authority");
+    let roster = home.join("updated.json");
+    b.start();
+    ctl(
+        &a,
+        &[
+            "federation",
+            "update",
+            "--authority",
+            authority.to_str().unwrap(),
+            "--slot",
+            "1",
+            "--alias",
+            "renamed",
+        ],
+    );
+    ctl(
+        &a,
+        &[
+            "federation",
+            "roster",
+            "--authority",
+            authority.to_str().unwrap(),
+            "--out",
+            roster.to_str().unwrap(),
+        ],
+    );
+    ctl(
+        &a,
+        &[
+            "federation",
+            "refresh",
+            "--roster",
+            roster.to_str().unwrap(),
+        ],
+    );
+    a.start();
+    let converged = |f: &Harness| {
+        support::wait::wait_until(
+            support::wait::TEST_TIMEOUT,
+            support::wait::POLL_INTERVAL,
+            "new roster installed and traffic resumed",
+            || {
+                let view = ctl(f, &["nodes"]);
+                (view["nodes"][0]["alias"] == "renamed" && view["nodes"][0]["online"] == true)
+                    .then_some(())
+            },
+        );
+    };
+    converged(&b);
+    c.start();
+    converged(&c);
+    b.shutdown();
+    assert_eq!(ctl(&b, &["nodes"])["nodes"][0]["alias"], "renamed");
+    c.shutdown();
+    a.shutdown();
+}
+
 fn export(f: &mut Harness, to: &str) -> String {
     f.start();
     let id = f.spawn("reply:ready");

@@ -33,7 +33,9 @@
     {
       "request": {
         "protocol": 3,
-        "id": "ping-v3",
+        "id": {
+          "request": "ping-v3"
+        },
         "args": {
           "op": "ping"
         }
@@ -52,6 +54,18 @@
         "args": {
           "op": "spawn",
           "body": "must not run"
+        }
+      },
+      "expect": {
+        "/error/code": "incompatible_protocol"
+      }
+    },
+    {
+      "request": {
+        "protocol": 3,
+        "id": "preliminary",
+        "args": {
+          "op": "shutdown"
         }
       },
       "expect": {

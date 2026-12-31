@@ -1,6 +1,7 @@
 [
   {
     "protocol": 1,
+    "trust": "trusted_mesh",
     "federation": "00000000000000000000000000000000",
     "revision": "1",
     "roster_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

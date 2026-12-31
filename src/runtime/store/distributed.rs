@@ -13,6 +13,24 @@ impl Queries {
     }
 }
 impl Shared {
+    pub(crate) async fn install_roster(
+        &self,
+        signed: crate::federation::Signed,
+    ) -> Result<std::sync::Arc<crate::federation::Mesh>> {
+        self.with(move |core| {
+            let mesh = core.atomic(|core| {
+                let store = core.store();
+                store
+                    .installation
+                    .as_ref()
+                    .ok_or_else(crate::federation::invalid)?
+                    .install_update(&store.connection, signed)
+            })?;
+            core.retirement_notices()?;
+            Ok(mesh)
+        })
+        .await
+    }
     pub(crate) async fn export_projection(&self, peer: i64) -> Result<(i64, Projection)> {
         self.with(move |core| {
             let db = core.store().distributed();

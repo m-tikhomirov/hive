@@ -42,6 +42,31 @@ impl Marker {
     }
 }
 
+/// The mesh layout distinguishes final state 3 from preliminary databases
+/// carrying the same numeric marker. The two released local layouts stay exact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum HiveMarker {
+    One { format: Exact<1> },
+    Two { format: Exact<2> },
+    Three { format: Exact<3>, layout: Mesh },
+}
+impl HiveMarker {
+    pub const fn number(self) -> u32 {
+        match self {
+            Self::One { .. } => 1,
+            Self::Two { .. } => 2,
+            Self::Three { .. } => 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mesh {
+    TrustedMesh,
+}
+
 /// Negotiable protocol interval. Validate received intervals before selecting a
 /// common version; an empty intersection never authorizes a mutation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

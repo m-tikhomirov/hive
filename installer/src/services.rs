@@ -209,8 +209,7 @@ fn check_restart_format(spec: &Spec, staged: &Path) -> Result<()> {
     let ("hive", [_, state]) = (spec.scope.product.as_str(), spec.scope.paths.as_slice()) else {
         return Ok(());
     };
-    let Some(marker) = files::json::<hive_input::compatibility::Marker>(&state.join("format"))?
-    else {
+    let Some(bytes) = files::read(&state.join("format"))? else {
         let mut entries = match fs::read_dir(state) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -221,6 +220,15 @@ fn check_restart_format(spec: &Spec, staged: &Path) -> Result<()> {
         }
         return Ok(());
     };
+    let value = hive_input::decode::json_value(&bytes)?;
+    let number = value.get("format").and_then(serde_json::Value::as_u64);
+    if number == Some(3) && value.get("layout").is_none() {
+        return Err("The loaded service uses preliminary Hive 0.3.0 state. Keep its installation and state intact. Install the replacement with a fresh --state-dir and new mesh identity.".into());
+    }
+    if number.is_some_and(|n| n > 3) {
+        return Err("The loaded Hive service uses a newer state format. Keep the original service and use a compatible installer.".into());
+    }
+    let marker: hive_input::compatibility::HiveMarker = hive_input::decode::from_slice(&bytes)?;
     let executable = staged.join("bin/hivectl");
     let output = crate::native::capture(
         executable
@@ -238,7 +246,7 @@ fn check_restart_format(spec: &Spec, staged: &Path) -> Result<()> {
         .iter()
         .find(|format| format.name == "state")
         .ok_or("Staged Hive did not report its state format")?;
-    if target.current != marker.format {
+    if target.current != marker.number() {
         return Err("The loaded Hive service uses a different state format. Stop it with the installed hivectl service stop, install with --no-setup, and inspect hivectl state upgrade --dry-run before restarting the service. Use the original --config and --state-dir for service commands, and only --state-dir for state upgrade.".into());
     }
     Ok(())

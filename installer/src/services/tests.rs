@@ -656,7 +656,7 @@ if [ "$1" = "--version" ]; then
     exit 0
 fi
 [ "$1" = version ] && [ "$2" = --json ] || exit 2
-printf '%s\n' '{"formats":[{"name":"state","current":2}]}'
+printf '%s\n' '{"formats":[{"name":"state","current":3}]}'
 "#;
     fs::write(&image, script).unwrap();
     let file = staged.files.get_mut("bin/hivectl").unwrap();
@@ -686,6 +686,16 @@ printf '%s\n' '{"formats":[{"name":"state","current":2}]}'
     assert!(world.manager.start_attempts.borrow().is_empty());
     assert!(!manager.join(PENDING).exists());
 
+    // Same numeric format, but the preliminary marker predates mesh trust.
+    files::write(&state.join("format"), br#"{"format":3}"#, true).unwrap();
+    let error = install().err().expect("must refuse preliminary state");
+    assert!(error.to_string().contains("fresh --state-dir"), "{error}");
+    assert_eq!(before, publish::current(&manager).unwrap());
+    assert!(world.manager.loaded.borrow().contains(&world.running));
+    assert!(world.manager.start_attempts.borrow().is_empty());
+    assert_eq!(fs::read(state.join("format")).unwrap(), br#"{"format":3}"#);
+    assert!(!manager.join(PENDING).exists());
+    files::write(&state.join("format"), br#"{"format":1}"#, true).unwrap();
     fs::rename(state.join("format"), state.join("sentinel")).unwrap();
     let error = install()
         .err()
@@ -699,9 +709,13 @@ printf '%s\n' '{"formats":[{"name":"state","current":2}]}'
     assert!(!manager.join(PENDING).exists());
     fs::rename(state.join("sentinel"), state.join("format")).unwrap();
 
-    world.manager.loaded.borrow_mut().remove(&world.running);
+    files::write(&state.join("format"), br#"{"format":4}"#, true).unwrap();
+    let error = install().err().expect("must refuse newer state");
+    assert!(error.to_string().contains("newer state format"), "{error}");
+    let final_marker = br#"{"format":3,"layout":"trusted_mesh"}"#;
+    files::write(&state.join("format"), final_marker, true).unwrap();
     install().unwrap();
     assert_ne!(before, publish::current(&manager).unwrap());
-    assert!(world.manager.loaded.borrow().is_empty());
-    assert_eq!(fs::read(state.join("format")).unwrap(), br#"{"format":1}"#);
+    assert!(world.manager.loaded.borrow().contains(&world.running));
+    assert_eq!(fs::read(state.join("format")).unwrap(), final_marker);
 }

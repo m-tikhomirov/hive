@@ -22,11 +22,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) use authority::Command;
+pub(crate) use authority::{Command, Signed};
 pub(crate) use enrollment::{
     Installation, doctor_operator, enrollment_present, identity_directory, operator_only,
     plan_setup, replacement_source,
 };
+pub(crate) use transport::Mesh;
 pub(crate) fn require_worker(root: &Path) -> Result<()> {
     if operator_only(root)? {
         return Err(denied());

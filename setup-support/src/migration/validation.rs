@@ -66,12 +66,11 @@ impl Engine<'_> {
         step.validate_after(&staged)?;
         self.check_marker(&backup, receipt.from)?;
         self.check_marker(&staged, receipt.to)?;
-        let marker: hive_input::compatibility::Marker =
-            storage::record(&self.root.join(self.marker))?;
-        if marker.format != receipt.from && marker.format != receipt.to {
+        let marker = (self.marker_number)(&self.root.join(self.marker))?;
+        if marker != receipt.from && marker != receipt.to {
             return Err(invalid("Migration marker is inconsistent with its intent."));
         }
-        if marker.format == receipt.to {
+        if marker == receipt.to {
             for change in &receipt.files {
                 if snapshot(&storage::scoped(self.root, &change.path)?)? != change.after {
                     return Err(invalid(
@@ -148,9 +147,7 @@ impl Engine<'_> {
     }
 
     pub(super) fn check_marker(&self, root: &Path, expected: u32) -> Result<()> {
-        let marker: hive_input::compatibility::Marker =
-            storage::record(&storage::scoped(root, self.marker)?)?;
-        if marker.format != expected {
+        if (self.marker_number)(&storage::scoped(root, self.marker)?)? != expected {
             return Err(invalid(
                 "Migration marker disagrees with its registered step.",
             ));

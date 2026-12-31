@@ -5,10 +5,10 @@ use crate::{
     compatibility,
     error::{Error, Result},
 };
-use hive_input::compatibility::Marker;
+use hive_input::compatibility::HiveMarker;
 use std::{fs, io, os::unix::fs::PermissionsExt, path::Path};
 
-pub(super) const BYTES: &[u8] = b"{\"format\":3}\n";
+pub(super) const BYTES: &[u8] = b"{\"format\":3,\"layout\":\"trusted_mesh\"}\n";
 pub(super) const RELEASED_V1: u32 = 1;
 
 pub(super) fn check(root: &Path) -> Result<bool> {
@@ -46,7 +46,7 @@ pub(super) fn migration_marker(root: &Path) -> Result<Option<u32>> {
         return Err(unsupported());
     }
     let bytes = super::read_json_bytes(&path, super::Replaced::Refuse)?;
-    let marker = hive_input::compatibility::record::decode_with::<Marker>(&bytes, |value| {
+    let marker = hive_input::compatibility::record::decode_with::<HiveMarker>(&bytes, |value| {
         if value
             .get("format")
             .and_then(serde_json::Value::as_u64)
@@ -54,10 +54,17 @@ pub(super) fn migration_marker(root: &Path) -> Result<Option<u32>> {
         {
             return Ok(());
         }
-        hive_input::compatibility::record::classify(value, &compatibility::STATE)
+        hive_input::compatibility::record::classify(value, &compatibility::STATE)?;
+        if value.get("layout").is_none() {
+            return Err(hive_input::compatibility::record::Error::Version {
+                found: 3,
+                current: 3,
+            });
+        }
+        Ok(())
     })
     .map_err(record_error)?;
-    Ok(Some(marker.format))
+    Ok(Some(marker.number()))
 }
 
 pub(super) fn upgrade_required() -> Error {
@@ -226,8 +233,8 @@ mod tests {
             assert!(!state.root.join("format").exists());
             drop(state.initialize().unwrap());
             let bytes = fs::read(state.root.join("format")).unwrap();
-            let marker: Marker = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(marker, Marker::current(&compatibility::STATE));
+            let marker: HiveMarker = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(marker.number(), compatibility::STATE.current);
             crate::compatibility::contract("v3/state-marker.json", &marker);
             drop(state.initialize().unwrap());
             assert_eq!(fs::read(state.root.join("format")).unwrap(), bytes);
@@ -269,6 +276,11 @@ mod tests {
                 "newer_format",
             ),
             (b"{\"format\":0}".as_slice(), "unsupported_schema"),
+            (b"{\"format\":3}".as_slice(), "unsupported_schema"),
+            (
+                b"{\"format\":3,\"layout\":null}".as_slice(),
+                "state_inconsistent",
+            ),
             (b"[1]".as_slice(), "state_inconsistent"),
             (
                 b"{\"format\":1,\"extra\":false}".as_slice(),

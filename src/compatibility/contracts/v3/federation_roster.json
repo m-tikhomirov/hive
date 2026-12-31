@@ -1,6 +1,7 @@
 [
   {
     "format": 1,
+    "trust": "trusted_mesh",
     "federation": "11111111111111111111111111111111",
     "revision": 2,
     "members": [
@@ -17,8 +18,8 @@
   },
   {
     "format": 1,
-    "payload": "eyJmb3JtYXQiOjEsImZlZGVyYXRpb24iOiIxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInJldmlzaW9uIjoyLCJtZW1iZXJzIjpbeyJzbG90IjoxLCJnZW5lcmF0aW9uIjoxLCJhbGlhcyI6IndvcmtlciIsImFkZHJlc3MiOiIxMjcuMC4wLjE6ODk5OSIsImNlcnRpZmljYXRlIjoiZml4dHVyZSIsIm9wZXJhdG9yIjpmYWxzZSwicmV0aXJlZCI6ZmFsc2V9XX0=",
+    "payload": "eyJmb3JtYXQiOjEsInRydXN0IjoidHJ1c3RlZF9tZXNoIiwiZmVkZXJhdGlvbiI6IjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwicmV2aXNpb24iOjIsIm1lbWJlcnMiOlt7InNsb3QiOjEsImdlbmVyYXRpb24iOjEsImFsaWFzIjoid29ya2VyIiwiYWRkcmVzcyI6IjEyNy4wLjAuMTo4OTk5IiwiY2VydGlmaWNhdGUiOiJmaXh0dXJlIiwib3BlcmF0b3IiOmZhbHNlLCJyZXRpcmVkIjpmYWxzZX1dfQ==",
     "signature": "fixture"
   },
-  "aGl2ZS1yb3N0ZXItdjEAAAAAAAAA1HsiZm9ybWF0IjoxLCJmZWRlcmF0aW9uIjoiMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJyZXZpc2lvbiI6MiwibWVtYmVycyI6W3sic2xvdCI6MSwiZ2VuZXJhdGlvbiI6MSwiYWxpYXMiOiJ3b3JrZXIiLCJhZGRyZXNzIjoiMTI3LjAuMC4xOjg5OTkiLCJjZXJ0aWZpY2F0ZSI6ImZpeHR1cmUiLCJvcGVyYXRvciI6ZmFsc2UsInJldGlyZWQiOmZhbHNlfV19"
+  "aGl2ZS1yb3N0ZXItdjEAAAAAAAAA63siZm9ybWF0IjoxLCJ0cnVzdCI6InRydXN0ZWRfbWVzaCIsImZlZGVyYXRpb24iOiIxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInJldmlzaW9uIjoyLCJtZW1iZXJzIjpbeyJzbG90IjoxLCJnZW5lcmF0aW9uIjoxLCJhbGlhcyI6IndvcmtlciIsImFkZHJlc3MiOiIxMjcuMC4wLjE6ODk5OSIsImNlcnRpZmljYXRlIjoiZml4dHVyZSIsIm9wZXJhdG9yIjpmYWxzZSwicmV0aXJlZCI6ZmFsc2V9XX0="
 ]

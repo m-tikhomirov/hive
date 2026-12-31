@@ -104,7 +104,9 @@ fn released_format_upgrade_preserves_wal_relationships_and_replay() {
     let wal = fs::read(runtime.join("runtime.sqlite-wal")).unwrap();
     let step = upgrade::Upgrade::inspect(&root, 1).unwrap();
     step.validate_before(&root).unwrap();
-    let engine = Engine::new(&root, &root, Path::new("format"), &|| Ok(())).unwrap();
+    let engine = Engine::new(&root, &root, Path::new("format"), &|| Ok(()))
+        .unwrap()
+        .with_hive_marker();
     let receipt = engine.apply(&step, &atomic_fs::DefaultBarriers).unwrap();
     let backup = root.join("backups").join(receipt.backup);
     assert_eq!(fs::read(backup.join("format")).unwrap(), marker);
@@ -212,7 +214,9 @@ fn released_format_recovers_on_both_sides_of_marker_publication() {
         {
             let owner = state.migration_ownership().unwrap();
             let check = || owner.check().map_err(io::Error::other);
-            let engine = Engine::new(&root, &root, Path::new("format"), &check).unwrap();
+            let engine = Engine::new(&root, &root, Path::new("format"), &check)
+                .unwrap()
+                .with_hive_marker();
             assert!(
                 engine
                     .apply(

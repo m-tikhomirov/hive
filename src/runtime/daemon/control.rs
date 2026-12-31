@@ -327,12 +327,33 @@ async fn read_request(read: tokio::net::unix::OwnedReadHalf) -> Result<IncomingR
     )
     .await
     .map_err(|cause| invalid_request().with_source(cause))??;
-    let request_data: Value = hive_input::decode::json_value(line.as_bytes())
+    let mut request_data: Value = hive_input::decode::json_value(line.as_bytes())
         .map_err(|cause| invalid_request().with_source(cause))?;
     // The current outer protocol is strict; operation argument handling retains
     // its existing exact raw fingerprint and actionable validation semantics.
     if !request_data.is_object() {
         return Err(invalid_request());
+    }
+    let identity_error = || {
+        api::InputContext::Control.error(
+            hive_input::Code::InvalidRequestId,
+            "/id",
+            "a request ID string of 1..128 UTF-8 bytes without control characters",
+        )
+    };
+    if request_data.get("protocol").and_then(Value::as_u64) == Some(3) {
+        let id = request_data.get_mut("id").ok_or_else(identity_error)?;
+        if id.is_string() {
+            return Err(Error::incompatible_protocol(
+                "This request uses the preliminary Hive 0.3.0 control envelope. Install the replacement CLI and daemon together.",
+            ));
+        }
+        let wrapped = id
+            .as_object_mut()
+            .filter(|o| o.len() == 1)
+            .and_then(|o| o.remove("request"))
+            .ok_or_else(identity_error)?;
+        *id = wrapped;
     }
     let request_data: ControlInput = serde_json::from_value(request_data)
         .map_err(|cause| invalid_request().with_source(cause))?;
@@ -349,13 +370,6 @@ async fn read_request(read: tokio::net::unix::OwnedReadHalf) -> Result<IncomingR
             source: None,
         });
     }
-    let identity_error = || {
-        api::InputContext::Control.error(
-            hive_input::Code::InvalidRequestId,
-            "/id",
-            "a request ID string of 1..128 UTF-8 bytes without control characters",
-        )
-    };
     let id = request_data
         .id
         .optional(api::InputContext::Control, "/id", "a request ID string")

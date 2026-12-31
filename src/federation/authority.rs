@@ -168,6 +168,7 @@ pub(super) struct Member {
 #[serde(deny_unknown_fields)]
 pub(super) struct Roster {
     pub format: u32,
+    trust: hive_input::compatibility::Mesh,
     pub federation: String,
     pub revision: i64,
     #[serde(deserialize_with = "hive_input::decode::objects")]
@@ -207,7 +208,7 @@ impl Roster {
 }
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Signed {
+pub(crate) struct Signed {
     pub format: u32,
     pub payload: String,
     pub signature: String,
@@ -218,7 +219,7 @@ fn framed(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok([b"hive-roster-v1".as_slice(), &n.to_be_bytes(), bytes].concat())
 }
 impl Signed {
-    pub fn verify(&self, key: &str) -> Result<Roster> {
+    pub(super) fn verify(&self, key: &str) -> Result<Roster> {
         Self::authenticated_roster(&self.authenticate(key)?)
     }
     pub(super) fn authenticate(&self, key: &str) -> Result<Vec<u8>> {
@@ -589,6 +590,7 @@ pub(super) fn command(root: &Path, cmd: &Command) -> Result<Value> {
                 spent: Vec::new(),
                 roster: Roster {
                     format: 1,
+                    trust: hive_input::compatibility::Mesh::TrustedMesh,
                     federation: {
                         let bytes: [u8; 16] = ring::rand::generate(&SystemRandom::new())
                             .map_err(|_| damaged())?
@@ -636,6 +638,7 @@ fn federation_authority_contract() {
         spent: vec![],
         roster: Roster {
             format: 1,
+            trust: hive_input::compatibility::Mesh::TrustedMesh,
             federation: "0".repeat(32),
             revision: 1,
             members: vec![],
@@ -648,6 +651,7 @@ fn federation_authority_contract() {
 fn federation_roster_contract() {
     let roster = Roster {
         format: 1,
+        trust: hive_input::compatibility::Mesh::TrustedMesh,
         federation: "1".repeat(32),
         revision: 2,
         members: vec![Member {
@@ -660,6 +664,9 @@ fn federation_roster_contract() {
             retired: false,
         }],
     };
+    let mut preliminary = serde_json::to_value(&roster).unwrap();
+    preliminary.as_object_mut().unwrap().remove("trust");
+    assert!(Signed::authenticated_roster(&encode(&preliminary).unwrap()).is_err());
     let payload = encode(&roster).unwrap();
     let record = Signed {
         format: 1,

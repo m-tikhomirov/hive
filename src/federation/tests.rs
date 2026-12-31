@@ -159,6 +159,68 @@ fn signatures_and_retirement_are_enforced() {
     assert!(net.open(0).is_err());
     assert!(run(root, &Command::Resume).is_err());
 }
+#[test]
+fn roster_relay_rejects_forgery_and_recovers_after_anchor_publication() {
+    use sha2::{Digest as _, Sha256};
+    let net = Network::new(3);
+    let (db, node) = net.open(0).unwrap();
+    let mesh = node.mesh.as_ref().unwrap();
+    let old: Signed = load(&net.roster).unwrap();
+    let revision = old.verify(&net.key).unwrap().revision;
+    let path = net.dir.path().join("key1/enrollment.json");
+    let before = std::fs::read(&path).unwrap();
+    assert!(mesh.queue_roster(old, revision, "different").is_err());
+    let next = net.roster.with_extension("retired");
+    run(
+        &net.roots[0],
+        &Command::Retire {
+            authority: net.authority.clone(),
+            slot: 3,
+        },
+    )
+    .unwrap();
+    run(
+        &net.roots[0],
+        &Command::Roster {
+            authority: net.authority.clone(),
+            out: next.clone(),
+        },
+    )
+    .unwrap();
+    let signed: Signed = load(&next).unwrap();
+    let updated = signed.verify(&net.key).unwrap();
+    let hash = format!("{:x}", Sha256::digest(encode(&updated).unwrap()));
+    let mut bad = signed.clone();
+    bad.signature = B64.encode([0; 64]);
+    assert!(mesh.queue_roster(bad, updated.revision, &hash).is_err());
+    assert!(
+        mesh.queue_roster(signed.clone(), updated.revision + 1, &hash)
+            .is_err()
+    );
+    assert!(
+        mesh.queue_roster(signed.clone(), updated.revision, "bad")
+            .is_err()
+    );
+    assert_eq!(std::fs::read(path).unwrap(), before);
+    let current = |db: &rusqlite::Connection| {
+        db.query_row("SELECT revision FROM dh_node", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert_eq!(current(&db), revision);
+    let tx = db.unchecked_transaction().unwrap();
+    node.install_update(&tx, signed).unwrap();
+    tx.rollback().unwrap();
+    assert_eq!(current(&db), revision);
+    drop((db, node));
+    let (db, _node) = net.open(0).unwrap();
+    assert_eq!(current(&db), updated.revision);
+    assert!(
+        db.query_row("SELECT retired FROM dh_streams WHERE peer=3", [], |r| r
+            .get::<_, bool>(0))
+            .unwrap()
+    );
+}
+
 #[tokio::test]
 async fn signed_members_authenticate_on_the_connected_stream() {
     let net = Network::new(3);

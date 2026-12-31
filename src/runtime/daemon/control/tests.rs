@@ -404,6 +404,10 @@ async fn control_protocol_is_required_strict_and_checked_before_dispatch() {
     use tokio::io::AsyncWriteExt;
     for (raw, code) in [
         (
+            r#"{"protocol":3,"id":"preliminary","args":{"op":"shutdown"}}"#,
+            "incompatible_protocol",
+        ),
+        (
             r#"{"protocol":4,"id":"future","args":{"op":"shutdown"}}"#,
             "incompatible_protocol",
         ),

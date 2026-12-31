@@ -23,8 +23,9 @@ impl State {
         let owner = self.migration_ownership()?;
         let check = || owner.check().map_err(std::io::Error::other);
         let root = self.root.canonicalize().map_err(Error::state_io_from)?;
-        let engine =
-            Engine::new(&root, &root, Path::new("format"), &check).map_err(Error::state_io_from)?;
+        let engine = Engine::new(&root, &root, Path::new("format"), &check)
+            .map_err(Error::state_io_from)?
+            .with_hive_marker();
         let pending = engine.pending().map_err(Error::state_io_from)?;
         let current = compatibility::STATE.current;
         let version = owner.format();

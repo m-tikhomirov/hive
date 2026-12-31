@@ -52,10 +52,23 @@ fn unavailable(cause: std::io::Error) -> Error {
 #[derive(Serialize)]
 struct ClientRequest<'a, T> {
     protocol: u32,
-    id: &'a str,
+    id: WireId<'a>,
     args: T,
 }
+// The outer fields are also understood by released protocol 1 and 2
+// servers. They check the protocol before inspecting the request ID.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum WireId<'a> {
+    Local(&'a str),
+    Mesh { request: &'a str },
+}
 fn request(protocol: u32, id: &str, args: impl Serialize) -> Value {
+    let id = if protocol == 3 {
+        WireId::Mesh { request: id }
+    } else {
+        WireId::Local(id)
+    };
     api::value(ClientRequest { protocol, id, args })
 }
 

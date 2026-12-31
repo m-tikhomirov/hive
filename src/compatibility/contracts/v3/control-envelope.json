@@ -2,6 +2,8 @@
   "args": {
     "op": "ping"
   },
-  "id": "request-1",
+  "id": {
+    "request": "request-1"
+  },
   "protocol": 3
 }

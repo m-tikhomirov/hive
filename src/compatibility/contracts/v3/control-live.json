@@ -81,7 +81,9 @@
         "op": "attach",
         "target": "AGENT_ID"
       },
-      "id": "attach-1",
+      "id": {
+        "request": "attach-1"
+      },
       "protocol": 3
     },
     {
@@ -90,7 +92,9 @@
         "op": "attach",
         "target": "AGENT_ID"
       },
-      "id": "attach-after-1",
+      "id": {
+        "request": "attach-after-1"
+      },
       "protocol": 3
     },
     {
@@ -100,7 +104,9 @@
         "op": "attach",
         "target": "AGENT_ID"
       },
-      "id": "attach-before-1",
+      "id": {
+        "request": "attach-before-1"
+      },
       "protocol": 3
     },
     {
@@ -116,7 +122,9 @@
         "target": "AGENT_ID",
         "wait_ms": 25000
       },
-      "id": "live-1",
+      "id": {
+        "request": "live-1"
+      },
       "protocol": 3
     },
     {
@@ -129,7 +137,9 @@
         "root": "AGENT_ID",
         "wait_ms": 25000
       },
-      "id": "tree-1",
+      "id": {
+        "request": "tree-1"
+      },
       "protocol": 3
     },
     {
@@ -137,14 +147,18 @@
         "all": true,
         "op": "tree"
       },
-      "id": "tree-all-1",
+      "id": {
+        "request": "tree-all-1"
+      },
       "protocol": 3
     },
     {
       "args": {
         "op": "roles"
       },
-      "id": "roles-1",
+      "id": {
+        "request": "roles-1"
+      },
       "protocol": 3
     }
   ]

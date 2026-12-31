@@ -1,6 +1,7 @@
 [
   {
     "format": 1,
+    "trust": "trusted_mesh",
     "federation": "00000000000000000000000000000000",
     "slot": 1,
     "authority": "fixture",
@@ -14,6 +15,7 @@
     "format": 1,
     "binding": {
       "format": 1,
+      "trust": "trusted_mesh",
       "federation": "00000000000000000000000000000000",
       "slot": 1,
       "authority": "fixture",

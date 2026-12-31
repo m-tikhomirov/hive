@@ -3,7 +3,7 @@
 use super::Attempts;
 use super::{
     Error, Result,
-    authority::{Member, Roster},
+    authority::{Member, Roster, Signed},
     binary, denied, encode,
     enrollment::Key,
     invalid,
@@ -132,6 +132,7 @@ pub(super) fn validate_certificate(s: &str) -> Result<()> {
 #[serde(deny_unknown_fields)]
 struct Hello {
     protocol: u32,
+    trust: hive_input::compatibility::Mesh,
     federation: String,
     revision: String,
     roster_hash: String,
@@ -207,7 +208,14 @@ struct Snapshots {
     inbound: directory::Receiver,
     refresh: tokio::time::Instant,
 }
+struct Proof {
+    signed: Signed,
+    authority: String,
+}
+
 pub(crate) struct Mesh {
+    proof: Option<Proof>,
+    updates: tokio::sync::watch::Sender<Option<Signed>>,
     failures: Vec<Outage>,
     unknown: Outage,
     roster: Roster,
@@ -257,6 +265,8 @@ impl Mesh {
             .map(|_| Arc::new(tokio::sync::Semaphore::new(1)))
             .collect();
         Ok(Self {
+            proof: None,
+            updates: tokio::sync::watch::channel(None).0,
             failures: roster.members.iter().map(|_| Outage::default()).collect(),
             unknown: Outage::default(),
             roster,
@@ -267,6 +277,47 @@ impl Mesh {
         })
     }
 
+    pub(super) fn with_proof(mut self, signed: Signed, authority: String) -> Self {
+        self.proof = Some(Proof { signed, authority });
+        self
+    }
+    async fn relay(&self, stream: &mut Stream, remote: &Hello) -> Result<()> {
+        let proof = self.proof.as_ref().ok_or_else(denied)?;
+        let revision = remote
+            .revision
+            .parse::<i64>()
+            .map_err(|e| denied().with_source(e))?;
+        if revision < self.roster.revision {
+            return send(stream, &proof.signed).await;
+        }
+        if revision == self.roster.revision {
+            return Err(denied());
+        }
+        let signed: Signed = receive(stream, MAX_FRAME).await?;
+        self.queue_roster(signed, revision, &remote.roster_hash)
+    }
+    pub(super) fn queue_roster(&self, signed: Signed, revision: i64, hash: &str) -> Result<()> {
+        let proof = self.proof.as_ref().ok_or_else(denied)?;
+        let updated = signed.verify(&proof.authority)?;
+        super::enrollment::check_update(&self.roster, &updated)?;
+        use sha2::Digest as _;
+        if updated.revision != revision
+            || hash != format!("{:x}", sha2::Sha256::digest(encode(&updated)?))
+            || updated.member(self.me.slot)?.certificate != self.me.certificate
+        {
+            return Err(denied());
+        }
+        // One valid successor suffices. If another peer is further ahead,
+        // the next connection will continue from the newly persisted roster.
+        self.updates.send_if_modified(|pending| {
+            if pending.is_some() {
+                return false;
+            }
+            *pending = Some(signed);
+            true
+        });
+        Ok(())
+    }
     #[cfg(test)]
     pub(super) async fn handshake(
         &self,
@@ -320,6 +371,7 @@ impl Mesh {
         context.phase = "hello_protocol";
         let hello = Hello {
             protocol: 1,
+            trust: hive_input::compatibility::Mesh::TrustedMesh,
             federation: self.roster.federation.clone(),
             revision: self.roster.revision.to_string(),
             roster_hash: {
@@ -342,6 +394,9 @@ impl Mesh {
         uuid::Uuid::parse_str(&remote.nonce).map_err(|e| denied().with_source(e))?;
         if remote.roster_hash != hello.roster_hash || remote.revision != hello.revision {
             context.phase = "roster_mismatch";
+            self.relay(&mut stream, &remote).await?;
+            // Neither side admits application traffic until a fresh TLS
+            // connection agrees on the new roster.
             return Err(denied());
         }
         Ok((stream, peer.slot))
@@ -434,6 +489,29 @@ impl Mesh {
         shutdown: Arc<AtomicBool>,
         hub: Option<Shared>,
     ) -> Result<()> {
+        let mut current = self;
+        loop {
+            let mut updates = current.updates.subscribe();
+            current
+                .serve_revision(&shutdown, hub.as_ref(), &mut updates)
+                .await?;
+            if shutdown.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            let next = updates.borrow_and_update().clone().ok_or_else(invalid)?;
+            current = hub
+                .as_ref()
+                .ok_or_else(invalid)?
+                .install_roster(next)
+                .await?;
+        }
+    }
+    async fn serve_revision(
+        self: &Arc<Self>,
+        shutdown: &AtomicBool,
+        hub: Option<&Shared>,
+        updates: &mut tokio::sync::watch::Receiver<Option<Signed>>,
+    ) -> Result<()> {
         let mut peers = JoinSet::new();
         for m in self
             .roster
@@ -443,7 +521,7 @@ impl Mesh {
         {
             let m = m.clone();
             let mesh = self.clone();
-            let hub = hub.clone().ok_or_else(invalid)?;
+            let hub = hub.cloned().ok_or_else(invalid)?;
             peers.spawn(async move {
                 mesh.dial(&m, &hub).await;
             });
@@ -457,6 +535,9 @@ impl Mesh {
                 break Ok(());
             }
             tokio::select! {
+                changed = updates.changed() => {
+                    break changed.map_err(|e|invalid().with_source(e));
+                }
                 ()=tokio::time::sleep_until(retry),if listener.is_none()=>{
                     match self.bind(){
                         Ok(socket)=>{failures.recovered(false);listener=Some(socket);},
@@ -473,7 +554,7 @@ impl Mesh {
                             failures.recovered(true);
                             delay=250;
                             let mesh=self.clone();
-                            let Some(hub)=hub.clone() else {continue;};
+                            let Some(hub)=hub.cloned() else {continue;};
                             peers.spawn(async move{
                                 mesh.link(socket,None,None,&hub).await;
                             });
@@ -771,6 +852,7 @@ fn peer_protocol_contract() {
     use super::id::{Id, Kind};
     let v = Hello {
         protocol: 1,
+        trust: hive_input::compatibility::Mesh::TrustedMesh,
         federation: "0".repeat(32),
         revision: "1".into(),
         roster_hash: "a".repeat(64),
@@ -778,6 +860,9 @@ fn peer_protocol_contract() {
         peer: "2".into(),
         nonce: uuid::Uuid::nil().to_string(),
     };
+    let mut preliminary = serde_json::to_value(&v).unwrap();
+    preliminary.as_object_mut().unwrap().remove("trust");
+    assert!(wire_record::<Hello>(&encode(&preliminary).unwrap()).is_err());
     let page = directory::Publisher::default()
         .pages(
             &v.federation,

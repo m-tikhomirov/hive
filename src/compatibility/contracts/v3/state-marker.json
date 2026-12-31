@@ -1,3 +1,4 @@
 {
-  "format": 3
+  "format": 3,
+  "layout": "trusted_mesh"
 }
