@@ -87,7 +87,7 @@ fn daemon_start_initializes_a_fresh_root_before_creating_its_log() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         marker.unwrap(),
-        format!("{{\"format\":{}}}\n", hive::compatibility::STATE.current).as_bytes()
+        b"{\"format\":3,\"layout\":\"trusted_mesh\"}\n"
     );
     assert!(shutdown.is_ok(), "{shutdown:?}");
     assert!(stopped.is_some(), "fresh daemon did not remove its socket");
