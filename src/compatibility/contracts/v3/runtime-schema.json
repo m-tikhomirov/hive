@@ -293,7 +293,7 @@
   },
   {
     "name": "dh_inbound",
-    "sql": "CREATE TABLE dh_inbound(\n    message TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    serial INTEGER NOT NULL,\n    recipient TEXT NOT NULL,\n    external INTEGER NOT NULL,\n    pending INTEGER NOT NULL DEFAULT 1,\n    UNIQUE(peer,serial)\n) STRICT"
+    "sql": "CREATE TABLE dh_inbound(\n    message TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    serial INTEGER NOT NULL,\n    issuer INTEGER NOT NULL,\n    operation TEXT UNIQUE,\n    recipient TEXT NOT NULL,\n    external INTEGER NOT NULL,\n    pending INTEGER NOT NULL DEFAULT 1,\n    UNIQUE(issuer,serial)\n) STRICT"
   },
   {
     "name": "dh_knowledge_keys",
@@ -310,6 +310,10 @@
   {
     "name": "dh_knowledge_writes",
     "sql": "CREATE TABLE dh_knowledge_writes(\n    operation TEXT PRIMARY KEY, peer INTEGER NOT NULL, binding TEXT NOT NULL,\n    digest TEXT NOT NULL, request TEXT, attempts INTEGER NOT NULL,\n    decision TEXT\n) STRICT"
+  },
+  {
+    "name": "dh_live_history",
+    "sql": "CREATE INDEX dh_live_history ON dh_operations(sender,peer,recipient,cursor)"
   },
   {
     "name": "dh_mail_capacity",
@@ -329,7 +333,7 @@
   },
   {
     "name": "dh_operations",
-    "sql": "CREATE TABLE dh_operations(\n    id TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    token TEXT NOT NULL,\n    response TEXT\n) STRICT"
+    "sql": "CREATE TABLE dh_operations(\n    id TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    token TEXT NOT NULL,\n    sender TEXT,\n    cursor INTEGER,\n    recipient INTEGER,\n    message TEXT UNIQUE,\n    outcome TEXT,\n    response TEXT\n) STRICT"
   },
   {
     "name": "dh_operator_only",
@@ -337,19 +341,19 @@
   },
   {
     "name": "dh_outbound",
-    "sql": "CREATE INDEX dh_outbound ON dh_outbox(sender,peer,recipient,seq)"
+    "sql": "CREATE INDEX dh_outbound ON dh_outbox(sender,peer,recipient,cursor)"
   },
   {
     "name": "dh_outbox",
-    "sql": "CREATE TABLE dh_outbox(\n    message TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    seq INTEGER NOT NULL,\n    sender TEXT NOT NULL,\n    recipient INTEGER NOT NULL,\n    body TEXT,\n    digest TEXT NOT NULL,\n    identity_check BLOB NOT NULL CHECK(length(identity_check)=32),\n    has_files INTEGER NOT NULL DEFAULT 0 CHECK(has_files IN (0,1)),\n    attempted INTEGER NOT NULL DEFAULT 0,\n    skip INTEGER NOT NULL DEFAULT 0,\n    state TEXT NOT NULL DEFAULT 'queued_remote',\n    outcome TEXT,\n    notified INTEGER NOT NULL DEFAULT 0,\n    UNIQUE(peer,seq)\n) STRICT"
+    "sql": "CREATE TABLE dh_outbox(\n    message TEXT PRIMARY KEY,\n    peer INTEGER NOT NULL,\n    seq INTEGER NOT NULL,\n    sender TEXT NOT NULL,\n    recipient INTEGER NOT NULL,\n    cursor INTEGER NOT NULL,\n    not_before INTEGER,\n    body TEXT,\n    digest TEXT NOT NULL,\n    identity_check BLOB NOT NULL CHECK(length(identity_check)=32),\n    has_files INTEGER NOT NULL DEFAULT 0 CHECK(has_files IN (0,1)),\n    attempted INTEGER NOT NULL DEFAULT 0,\n    skip INTEGER NOT NULL DEFAULT 0,\n    state TEXT NOT NULL DEFAULT 'queued_remote',\n    outcome TEXT,\n    notified INTEGER NOT NULL DEFAULT 0,\n    UNIQUE(peer,seq)\n) STRICT"
   },
   {
     "name": "dh_outcomes",
-    "sql": "CREATE TABLE dh_outcomes(\n    peer INTEGER NOT NULL,\n    serial INTEGER NOT NULL,\n    state TEXT NOT NULL,\n    PRIMARY KEY(peer,serial)\n) STRICT"
+    "sql": "CREATE TABLE dh_outcomes(\n    peer INTEGER NOT NULL,\n    serial INTEGER NOT NULL,\n    issuer INTEGER NOT NULL,\n    operation TEXT,\n    state TEXT NOT NULL,\n    PRIMARY KEY(peer,issuer,serial)\n) STRICT"
   },
   {
     "name": "dh_parcel_release",
-    "sql": "CREATE TRIGGER dh_parcel_release AFTER DELETE ON messages BEGIN\n    DELETE FROM dh_parcels WHERE message=old.id AND root IS NULL;\nEND"
+    "sql": "CREATE TRIGGER dh_parcel_release AFTER DELETE ON messages WHEN old.state<>'scheduled' BEGIN\n    DELETE FROM dh_parcels WHERE message=old.id AND root IS NULL;\nEND"
   },
   {
     "name": "dh_parcel_settle",
@@ -413,7 +417,11 @@
   },
   {
     "name": "dh_terminal",
-    "sql": "CREATE TRIGGER dh_terminal AFTER UPDATE OF state ON messages\nWHEN new.state IN ('failed','interrupted','uncertain','undeliverable','completed')\n AND EXISTS(SELECT 1 FROM dh_inbound WHERE message=new.id AND pending=1)\nBEGIN\n    INSERT INTO dh_outcomes(peer,serial,state)\n      SELECT i.peer,i.serial,new.state FROM dh_inbound i JOIN dh_streams s ON i.peer=s.peer\n      WHERE i.message=new.id AND i.external=0 AND s.retired=0 AND new.state<>'completed';\n    UPDATE dh_inbound SET pending=0 WHERE message=new.id;\nEND"
+    "sql": "CREATE TRIGGER dh_terminal AFTER UPDATE OF state ON messages\nWHEN new.state IN ('failed','interrupted','uncertain','undeliverable','completed','stale_turn')\n AND EXISTS(SELECT 1 FROM dh_inbound WHERE message=new.id AND pending=1)\nBEGIN\n    INSERT INTO dh_outcomes(peer,issuer,serial,operation,state)\n      SELECT i.peer,i.issuer,i.serial,i.operation,new.state FROM dh_inbound i JOIN dh_streams s ON i.peer=s.peer\n      WHERE i.message=new.id AND i.external=0 AND s.retired=0 AND new.state<>'completed';\n    UPDATE dh_inbound SET pending=0 WHERE message=new.id;\nEND"
+  },
+  {
+    "name": "dh_terminal_insert",
+    "sql": "CREATE TRIGGER dh_terminal_insert AFTER INSERT ON messages\nWHEN new.state IN ('failed','interrupted','uncertain','undeliverable','completed','stale_turn')\n AND EXISTS(SELECT 1 FROM dh_inbound WHERE message=new.id AND pending=1)\nBEGIN\n    INSERT INTO dh_outcomes(peer,issuer,serial,operation,state)\n      SELECT i.peer,i.issuer,i.serial,i.operation,new.state FROM dh_inbound i JOIN dh_streams s ON i.peer=s.peer\n      WHERE i.message=new.id AND i.external=0 AND s.retired=0 AND new.state<>'completed';\n    UPDATE dh_inbound SET pending=0 WHERE message=new.id;\nEND"
   },
   {
     "name": "dh_turn_name",

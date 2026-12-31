@@ -8,7 +8,12 @@ use crate::{
         mail::{Answer, Lookup},
         operations::{Change, Decision, Intent, Operation, Permission, Refusal, Reply, Token},
     },
-    runtime::{Core, api, domain::Agent, preflight::request::Facts, store::Queries},
+    runtime::{
+        Core, api,
+        domain::{Agent, DeliveryMode},
+        preflight::request::Facts,
+        store::Queries,
+    },
 };
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
@@ -187,7 +192,9 @@ impl Intent {
     // the origin durably binds the contact, precondition and operation ID.
     fn descriptor(&self) -> Self {
         let mut minimal = self.clone();
+        minimal.files.clear();
         match &mut minimal.change {
+            Change::Live { body, .. } => body.clear(),
             Change::Spawn { body, name, .. } => {
                 body.clear();
                 *name = None;
@@ -207,6 +214,14 @@ impl Intent {
 impl Refusal {
     fn from_error(error: &Error) -> Self {
         match error.code() {
+            "stale_turn" => Self::StaleTurn,
+            "agent_busy" if error.message() == Self::MailboxFull.error().message() => {
+                Self::MailboxFull
+            }
+            "remote_refused" if error.message() == Self::AttachmentLimit.error().message() => {
+                Self::AttachmentLimit
+            }
+            "unsupported_operation" => Self::Unsupported,
             "no_active_turn" => Self::NoTurn,
             "invalid_response" => Self::InvalidResponse,
             _ if matches!(error, Error::Input { input, .. } if matches!(input.field(), "/action"|"/reason"|"/content")) => {
@@ -216,7 +231,7 @@ impl Refusal {
             "agent_busy" => Self::Busy,
             "agent_releasing" => Self::Releasing,
             "agent_limit" => Self::Capacity,
-            "agent_completed" => Self::Completed,
+            "agent_completed" | "agent_purged" => Self::Completed,
             "binding_conflict" => Self::Stale,
             "invalid_request" if error.message() == denied().message() => Self::Denied,
             "invalid_request" | "invalid_path" => Self::Invalid,
@@ -225,8 +240,20 @@ impl Refusal {
     }
     fn error(self) -> Error {
         match self {
+            Self::Unsupported => Error::unsupported_operation(
+                "The owner does not support this operation for this agent or build.",
+            ),
+            Self::MailboxFull => Error::agent_busy(
+                "Remote mailbox is full. This request ID is closed. Use a new ID after space is available.",
+            ),
+            Self::AttachmentLimit => Error::remote_refused(
+                "Remote attachment limit reached. This request ID is closed. Use a new ID after freeing space.",
+            ),
+            Self::StaleTurn => {
+                Error::stale_turn("The steering target is no longer the active turn.")
+            }
             Self::NoTurn => Error::no_active_turn(
-                "No active turn to interrupt. This request ID is closed. Use a new ID for a new attempt.",
+                "There is no active turn. This request ID is closed. Use a new ID for a new attempt.",
             ),
             Self::Closed => Error::approval_closed(
                 "This approval is no longer pending. This request ID is closed. Use a new ID for a new attempt.",

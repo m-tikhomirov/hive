@@ -7,9 +7,11 @@
     "The owner retired before confirming the operation. The outcome is uncertain. Do not resubmit this work."
   ],
   "remote_refused": [
+    "Remote attachment limit reached. This request ID is closed. Use a new ID after freeing space.",
     "The owner could not complete this operation. This request ID is closed. Use a new ID for a new attempt."
   ],
   "agent_busy": [
+    "Remote mailbox is full. This request ID is closed. Use a new ID after space is available.",
     "Wait for the current transition to finish. This request ID is closed. Use a new ID for a new attempt.",
     "Agent is interrupting or already has eight pending remote or Comb calls.",
     "Wait for the current transition before resuming."
@@ -276,7 +278,7 @@
     "This data uses a newer format. The required product release is unknown to this build; keep the data unchanged and use its producing build or a newer supported build."
   ],
   "no_active_turn": [
-    "No active turn to interrupt. This request ID is closed. Use a new ID for a new attempt.",
+    "There is no active turn. This request ID is closed. Use a new ID for a new attempt.",
     "Approval requests require an active provider turn.",
     "No active turn to interrupt.",
     "Steering requires an active, unpaused turn.",
@@ -516,6 +518,7 @@
     "Requested reasoning effort is absent from the model catalog."
   ],
   "unsupported_operation": [
+    "The owner does not support this operation for this agent or build.",
     "This installation is not enrolled. Run hivectl federation join before managing membership.",
     "Live cursors are local. Use hivectl read AGENT_ID --follow or hivectl attach AGENT_ID for a remote agent.",
     "Native sandbox diagnostics are for external callers only.",

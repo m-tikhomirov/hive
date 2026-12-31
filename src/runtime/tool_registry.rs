@@ -9,7 +9,8 @@ use sha2::{Digest, Sha256};
 /// Both the worker and provider callback queue retire these on interrupt.
 pub(super) fn deferred(name: &str, args: &Value) -> bool {
     (matches!(name, "hive_spawn" | "hive_agents") && args.get("node").is_some())
-        || (matches!(name, "hive_read" | "hive_status" | "hive_terminate")
+        || ((matches!(name, "hive_read" | "hive_status" | "hive_terminate")
+            || name == "hive_send" && matches!(args["mode"].as_str(), Some("steer" | "redirect")))
             && args["target"]
                 .as_str()
                 .is_some_and(|s| s.starts_with("dh1.") || s.starts_with("artifact:dh1.")))

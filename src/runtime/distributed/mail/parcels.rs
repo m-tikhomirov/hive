@@ -47,13 +47,7 @@ impl Send {
                     "next-turn for a remote message",
                 ));
             }
-            if !args.delay_seconds.is_missing() {
-                return Err(Op::Send.error(
-                    hive_input::Code::ConflictingArguments,
-                    "/delay_seconds",
-                    "omit delay for a remote message",
-                ));
-            }
+            crate::runtime::scheduled::delay(args)?;
         }
         Ok(prior)
     }
@@ -70,62 +64,70 @@ impl Send {
         if !scope.member(self.to.issuer)? || self.to.issuer == scope.slot {
             return Err(denied());
         }
-        let config = core.config();
-        let mut credentials = Vec::new();
-        let mut configs: Vec<_> = config.loaded.iter().map(|c| c.path.clone()).collect();
-        for role in config.roles.values() {
-            configs.extend(role.config.iter().cloned());
-            credentials.extend(role.comb.iter().map(|b| b.credential_file.clone()));
-        }
-        // Credentials remain pinned when a role or the global default changes.
-        credentials.extend(scope.retained_credentials()?);
-        let workspace = if let Some(local) = self.caller.agent_id() {
-            let agent = core.store().agent(local)?;
-            eligible(&agent)?;
-            Some(agent.cwd)
-        } else {
-            None
-        };
-        for p in config.auth_profiles.values() {
-            credentials.extend(p.api_key_file.iter().cloned());
-            credentials.extend(p.adc.iter().map(|a| a.credentials_file.clone()));
-        }
-        credentials.extend(config.comb.iter().map(|c| c.credential_file.clone()));
-        credentials.extend(
-            config
-                .comb_collectors
-                .values()
-                .map(|c| c.credential_file.clone()),
-        );
-        // Include exported stores even if not the local default. The external
-        // service registration has its own protected directory.
-        let mut stmt=scope.db.prepare("SELECT registration,json_extract(binding,'$.credential_file'),json_extract(binding,'$.root') FROM dh_knowledge_roots").runtime()?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            })
-            .runtime()?;
-        for row in rows {
-            let (record, file, store) = row.runtime()?;
-            credentials.extend([
-                PathBuf::from(record),
-                file.into(),
-                PathBuf::from(store).join("comb.sock"),
-            ]);
-        }
-        Ok(Export {
-            private: core.state().root.clone(),
-            configs,
-            root: workspace.clone().unwrap_or_else(|| PathBuf::from("/")),
-            credentials,
-            workspace,
-            paths,
-        })
+        export_plan(core, &self.caller, paths)
     }
+}
+pub(in crate::runtime::distributed) fn export_plan(
+    core: &Core,
+    caller: &Caller,
+    paths: Vec<PathBuf>,
+) -> Result<Export> {
+    let scope = Scope::read(core.store().distributed())?;
+    let config = core.config();
+    let mut credentials = Vec::new();
+    let mut configs: Vec<_> = config.loaded.iter().map(|c| c.path.clone()).collect();
+    for role in config.roles.values() {
+        configs.extend(role.config.iter().cloned());
+        credentials.extend(role.comb.iter().map(|b| b.credential_file.clone()));
+    }
+    // Credentials remain pinned when a role or the global default changes.
+    credentials.extend(scope.retained_credentials()?);
+    let workspace = if let Some(local) = caller.agent_id() {
+        let agent = core.store().agent(local)?;
+        eligible(&agent)?;
+        Some(agent.cwd)
+    } else {
+        None
+    };
+    for p in config.auth_profiles.values() {
+        credentials.extend(p.api_key_file.iter().cloned());
+        credentials.extend(p.adc.iter().map(|a| a.credentials_file.clone()));
+    }
+    credentials.extend(config.comb.iter().map(|c| c.credential_file.clone()));
+    credentials.extend(
+        config
+            .comb_collectors
+            .values()
+            .map(|c| c.credential_file.clone()),
+    );
+    // Include exported stores even if not the local default. The external
+    // service registration has its own protected directory.
+    let mut stmt=scope.db.prepare("SELECT registration,json_extract(binding,'$.credential_file'),json_extract(binding,'$.root') FROM dh_knowledge_roots").runtime()?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .runtime()?;
+    for row in rows {
+        let (record, file, store) = row.runtime()?;
+        credentials.extend([
+            PathBuf::from(record),
+            file.into(),
+            PathBuf::from(store).join("comb.sock"),
+        ]);
+    }
+    Ok(Export {
+        private: core.state().root.clone(),
+        configs,
+        root: workspace.clone().unwrap_or_else(|| PathBuf::from("/")),
+        credentials,
+        workspace,
+        paths,
+    })
 }
 impl Scope<'_> {
     pub(super) fn retained_credentials(&self) -> Result<Vec<PathBuf>> {
@@ -155,7 +157,7 @@ impl Scope<'_> {
         self.db.query_row("SELECT coalesce(sum(charge) FILTER(WHERE peer=?1),0)+?2<=16777216 AND coalesce(sum(charge),0)+?2<=134217728 FROM dh_parcels WHERE (root IS NOT NULL)=?3",
             params![peer,charge,outbound],|r|r.get(0)).runtime()
     }
-    pub(super) fn save_transfer(
+    pub(in crate::runtime::distributed) fn save_transfer(
         &self,
         message: &str,
         peer: i64,
@@ -219,8 +221,17 @@ impl Shared {
                     eligible(&core.store().agent(agent)?)?;
                 }
                 let scope = Scope::read(core.store().distributed())?;
+                let Request::Send(args) = &send.request.request else {
+                    return Err(invalid());
+                };
+                let at = crate::runtime::scheduled::delay(args)?
+                    .map(|n| crate::runtime::scheduled::not_before(crate::state::wall_time(), n))
+                    .transpose()?
+                    .map(i64::try_from)
+                    .transpose()
+                    .map_err(|e| invalid().with_source(e))?;
                 let result =
-                    scope.enqueue_message(send.caller.name(), send.to, send.text, parcel)?;
+                    scope.enqueue_message(send.caller.name(), send.to, send.text, (parcel, at))?;
                 core.store().remember_protocol(
                     send.caller.name(),
                     &send.id,
@@ -251,7 +262,8 @@ impl Shared {
                     }));
                 }
                 let letter = env.letter.as_ref().ok_or_else(invalid)?;
-                if s.recipient(core, peer, &letter.to)?.is_none()
+                if s.recipient(core, peer, &letter.to, letter.future())?
+                    .is_err()
                     || !s.capacity(peer, transfer_size(&letter.files)?, false)?
                 {
                     // Retained files consume space until purge. Retrying cannot

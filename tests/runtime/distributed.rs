@@ -705,6 +705,8 @@ fn operator_project_worker_lifecycle_is_owner_bound_and_idempotent() {
     assert!(agent.contains(".2.a."));
     assert_eq!(master.call_id("project-worker", request.clone()), spawned);
     b.settled(agent);
+    let startup = master.ok(json!({"op":"message_result","message_id":spawned["message_id"]}));
+    assert_eq!(startup["output"]["text"], "reply:from-b", "{startup}");
     // Simulate the origin dying after the owner committed but before
     // recording the reply. A moved alias cannot retarget this operation.
     master.shutdown();
@@ -807,9 +809,27 @@ fn operator_project_worker_lifecycle_is_owner_bound_and_idempotent() {
         "{page}"
     );
     assert!(!page.to_string().contains(b.tmp.path().to_str().unwrap()));
-    ctl(
+    let large = ctl(
         &master,
-        &["send", agent, "--body", "join-output:utf8", "--wait"],
+        &[
+            "send",
+            agent,
+            "--mode",
+            "redirect",
+            "--body",
+            "join-output:utf8",
+            "--wait",
+        ],
+    );
+    let overflow = large["result"]["output"]["artifact"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{large}"));
+    let chunk = ctl(&master, &["output", overflow, "--limit", "128"]);
+    assert!(
+        chunk["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("{\"text\":\"🙂")
     );
     b.settled(agent);
     master.expect_err(json!({"op":"interrupt","target":agent}), "no_active_turn");
@@ -898,6 +918,10 @@ fn operator_project_worker_lifecycle_is_owner_bound_and_idempotent() {
     }
     b.wait_purgeable(agent);
     b.ok(json!({"op":"purge","target":agent}));
+    master.expect_err(
+        json!({"op":"send","target":agent,"mode":"steer","body":"too late"}),
+        "agent_purged",
+    );
     master.expect_err(json!({"op":"approval","approval_id":q}), "invalid_request");
     master.expect_err(
         json!({"op":"respond","approval_id":q,"action":"accept"}),
@@ -1118,7 +1142,7 @@ fn remote_receipts(a: &Harness, target: &str, message: &str) {
             "/op",
         ),
         (
-            json!({"op":"send","target":target,"delay_seconds":4,"body":"late"}),
+            json!({"op":"send","target":target,"delay_seconds":0,"body":"late"}),
             "/delay_seconds",
         ),
     ] {
@@ -1288,4 +1312,230 @@ fn bare_authority_identity_and_roster_paths_use_the_calling_directory() {
         assert_eq!(reply["error"]["field"], "--out");
     }
     assert!(!home.join("absent").exists());
+}
+
+#[test]
+fn live_messages_and_startup_have_one_owner_receipt_and_snapshot() {
+    let (mut a, mut b) = pair();
+    projects(&b);
+    a.start();
+    b.start();
+    let other = b.spawn("reply:ready");
+    see(&a, "beta", &other);
+    let file = a.tmp.path().canonicalize().unwrap().join("source.txt");
+    let request = json!({"op":"spawn","node":"beta","project":"api","role":"reviewer","body":"hold","attachments":[file]});
+    fs::write(&file, "startup").unwrap();
+    let spawn = a.call_id("start-once", request.clone());
+    let agent = spawn["agent_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{spawn}"));
+    fs::remove_file(&file).unwrap();
+    assert_eq!(spawn, a.call_id("start-once", request));
+    b.wait(agent, |v| v.state == "running");
+    let startup = &spawn["message_id"];
+    let steer = a.ok(json!({"op":"send","target":agent,"mode":"steer","body":"continue"}));
+    let wait = |message: &Value| {
+        ctl(
+            &a,
+            &[
+                "wait",
+                "--message",
+                message.as_str().unwrap(),
+                "--timeout",
+                "10",
+            ],
+        )
+    };
+    support::wait::wait_until(
+        support::wait::TEST_TIMEOUT,
+        support::wait::POLL_INTERVAL,
+        "steer reaches the running turn",
+        || {
+            let delivery = a.ok(json!({"op":"message_result","message_id":steer["message_id"]}));
+            (delivery["delivery_state"] == "submitted").then_some(())
+        },
+    );
+    let request = json!({"op":"send","mode":"redirect","target":agent,"body":"reply:redirection","attachments":[file]});
+    fs::write(&file, "redirect").unwrap();
+    let redirect = a.call_id("redirect-once", request.clone());
+    fs::remove_file(&file).unwrap();
+    assert!(
+        redirect["message_id"]
+            .as_str()
+            .is_some_and(|id| id.contains(".2.m.")),
+        "{redirect}"
+    );
+    assert_eq!(a.call_id("redirect-once", request), redirect);
+    let result = wait(&redirect["message_id"]);
+    assert_eq!(result["outcome"], "replied", "{result}");
+    assert_eq!(
+        result["result"]["output"]["text"], "reply:redirection",
+        "{result}"
+    );
+    let page = ctl(&a, &["messages", agent, "--limit", "2"]);
+    assert_eq!(page["messages"][0]["id"], redirect["message_id"]);
+    assert_eq!(page["messages"][1]["id"], steer["message_id"]);
+    let earlier = a.ok(json!({"op":"messages","target":agent,"before":page["next_before"]}));
+    assert_eq!(&earlier["messages"][0]["id"], startup);
+    let first = a.ok(json!({"op":"message_result","message_id":startup}));
+    assert_eq!(first["delivery_state"], "interrupted", "{first}");
+    let rows = b.ok(json!({"op":"messages","target":agent}));
+    for (id, text) in [(startup, "startup"), (&redirect["message_id"], "redirect")] {
+        let row = rows["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| &r["id"] == id)
+            .unwrap();
+        let path = row["attachments"][0]["source"]["path"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{row}"));
+        assert_eq!(fs::read_to_string(path).unwrap(), text);
+    }
+    a.expect_err(
+        json!({"op":"send","target":agent,"mode":"steer","body":"too late"}),
+        "no_active_turn",
+    );
+}
+
+#[test]
+fn delayed_file_is_delivered_once_while_the_origin_sleeps() {
+    let (mut a, mut b) = pair();
+    let agent = peer_agent(&mut b);
+    a.start();
+    b.start();
+    see(&a, "beta", &agent);
+    let path = a.tmp.path().canonicalize().unwrap().join("proof.txt");
+    fs::write(&path, "immutable").unwrap();
+    let request = json!({"op":"send","target":agent,"body":"reply:late","delay_seconds":3,"attachments":[path]});
+    let accepted = a.call_id("scheduled-once", request.clone());
+    assert!(accepted["not_before"].is_number(), "{accepted}");
+    fs::remove_file(&path).unwrap();
+    let id = &accepted["message_id"];
+    support::wait::wait_until(
+        support::wait::TEST_TIMEOUT,
+        support::wait::POLL_INTERVAL,
+        "timer installed",
+        || {
+            let view = a.ok(json!({"op":"message_result","message_id":id}));
+            (view["delivery_state"] == "scheduled").then_some(())
+        },
+    );
+    a.shutdown();
+    let rows = support::wait::wait_until(
+        support::wait::TEST_TIMEOUT,
+        support::wait::POLL_INTERVAL,
+        "offline delivery",
+        || {
+            let view = b.ok(json!({"op":"messages","target":agent}));
+            view["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["id"] == *id && r["state"] == "completed")
+                .cloned()
+        },
+    );
+    assert_eq!(rows["not_before"], accepted["not_before"]);
+    assert_eq!(
+        fs::read_to_string(rows["attachments"][0]["source"]["path"].as_str().unwrap()).unwrap(),
+        "immutable"
+    );
+    let db = rusqlite::Connection::open(b.root.join("runtime/runtime.sqlite")).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM dh_parcels WHERE root IS NULL",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    a.start();
+    assert_eq!(a.call_id("scheduled-once", request), accepted);
+    see(&a, "beta", &agent);
+    let result = ctl(
+        &a,
+        &["wait", "--message", id.as_str().unwrap(), "--timeout", "10"],
+    );
+    assert_eq!(result["outcome"], "replied", "{result}");
+}
+
+#[test]
+fn hosted_redirect_outcome_precedes_lost_reply_and_is_acknowledged_once() {
+    let (mut a, mut b) = pair();
+    let sender = peer_agent(&mut a);
+    let target = peer_agent(&mut b);
+    a.start();
+    b.start();
+    see(&a, "beta", &target);
+    let args =
+        json!({"target":target,"mode":"redirect","body":"hold","request_id":"redirect-held"});
+    let sent = remote_tool(&a, &sender, "hive_send", args.clone());
+    b.wait(&target, |v| v.state == "running");
+    a.settled(&sender);
+    a.shutdown();
+    let db =
+        |f: &Harness| rusqlite::Connection::open(f.root.join("runtime/runtime.sqlite")).unwrap();
+    // Roll back only the observer's decision copy. The durable token survives.
+    assert_eq!(
+        db(&a)
+            .execute(
+                "UPDATE dh_operations SET response=NULL,message=NULL,recipient=NULL WHERE id=?1",
+                [sent["operation_id"].as_str().unwrap()]
+            )
+            .unwrap(),
+        1
+    );
+    b.ok(json!({"op":"interrupt","target":target}));
+    b.settled(&target);
+    let queued = || {
+        db(&b)
+            .query_row(
+                "SELECT count(*) FROM dh_outcomes WHERE operation=?1 AND state='interrupted'",
+                [sent["operation_id"].as_str().unwrap()],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(queued(), 1);
+    a.start();
+    see(&a, "beta", &target);
+    let notice = format!(
+        "Remote delivery of {} ended with interrupted.",
+        sent["message_id"].as_str().unwrap()
+    );
+    received(&a, &sender, "hive", &notice);
+    support::wait::wait_until(
+        support::wait::TEST_TIMEOUT,
+        support::wait::POLL_INTERVAL,
+        "failure acknowledged",
+        || (queued() == 0).then_some(()),
+    );
+    assert_eq!(
+        db(&b)
+            .query_row(
+                "SELECT pending FROM dh_inbound WHERE operation=?1",
+                [sent["operation_id"].as_str().unwrap()],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+    assert_eq!(remote_tool(&a, &sender, "hive_send", args), sent);
+    let history = remote_tool(&a, &sender, "hive_messages", json!({"target":target}));
+    assert_eq!(
+        history["messages"][0]["outcome"], "interrupted",
+        "{history}"
+    );
+    let rows = a.ok(json!({"op":"messages","target":sender}));
+    assert_eq!(
+        rows["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["body"] == notice)
+            .count(),
+        1
+    );
 }

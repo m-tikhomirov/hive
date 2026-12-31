@@ -19,6 +19,7 @@ use crate::{
 };
 use uuid::Uuid;
 mod parcels;
+pub(super) use parcels::export_plan;
 
 struct Loss {
     phase: &'static str,
@@ -57,14 +58,14 @@ impl Scope<'_> {
     }
     #[cfg(test)]
     fn enqueue(&self, sender: &str, to: Id, text: String) -> Result<Value> {
-        self.enqueue_message(sender, to, text, None)
+        self.enqueue_message(sender, to, text, (None, None))
     }
     fn enqueue_message(
         &self,
         sender: &str,
         to: Id,
         text: String,
-        parcel: Option<(String, Vec<Transfer>)>,
+        (parcel, not_before): (Option<(String, Vec<Transfer>)>, Option<i64>),
     ) -> Result<Value> {
         let peer = to.issuer;
         self.verify(&to, peer, Kind::Agent)?;
@@ -102,6 +103,7 @@ impl Scope<'_> {
             .runtime()?;
         let (root, files) = parcel.unzip();
         let letter = Letter {
+            not_before,
             files: files.unwrap_or_default(),
             to,
             from: self.sender(sender)?,
@@ -116,8 +118,8 @@ impl Scope<'_> {
         }
         self.db
             .execute(
-                "INSERT INTO dh_outbox(message,peer,seq,sender,recipient,body,digest,has_files,identity_check)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                "INSERT INTO dh_outbox(message,peer,seq,sender,recipient,body,digest,has_files,identity_check,not_before,cursor)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
                 params![
                     message,
                     peer,
@@ -127,11 +129,18 @@ impl Scope<'_> {
                     letter.text,
                     key.digest,
                     has_files,
-                    check
+                    check,not_before,serial
                 ],
             )
             .runtime()?;
-        Ok(json!({"message_id":key.id,"delivery_state":"queued_remote","recipient":letter.to}))
+        Ok({
+            let mut value =
+                json!({"message_id":key.id,"delivery_state":"queued_remote","recipient":letter.to});
+            if let Some(at) = not_before {
+                value["not_before"] = json!(at);
+            }
+            value
+        })
     }
     #[cfg(test)]
     fn head(&self, peer: i64) -> Result<Option<Envelope>> {
@@ -139,11 +148,11 @@ impl Scope<'_> {
             .map(|v| v.map(|item| item.envelope))
     }
     fn next_envelope(&self, peer: i64) -> Result<Option<Outbound>> {
-        let Some((seq,message,serial,sender,recipient,text,digest,skip,has_files,check))=self.db.query_row(
-            "SELECT o.seq,o.message,b.serial,o.sender,o.recipient,o.body,o.digest,o.skip,o.has_files,o.identity_check FROM dh_outbox o
+        let Some((seq,message,serial,sender,recipient,text,digest,skip,has_files,check,not_before))=self.db.query_row(
+            "SELECT o.seq,o.message,b.serial,o.sender,o.recipient,o.body,o.digest,o.skip,o.has_files,o.identity_check,o.not_before FROM dh_outbox o
              JOIN dh_ids b ON b.local=o.message AND b.kind='m'
              WHERE o.peer=?1 AND o.state='queued_remote' ORDER BY o.seq LIMIT 1",[peer],|r|
-                Ok((r.get(0)?,r.get::<_,String>(1)?,r.get(2)?,r.get::<_,String>(3)?,r.get(4)?,r.get::<_,String>(5)?,r.get(6)?,r.get::<_,bool>(7)?,r.get::<_,bool>(8)?,r.get::<_,[u8;32]>(9)?))
+                Ok((r.get(0)?,r.get::<_,String>(1)?,r.get(2)?,r.get::<_,String>(3)?,r.get(4)?,r.get::<_,String>(5)?,r.get(6)?,r.get::<_,bool>(7)?,r.get::<_,bool>(8)?,r.get::<_,[u8;32]>(9)?,r.get(10)?))
         ).optional().runtime()? else {return Ok(None)};
         let key = Key {
             seq,
@@ -167,6 +176,7 @@ impl Scope<'_> {
             match files {
                 Ok(files) => {
                     let original = Letter {
+                        not_before,
                         to,
                         from,
                         text,
@@ -211,11 +221,11 @@ impl Scope<'_> {
             "SELECT received,serial,digest,decision FROM dh_streams WHERE peer=?1 AND retired=0",[peer],
             |r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?))).optional().runtime()?.ok_or_else(denied)?;
         if key.seq == received && key.id.serial == serial && digest.as_ref() == Some(&key.digest) {
-            let decision = match decision.as_deref() {
-                Some("accepted") => Decision::Accepted,
-                Some("rejected") => Decision::Rejected,
-                _ => return Err(invalid()),
-            };
+            let decision: Decision =
+                serde_json::from_value(json!(decision)).map_err(|e| invalid().with_source(e))?;
+            if decision == Decision::Busy {
+                return Err(invalid());
+            }
             return Ok(Some(decision));
         }
         if received.checked_add(1) != Some(key.seq) || serial >= key.id.serial {
@@ -245,11 +255,10 @@ impl Scope<'_> {
         } else {
             Decision::Rejected
         };
-        let name = match decision {
-            Decision::Accepted => "accepted",
-            Decision::Rejected => "rejected",
-            Decision::Busy => return Ok(Receipt { key, decision }),
-        };
+        if decision == Decision::Busy {
+            return Ok(Receipt { key, decision });
+        }
+        let name = decision.code();
         self.db
             .execute(
                 "UPDATE dh_streams SET received=?2,serial=?3,digest=?4,decision=?5 WHERE peer=?1",
@@ -263,7 +272,8 @@ impl Scope<'_> {
         core: &Core,
         peer: i64,
         to: &Id,
-    ) -> Result<Option<crate::runtime::domain::Agent>> {
+        scheduled: bool,
+    ) -> Result<std::result::Result<crate::runtime::domain::Agent, Decision>> {
         self.verify(to, self.slot, Kind::Agent)?;
         let Some(target) = self
             .db
@@ -276,19 +286,45 @@ impl Scope<'_> {
             .optional()
             .runtime()?
         else {
-            return Ok(None);
+            return Ok(Err(Decision::RecipientEnded));
         };
         let agent = core.store().agent(&target)?;
-        if eligible(&agent).is_err() || agent.tool_catalog.number() < 3 {
-            return Ok(None);
+        if eligible(&agent).is_err() {
+            return Ok(Err(Decision::RecipientEnded));
         }
-        let room=self.db.query_row("SELECT (SELECT count(*) FROM dh_inbound WHERE peer=?1 AND recipient=?2 AND pending=1)<16",
-             params![peer,target],|r|r.get::<_,bool>(0)).runtime()?;
-        if !room {
-            return Ok(None);
+        if agent.tool_catalog.number() < 3 {
+            return Ok(Err(Decision::Unsupported));
         }
-
-        Ok(Some(agent))
+        if !self.inbox_room(peer, &target, scheduled)? {
+            return Ok(Err(Decision::MailboxFull));
+        }
+        Ok(Ok(agent))
+    }
+    pub(super) fn inbox_room(&self, peer: i64, recipient: &str, scheduled: bool) -> Result<bool> {
+        self.db
+            .query_row(
+                "SELECT count(*)<32 AND count(*) FILTER(WHERE (m.state='scheduled' AND m.not_before>unixepoch())=?3)<16
+            FROM dh_inbound i JOIN messages m ON m.id=i.message
+            WHERE i.peer=?1 AND i.recipient=?2 AND i.pending=1",
+                params![peer, recipient, scheduled],
+                |r| r.get(0),
+            )
+            .runtime()
+    }
+    pub(super) fn receive_capacity(&self, peer: i64, future: bool) -> Result<bool> {
+        self.db
+            .query_row(
+                "WITH charged(peer,future) AS (
+            SELECT i.peer,m.state='scheduled' AND m.not_before>unixepoch()
+            FROM dh_inbound i JOIN messages m ON m.id=i.message WHERE i.pending=1
+            UNION ALL SELECT peer,0 FROM dh_outcomes)
+            SELECT count(*) FILTER(WHERE peer=?1 AND future=?2)<256
+                AND count(*) FILTER(WHERE future=?2)<2048
+                AND count(*) FILTER(WHERE peer=?1)<512 AND count(*)<4096 FROM charged",
+                params![peer, future],
+                |r| r.get(0),
+            )
+            .runtime()
     }
     fn admit(
         &self,
@@ -299,9 +335,7 @@ impl Scope<'_> {
     ) -> Result<Decision> {
         let peer = id.issuer;
         self.verify(&letter.to, self.slot, Kind::Agent)?;
-        if files.len() != letter.files.len() {
-            return Ok(Decision::Rejected);
-        }
+        let future = letter.future();
         let external = letter.from.is_none();
         let sender = if let Some(from) = letter.from {
             self.verify(&from, peer, Kind::Agent)?;
@@ -309,24 +343,28 @@ impl Scope<'_> {
         } else {
             format!("external:{}.{}", self.network, peer)
         };
-        let Some(mut agent) = self.recipient(core, peer, &letter.to)? else {
-            return Ok(Decision::Rejected);
+        let mut agent = match self.recipient(core, peer, &letter.to, future)? {
+            Ok(agent) => agent,
+            Err(reason) => return Ok(reason),
         };
         let target = agent.id.clone();
-        if !files.is_empty() && !self.capacity(peer, transfer_size(&letter.files)?, false)? {
-            return Ok(Decision::Rejected);
+        if files.len() != letter.files.len()
+            || !files.is_empty() && !self.capacity(peer, transfer_size(&letter.files)?, false)?
+        {
+            return Ok(Decision::AttachmentLimit);
         }
-        let capacity=self.db.query_row("SELECT
-            (SELECT count(*) FROM dh_inbound WHERE peer=?1 AND pending=1)+(SELECT count(*) FROM dh_outcomes WHERE peer=?1)<256 AND
-            (SELECT count(*) FROM dh_inbound WHERE pending=1)+(SELECT count(*) FROM dh_outcomes)<2048",[peer],|r|r.get::<_,bool>(0)).runtime()?;
-        if !capacity {
-            return Ok(Decision::Busy);
+        if !self.receive_capacity(peer, future)? {
+            return Ok(if future {
+                Decision::MailboxFull
+            } else {
+                Decision::Busy
+            });
         }
         let message = Uuid::new_v4().to_string();
         if !files.is_empty() {
             self.save_transfer(&message, peer, &letter.files, None)?;
         }
-        self.db.execute("INSERT INTO dh_inbound(message,peer,serial,recipient,external) VALUES(?1,?2,?3,?4,?5)",
+        self.db.execute("INSERT INTO dh_inbound(message,peer,issuer,serial,recipient,external) VALUES(?1,?2,?2,?3,?4,?5)",
             params![message,peer,id.serial,target,external]).runtime()?;
         self.db
             .execute(
@@ -334,9 +372,17 @@ impl Scope<'_> {
                 params![message, peer, id.serial],
             )
             .runtime()?;
-        wake(core, &mut agent)?;
-        core.store()
-            .enqueue(&message, &sender, &target, &letter.text)?;
+        if let Some(at) = letter.not_before {
+            let at = u64::try_from(at).map_err(|e| invalid().with_source(e))?;
+            core.store().enqueue_scheduled(
+                crate::runtime::store::Input::new(&message, &sender, &target, &letter.text),
+                at,
+            )?;
+        } else {
+            wake(core, &mut agent)?;
+            core.store()
+                .enqueue(&message, &sender, &target, &letter.text)?;
+        }
         core.store().attach(&message, files)?;
         if external {
             core.store().track_call(&message)?;
@@ -344,6 +390,9 @@ impl Scope<'_> {
         core.store().event(&agent, EventKind::MessageAccepted, {
             let mut event =
                 json!({"id":message,"sender":sender,"body":letter.text,"sender_turn_id":null});
+            if let Some(at) = letter.not_before {
+                event["not_before"] = json!(at);
+            }
             if !files.is_empty() {
                 event["attachments"] = json!(files);
             }
@@ -361,17 +410,43 @@ impl Scope<'_> {
         } else {
             "rejected"
         };
-        let sender=self.db.query_row("UPDATE dh_outbox SET state=?1,body=NULL WHERE peer=?2 AND seq=?3 AND digest=?4
+        let sender=self.db.query_row("UPDATE dh_outbox SET state=?1,body=NULL,outcome=coalesce(outcome,?7) WHERE peer=?2 AND seq=?3 AND digest=?4
             AND seq=(SELECT min(seq) FROM dh_outbox WHERE peer=?2 AND state='queued_remote')
             AND attempted=1 AND message=(SELECT local FROM dh_ids WHERE issuer=?5 AND serial=?6 AND kind='m')
             AND (outcome IS NULL OR ?1='accepted') RETURNING sender",
-            params![status,peer,ack.key.seq,ack.key.digest,self.slot,ack.key.id.serial],|r|r.get::<_,String>(0)).optional().runtime()?.ok_or_else(denied)?;
-        if ack.decision == Decision::Rejected {
-            notice(core, &sender, &ack.key.id, status)?;
+            params![status,peer,ack.key.seq,ack.key.digest,self.slot,ack.key.id.serial,(status=="rejected").then(||ack.decision.code())],|r|r.get::<_,String>(0)).optional().runtime()?.ok_or_else(denied)?;
+        if status == "rejected" {
+            notice(core, &sender, &ack.key.id, ack.decision.code())?;
         }
         Ok(())
     }
     fn failure(&self, core: &Core, peer: i64, outcome: &Outcome) -> Result<()> {
+        if let Some(op) = &outcome.operation {
+            self.verify(op, self.slot, Kind::Operation)?;
+            self.verify(&outcome.id, peer, Kind::Message)?;
+            let (sender, old) = self
+                .db
+                .query_row(
+                    "SELECT sender,outcome FROM dh_operations
+                WHERE id=?1 AND peer=?2 AND sender<>'human' AND (message=?3 OR response IS NULL)",
+                    params![op.to_string(), peer, outcome.id.to_string()],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+                )
+                .optional()
+                .runtime()?
+                .ok_or_else(denied)?;
+            let name = outcome.failure.name();
+            if let Some(old) = old {
+                return if old == name { Ok(()) } else { Err(denied()) };
+            }
+            self.db
+                .execute(
+                    "UPDATE dh_operations SET outcome=?2,message=?3 WHERE id=?1",
+                    params![op.to_string(), name, outcome.id.to_string()],
+                )
+                .runtime()?;
+            return notice(core, &sender, &outcome.id, name);
+        }
         self.verify(&outcome.id, self.slot, Kind::Message)?;
         let (message,sender,old)=self.db.query_row("SELECT o.message,o.sender,o.outcome FROM dh_outbox o JOIN dh_ids b ON b.local=o.message
             WHERE b.issuer=?1 AND b.serial=?2 AND b.kind='m' AND o.peer=?3 AND o.sender<>'human' AND o.attempted=1 AND o.state IN ('accepted','queued_remote')",
@@ -389,12 +464,12 @@ impl Scope<'_> {
         notice(core, &sender, &outcome.id, name)
     }
     fn outcome(&self, peer: i64) -> Result<Option<Outcome>> {
-        let Some((serial, name)) = self
+        let Some((issuer,serial, name,operation)) = self
             .db
             .query_row(
-                "SELECT serial,state FROM dh_outcomes WHERE peer=?1 ORDER BY serial LIMIT 1",
+                "SELECT issuer,serial,state,operation FROM dh_outcomes WHERE peer=?1 ORDER BY issuer,serial LIMIT 1",
                 [peer],
-                |r| Ok((r.get(0)?, r.get::<_, String>(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?)),
             )
             .optional()
             .runtime()?
@@ -402,6 +477,7 @@ impl Scope<'_> {
             return Ok(None);
         };
         let failure = match name.as_str() {
+            "stale_turn" => Failure::StaleTurn,
             "failed" => Failure::Failed,
             "interrupted" => Failure::Interrupted,
             "undeliverable" => Failure::Undeliverable,
@@ -409,7 +485,8 @@ impl Scope<'_> {
             _ => return Err(invalid()),
         };
         Ok(Some(Outcome {
-            id: self.id(peer, Kind::Message, serial),
+            id: self.id(issuer, Kind::Message, serial),
+            operation: operation.map(|id| id.parse()).transpose()?,
             failure,
         }))
     }
@@ -568,8 +645,8 @@ impl Shared {
                     .store()
                     .distributed()
                     .execute(
-                        "DELETE FROM dh_outcomes WHERE peer=?1 AND serial=?2 AND state=?3",
-                        params![peer, o.id.serial, o.failure.name()],
+                        "DELETE FROM dh_outcomes WHERE peer=?1 AND serial=?2 AND state=?3 AND issuer=?4 AND operation IS ?5",
+                        params![peer, o.id.serial, o.failure.name(),o.id.issuer,o.operation.as_ref().map(ToString::to_string)],
                     )
                     .runtime()?
                     != 1

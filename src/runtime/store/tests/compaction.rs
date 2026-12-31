@@ -80,6 +80,7 @@ fn seed_calls(store: &Store) {
     for (id, status, accepted, expired) in [
         ("pending", "accepted", 0, 0),
         ("inflight", "submitted", 0, 0),
+        ("stale", "stale_turn", 0, 0),
         ("old", "completed", 0, 0),
         ("fresh", "completed", 50, 0),
         ("prior-expiry", "completed", 50, 1),
@@ -125,13 +126,13 @@ fn preview_matches_multi_batch_execution_without_changing_history_or_outputs() {
     let preview = compact_preview(temp.path(), 50, 2).unwrap();
     assert!(preview.dry_run);
     assert_eq!(preview.events_to_remove, 1041);
-    assert_eq!(preview.call_results_to_remove, 2);
+    assert_eq!(preview.call_results_to_remove, 3);
     assert_eq!(preview.orphan_artifacts_to_remove, 1);
     assert_eq!(preview.pending_artifact_deletions, 1);
     assert_eq!(preview.attachment_recovery, "not_evaluated");
     assert_eq!(count(&store, "event_retention"), 0);
     assert_eq!(count(&store, "events"), 1060);
-    assert_eq!(count(&store, "call_results"), 5);
+    assert_eq!(count(&store, "call_results"), 6);
     assert_eq!(count(&store, "artifact_deletions"), 1);
     for id in [&orphan, &pending] {
         assert_eq!(

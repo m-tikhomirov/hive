@@ -8,14 +8,21 @@ use sha2::{Digest as _, Sha256};
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Letter {
+    pub not_before: Option<i64>,
     pub to: Id,
     pub from: Option<Id>,
     pub text: String,
     #[serde(deserialize_with = "hive_input::decode::objects")]
     pub files: Vec<Transfer>,
 }
+impl Letter {
+    pub fn future(&self) -> bool {
+        self.not_before
+            .is_some_and(|at| at > crate::convert::capped_i64(crate::state::now()))
+    }
+}
 pub(crate) const TRANSFER_LIMIT: usize = 256 * 1024;
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Transfer {
     pub name: String,
@@ -93,7 +100,9 @@ impl Key {
                 .digest
                 .bytes()
                 .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-            || letter.is_some_and(|l| l.text.is_empty() || l.text.len() > 65536)
+            || letter.is_some_and(|l| {
+                l.not_before.is_some_and(|n| n < 0) || l.text.is_empty() || l.text.len() > 65536
+            })
         {
             return Err(invalid());
         }
@@ -121,7 +130,24 @@ pub(crate) struct Envelope {
 pub(crate) enum Decision {
     Accepted,
     Rejected,
+    RecipientEnded,
+    MailboxFull,
+    Unsupported,
+    AttachmentLimit,
     Busy,
+}
+impl Decision {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Rejected => "rejected",
+            Self::RecipientEnded => "recipient_ended",
+            Self::MailboxFull => "mailbox_full",
+            Self::Unsupported => "unsupported",
+            Self::AttachmentLimit => "attachment_limit",
+            Self::Accepted => "accepted",
+            Self::Busy => "busy",
+        }
+    }
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -135,6 +161,7 @@ pub(crate) enum Failure {
     Failed,
     Interrupted,
     Uncertain,
+    StaleTurn,
     Undeliverable,
 }
 impl Failure {
@@ -143,6 +170,7 @@ impl Failure {
             Self::Failed => "failed",
             Self::Interrupted => "interrupted",
             Self::Uncertain => "uncertain",
+            Self::StaleTurn => "stale_turn",
             Self::Undeliverable => "undeliverable",
         }
     }
@@ -150,6 +178,7 @@ impl Failure {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Outcome {
+    pub operation: Option<Id>,
     pub id: Id,
     pub failure: Failure,
 }

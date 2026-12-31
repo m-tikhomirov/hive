@@ -141,8 +141,8 @@ impl Anchor {
             AND NOT EXISTS(SELECT 1 FROM dh_ids b WHERE (issuer=dh_node.slot AND serial>dh_node.used)
                 OR (issuer!=dh_node.slot AND (kind<>'m' OR NOT EXISTS(SELECT 1 FROM dh_inbound i
                         WHERE i.message=b.local AND i.peer=b.issuer AND i.serial=b.serial))))
-            AND NOT EXISTS(SELECT 1 FROM dh_inbound i WHERE i.peer=dh_node.slot OR NOT EXISTS(
-                SELECT 1 FROM dh_ids b WHERE b.kind='m' AND b.local=i.message AND b.issuer=i.peer AND b.serial=i.serial))
+            AND NOT EXISTS(SELECT 1 FROM dh_inbound i WHERE i.peer=dh_node.slot OR i.issuer<>CASE WHEN i.operation IS NULL THEN i.peer ELSE dh_node.slot END OR NOT EXISTS(
+                SELECT 1 FROM dh_ids b WHERE b.kind='m' AND b.local=i.message AND b.issuer=i.issuer AND b.serial=i.serial))
             AND NOT EXISTS(SELECT 1 FROM agents a WHERE (dh_node.scan_after IS NULL OR a.id<=dh_node.scan_after)
                AND NOT EXISTS(SELECT 1 FROM dh_ids WHERE kind='a' AND local=a.id))
             AND NOT EXISTS(SELECT 1 FROM dh_ids WHERE kind='a' AND local>dh_node.scan_after)

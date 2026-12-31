@@ -81,9 +81,39 @@ impl Scope<'_> {
         Ok((canonical, metadata.dev(), metadata.ino()))
     }
     fn agent_proof(agent: &Agent) -> Result<String> {
-        // Hash the rehydrated record. Current turn, execution and control
-        // are hot columns and intentionally absent from agents.data.
-        digest(&(agent, &agent.execution_id, &agent.turn_id, &agent.control))
+        digest(&(
+            &agent.id,
+            agent.state,
+            &agent.execution_id,
+            &agent.turn_id,
+            &agent.last_attempted_turn,
+            agent.reserved_turn.as_ref().map(|r| &r.message_id),
+            &agent.control,
+            agent.paused,
+            agent.redirect_pending,
+        ))
+    }
+    fn live_proof(agent: &Agent, mode: DeliveryMode) -> Result<String> {
+        // A finished turn still names the input it consumed. This lets
+        // redirect cross that finish only until a new reservation or claim.
+        let current = agent.turn_id.as_ref().or_else(|| {
+            if mode != DeliveryMode::Redirect {
+                return None;
+            }
+            let last = agent.last_finished_turn.as_ref()?;
+            (agent.execution_id.as_ref() == Some(&last.execution)
+                && agent.last_attempted_turn.as_ref().map(|t| &t.message) == last.message.as_ref())
+            .then_some(&last.turn)
+        });
+        digest(&(
+            &agent.id,
+            &agent.execution_id,
+            current,
+            &agent.last_attempted_turn,
+            agent.reserved_turn.as_ref().map(|r| &r.message_id),
+            &agent.control,
+            agent.redirect_pending,
+        ))
     }
     fn resolve_change(
         &self,
@@ -100,6 +130,7 @@ impl Scope<'_> {
             if !matches!(
                 intent.change,
                 Change::Spawn { .. }
+                    | Change::Live { .. }
                     | Change::Control {
                         action: Permission::Terminate,
                         ..
@@ -108,25 +139,33 @@ impl Scope<'_> {
                 return Err(denied());
             }
         }
+        if !intent.files.is_empty() {
+            if !matches!(intent.change, Change::Spawn { .. } | Change::Live { .. }) {
+                return Err(denied());
+            }
+            crate::federation::mail::transfer_size(&intent.files)?;
+        }
         let (request, proof) = match &intent.change {
+            Change::Live { target, mode, body } => {
+                if *mode == DeliveryMode::NextTurn {
+                    return Err(denied());
+                }
+                self.verify(target, self.slot, Kind::Agent)?;
+                let agent = core.store().agent(&self.local(&target.to_string(), "a")?)?;
+                if agent.tool_catalog.number() < 3 {
+                    return Err(Refusal::Unsupported.error());
+                }
+                let args = api::SendArgs {
+                    target: agent.id.clone().into(),
+                    mode: (*mode).into(),
+                    body: body.clone().into(),
+                    ..Default::default()
+                };
+                (Request::Send(args), Self::live_proof(&agent, *mode)?)
+            }
             Change::Spawn { .. } => Self::resolve_spawn(core, peer, intent)?,
             Change::Control { target, action } => {
-                let agent = self.target(core.store(), peer, target)?;
-                let args = api::TargetArgs {
-                    target: agent.id.clone().into(),
-                };
-                let request = match action {
-                    Permission::Stop => Request::Stop(args),
-                    Permission::Resume => Request::Resume(args),
-                    Permission::Interrupt => Request::Interrupt(args),
-                    Permission::Terminate => Request::Terminate(args),
-                };
-                let workspace = if *action == Permission::Resume {
-                    Some(Self::workspace(peer, &agent.cwd)?)
-                } else {
-                    None
-                };
-                (request, digest(&(Self::agent_proof(&agent)?, workspace))?)
+                self.control_request(core, peer, target, *action)?
             }
             Change::Respond { args } => {
                 let address = args.approval_id.as_str().ok_or_else(invalid)?;
@@ -158,12 +197,35 @@ impl Scope<'_> {
             proof,
             intent.descriptor(),
         ))?;
-        Ok((
-            RequestEnvelope::from_request(request).with_control_protocol(Some(3)),
-            stamp,
-        ))
+        let mut args = RequestEnvelope::from_request(request).with_control_protocol(Some(3));
+        args.peer_files.clone_from(&intent.files);
+        Ok((args, stamp))
     }
 
+    fn control_request(
+        &self,
+        core: &Core,
+        peer: i64,
+        target: &Id,
+        action: Permission,
+    ) -> Result<(Request, String)> {
+        let agent = self.target(core.store(), peer, target)?;
+        let args = api::TargetArgs {
+            target: agent.id.clone().into(),
+        };
+        let request = match action {
+            Permission::Stop => Request::Stop(args),
+            Permission::Resume => Request::Resume(args),
+            Permission::Interrupt => Request::Interrupt(args),
+            Permission::Terminate => Request::Terminate(args),
+        };
+        let workspace = if action == Permission::Resume {
+            Some(Self::workspace(peer, &agent.cwd)?)
+        } else {
+            None
+        };
+        Ok((request, digest(&(Self::agent_proof(&agent)?, workspace))?))
+    }
     fn resolve_spawn(core: &Core, peer: i64, intent: &Intent) -> Result<(Request, String)> {
         let config = core.config();
         let policy = &config.distributed;
@@ -225,6 +287,15 @@ impl Scope<'_> {
         let granted=self.db.query_row("SELECT EXISTS(SELECT 1 FROM dh_permits WHERE peer=?1 AND nonce=?2 AND digest=?3 AND proof=?4 AND expires>unixepoch())",
             params![peer,token.nonce,token.digest,proof],|r|r.get::<_,bool>(0)).runtime()?;
         if !granted {
+            if matches!(
+                intent.change,
+                Change::Live {
+                    mode: DeliveryMode::Steer,
+                    ..
+                }
+            ) {
+                return Err(Refusal::StaleTurn.error());
+            }
             return Err(Refusal::Stale.error());
         }
         Ok(request)
@@ -241,7 +312,17 @@ impl Core {
             return Err(denied());
         }
         let s = Scope::read(self.store().distributed())?;
-        let (_, proof) = s.resolve_change(self, peer, intent)?;
+        let (_, proof) = match s.resolve_change(self, peer, intent) {
+            Err(e)
+                if matches!(intent.change, Change::Live { .. })
+                    && matches!(e.code(), "agent_purged" | "unsupported_operation") =>
+            {
+                return Ok(Reply::LiveRefusal {
+                    reason: Refusal::from_error(&e),
+                });
+            }
+            other => other?,
+        };
         s.db.execute("DELETE FROM dh_permits WHERE expires<=unixepoch()", [])
             .runtime()?;
         let nonce = Uuid::new_v4().to_string();
@@ -259,7 +340,13 @@ impl Core {
         let s = Scope::read(self.store().distributed())?;
         let args = s.permit(self, peer, token, &intent)?;
         let name = intent.agent.as_ref().map_or_else(
-            || format!("operator:{}.{peer}", s.network),
+            || {
+                if matches!(intent.change, Change::Live { .. } | Change::Spawn { .. }) {
+                    format!("external:{}.{peer}", s.network)
+                } else {
+                    format!("operator:{}.{peer}", s.network)
+                }
+            },
             ToString::to_string,
         );
         Ok((
@@ -296,7 +383,25 @@ impl Core {
                 s.qualified(reply[key].as_str().ok_or_else(invalid)?, kind)?
                     .parse()
             };
+            if matches!(p.intent.change,Change::Live{..}|Change::Spawn{..}) {
+                let message=reply["message_id"].as_str().ok_or_else(invalid)?;
+                let serial=qualified("message_id","m")?.serial;
+                let recipient=reply["agent_id"].as_str().or_else(||reply["recipient"].as_str()).ok_or_else(invalid)?;
+                if !s.receive_capacity(p.peer,false)? || !s.inbox_room(p.peer,recipient,false)?{
+                    return Err(Refusal::MailboxFull.error());
+                }
+                let external=p.intent.agent.is_none();
+                s.db.execute("INSERT INTO dh_inbound(message,peer,issuer,serial,recipient,external,operation) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                    params![message,p.peer,s.slot,serial,recipient,external,p.token.id.to_string()]).runtime()?;
+                if !p.intent.files.is_empty(){
+                    s.save_transfer(message,p.peer,&p.intent.files,None).map_err(|e|if e.code()=="daemon_busy"{
+                        Refusal::AttachmentLimit.error().with_source(e)
+                    }else{e})?;
+                }
+                if external {core.store().track_call(message)?;}
+            }
             let decision = match &p.intent.change {
+                Change::Live{target,mode,..}=>Decision::Sent{recipient:target.clone(),mode:*mode,message_id:qualified("message_id","m")?},
                 Change::Spawn { project, .. } => {
                     let worker = core
                         .store()

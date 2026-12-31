@@ -92,7 +92,7 @@ impl Calls {
             .transpose()
     }
 }
-const MAX_FRAME: usize = 2 * 1024 * 1024;
+const MAX_FRAME: usize = 4 * 1024 * 1024;
 type Stream = TlsStream<TcpStream>;
 fn certificate(s: &str) -> Result<CertificateDer<'static>> {
     Ok(CertificateDer::from(binary(s)?))
@@ -910,6 +910,7 @@ fn peer_protocol_contract() {
         serial: 12,
     };
     let letter = mail::Letter {
+        not_before: Some(100),
         from: None,
         to: Id {
             issuer: 2,
@@ -934,6 +935,7 @@ fn peer_protocol_contract() {
             decision: mail::Decision::Accepted,
         }),
         confirmation: Some(mail::Outcome {
+            operation: None,
             id,
             failure: mail::Failure::Interrupted,
         }),

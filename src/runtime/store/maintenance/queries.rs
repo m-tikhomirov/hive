@@ -33,7 +33,7 @@ const EXPIRABLE_CALLS: &str = r"
 SELECT c.message_id
 FROM call_results c JOIN deliveries d ON d.message_id=c.message_id
 WHERE c.accepted_at < ?1
-    AND d.status IN ('completed', 'interrupted', 'failed', 'uncertain', 'undeliverable')
+    AND d.status IN ('completed', 'interrupted', 'failed', 'uncertain', 'undeliverable','stale_turn')
     AND NOT EXISTS (SELECT 1 FROM task_turns t JOIN agents a ON a.id=t.agent
         WHERE t.message=c.message_id AND a.task_outcome='open' AND a.expired=0)
 ";

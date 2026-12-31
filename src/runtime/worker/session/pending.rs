@@ -57,12 +57,14 @@ impl SessionLoop<'_> {
         else {
             return false;
         };
-        matches!(name, "hive_read" | "hive_status" | "hive_terminate")
-            && target
-                .strip_prefix("artifact:")
-                .unwrap_or(target)
-                .parse::<crate::federation::id::Id>()
-                .is_ok_and(|id| id.issuer == local)
+        matches!(
+            name,
+            "hive_read" | "hive_status" | "hive_terminate" | "hive_send"
+        ) && target
+            .strip_prefix("artifact:")
+            .unwrap_or(target)
+            .parse::<crate::federation::id::Id>()
+            .is_ok_and(|id| id.issuer == local)
     }
     async fn saturated(&mut self, frame: &IncomingFrame, name: &str) -> Result<bool> {
         if !self.interrupt_sent && name == "hive_agents" {

@@ -73,9 +73,9 @@ pub(super) const SCHEDULED_PROOF: &str = "\nSELECT (d.message_id IS NOT NULL\n  
     AND d.provider IS NULL\n        AND d.thread IS NULL\n        AND d.recipient_turn IS \
     NULL\n        AND d.call_expired = 0\n        AND c.start_seq IS NULL\n        AND \
     c.output IS NULL\n        AND coalesce(c.output_final, 0) = 0\n        AND (\n            \
-    (?2 = 'human' AND c.message_id IS NOT NULL AND d.sender_turn IS NULL\n                AND \
+    ((?2 = 'human' OR EXISTS(SELECT 1 FROM dh_inbound WHERE message=?1 AND external=1)) AND c.message_id IS NOT NULL AND d.sender_turn IS NULL\n                AND \
     typeof(c.accepted_at) = 'integer' AND c.accepted_at >= 0)\n            OR (?2 != 'human' \
-    AND c.message_id IS NULL AND NOT EXISTS (\n                SELECT 1 FROM messages WHERE \
+    AND c.message_id IS NULL AND NOT EXISTS(SELECT 1 FROM dh_inbound WHERE message=?1 AND external=1) AND NOT EXISTS (\n                SELECT 1 FROM messages WHERE \
     id=?1 AND join_id IS NOT NULL))\n            OR (?2 != 'human' AND c.message_id IS NOT \
     NULL\n                AND typeof(c.accepted_at)='integer' AND c.accepted_at>=0 AND EXISTS \
     (\n                    SELECT 1 FROM join_members jm JOIN messages m\n                    \

@@ -303,6 +303,9 @@ impl Scope<'_> {
             return Ok(Action::Local);
         }
         match request {
+            Request::MessageResult(_) if caller.is_human() && id.kind == Kind::Message => {
+                self.wait_for_operation(id)
+            }
             Request::Send(_) if id.kind == Kind::Agent => Ok(Action::Send(id)),
             Request::Messages(a) if id.kind == Kind::Agent => {
                 self.require_issuer(&id, field, true)?;
@@ -342,8 +345,18 @@ impl Scope<'_> {
         }
     }
     fn history(&self, sender: &str, target: &Id, before: i64, limit: u64) -> Result<Value> {
-        let mut sql=self.db.prepare_cached("SELECT o.seq,b.serial,o.state,o.outcome FROM dh_outbox o JOIN dh_ids b ON b.local=o.message AND b.kind='m'
-               WHERE o.sender=?1 AND o.peer=?2 AND o.recipient=?3 AND o.seq<?4 ORDER BY o.seq DESC LIMIT ?5").runtime()?;
+        // Both cursors use the same durable node counter, independent of
+        // which end issued the public message ID.
+        let mut sql = self
+            .db
+            .prepare_cached(
+                "SELECT cursor,NULL,message,state,outcome FROM dh_outbox
+            WHERE sender=?1 AND peer=?2 AND recipient=?3 AND cursor<?4
+            UNION ALL SELECT cursor,message,NULL,'accepted',outcome FROM dh_operations
+            WHERE sender=?1 AND peer=?2 AND recipient=?3 AND cursor<?4 AND message IS NOT NULL
+            ORDER BY cursor DESC LIMIT ?5",
+            )
+            .runtime()?;
         let rows = sql
             .query_map(
                 params![
@@ -356,9 +369,10 @@ impl Scope<'_> {
                 |r| {
                     Ok((
                         r.get::<_, i64>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<String>>(4)?,
                     ))
                 },
             )
@@ -367,19 +381,44 @@ impl Scope<'_> {
         let mut next = None;
         let sender = self.qualified(sender, "a")?;
         for row in rows {
-            let (seq, serial, state, outcome) = row.runtime()?;
+            let (seq, remote, local, state, outcome) = row.runtime()?;
+            let id = match remote {
+                Some(id) => id,
+                None => self.qualified(local.as_deref().ok_or_else(invalid)?, "m")?,
+            };
             if u64::try_from(messages.len()).map_err(|e| invalid().with_source(e))? == limit {
                 next = messages.last().and_then(|v: &Value| v["sequence"].as_i64());
                 break;
             }
-            messages.push(json!({"sequence":seq,"id":self.id(self.slot,Kind::Message,serial),"sender":sender,"recipient":target,"state":state,"outcome":outcome}));
+            messages.push(json!({"sequence":seq,"id":id,"sender":sender,"recipient":target,"state":state,"outcome":outcome}));
         }
         Ok(json!({"messages":messages,"next_before":next}))
     }
+    fn wait_for_operation(&self, id: Id) -> Result<Action> {
+        let target:String=self.db.query_row("SELECT coalesce(json_extract(response,'$.recipient'),json_extract(response,'$.agent_id')) FROM dh_operations
+                    WHERE peer=?1 AND message=?2 AND sender='human' AND response IS NOT NULL",
+                    params![id.issuer,id.to_string()],|r|r.get(0)).optional().runtime()?.ok_or_else(denied)?;
+        let recipient = target.parse()?;
+        self.verify(&recipient, id.issuer, Kind::Agent)?;
+        let active = self.member(id.issuer)?;
+        Ok(Action::Wait(Observation {
+            message_id: id,
+            recipient,
+            outcome: if active {
+                CallOutcome::Pending
+            } else {
+                CallOutcome::Uncertain
+            },
+            delivery_state: if active { "accepted" } else { "uncertain" }.into(),
+            delivery_error: None,
+            turn_id: None,
+            output: None,
+        }))
+    }
     fn wait(&self, id: Id) -> Result<Action> {
-        let Some((peer,serial,state,retired))=self.db.query_row("SELECT o.peer,o.recipient,o.state,s.retired FROM dh_outbox o JOIN dh_streams s ON s.peer=o.peer JOIN dh_ids b ON o.message=b.local
+        let Some((peer,serial,state,retired,reason))=self.db.query_row("SELECT o.peer,o.recipient,o.state,s.retired,o.outcome FROM dh_outbox o JOIN dh_streams s ON s.peer=o.peer JOIN dh_ids b ON o.message=b.local
             WHERE b.kind='m' AND b.issuer=?1 AND b.serial=?2 AND o.sender='human'",params![id.issuer,id.serial],|r|
-            Ok((r.get(0)?,r.get(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?))).optional().runtime()? else{return Ok(Action::Local)};
+            Ok((r.get(0)?,r.get(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?,r.get::<_,Option<String>>(4)?))).optional().runtime()? else{return Ok(Action::Local)};
         let outcome = match state.as_str() {
             "accepted" if retired => CallOutcome::ObservationUnavailable,
             "queued_remote" | "accepted" => CallOutcome::Pending,
@@ -394,7 +433,9 @@ impl Scope<'_> {
             turn_id: None,
             output: None,
             delivery_error: (outcome != CallOutcome::Pending).then(|| {
-                if retired && state == "accepted" {
+                if state == "rejected" {
+                    reason.unwrap_or_else(|| state.clone())
+                } else if retired && state == "accepted" {
                     "observation_unavailable".to_owned()
                 } else {
                     state.clone()
@@ -403,11 +444,31 @@ impl Scope<'_> {
             delivery_state: state,
         }))
     }
+    fn quarantined(&self, message: &str, id: &Id) -> Result<Option<Answer>> {
+        // A quarantined timer has one deliberately invalid delivery proof.
+        // Report only its terminal marker without consulting untrusted output.
+        let Some((recipient,state))=self.db.query_row(
+            "SELECT recipient,state FROM messages WHERE id=?1 AND schedule_integrity='invalid_delivery_proof'
+              AND state IN ('failed','uncertain') AND not_before IS NOT NULL",
+            [message],|r|Ok((r.get::<_,String>(0)?,r.get::<_,crate::runtime::domain::MessageState>(1)?))).optional().runtime()? else{return Ok(None)};
+        Ok(Some(Answer::Result(Observation {
+            message_id: id.clone(),
+            recipient: self.qualified(&recipient, "a")?.parse()?,
+            delivery_state: state.as_str().into(),
+            outcome: crate::runtime::store::call_outcome(state),
+            delivery_error: Some(state.as_str().into()),
+            output: None,
+            turn_id: None,
+        })))
+    }
     fn observe(&self, q: &Queries, peer: i64, lookup: Lookup) -> Result<Answer> {
         let id = match &lookup {
             Lookup::Operation { .. } | Lookup::Knowledge { .. } => return Err(denied()),
             Lookup::Result { id } => {
-                self.verify(id, peer, Kind::Message)?;
+                if id.issuer != peer && id.issuer != self.slot {
+                    return Err(denied());
+                }
+                self.verify(id, id.issuer, Kind::Message)?;
                 id
             }
             Lookup::Output { id, .. } => {
@@ -427,6 +488,11 @@ impl Scope<'_> {
                 _=>Answer::Denied,
             })
         };
+        if matches!(lookup, Lookup::Result { .. })
+            && let Some(answer) = self.quarantined(&message, id)?
+        {
+            return Ok(answer);
+        }
         let result = q.bound_result(&message, peer)?;
         let terminal = !matches!(result.outcome, CallOutcome::Pending | CallOutcome::Held);
         if let Lookup::Output { id, offset, limit } = lookup {
@@ -466,7 +532,7 @@ impl Scope<'_> {
             }),
         };
         Ok(Answer::Result(Observation {
-            message_id: self.id(peer, Kind::Message, serial),
+            message_id: self.id(id.issuer, Kind::Message, serial),
             recipient: self.qualified(&result.recipient, "a")?.parse()?,
             delivery_state: result.delivery_state.as_str().to_owned(),
             outcome: result.outcome,
@@ -506,4 +572,41 @@ fn only_owner_delivery_states_matching_the_outcome_are_displayable() {
     validate_status(&view).unwrap();
     view.delivery_error = Some("raw\ntext".into());
     assert!(validate_status(&view).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn quarantine_proof_is_terminal_without_any_unverified_output() {
+    use crate::runtime::test_support::{AgentBuilder, CoreBuilder};
+    let tmp = crate::runtime::test_directory();
+    let core = CoreBuilder::new(tmp.path()).build();
+    let db = core.store().distributed();
+    db.execute(
+        "INSERT INTO dh_node VALUES(1,?1,2,'anchor','key',0,1,NULL,0,10000)",
+        ["1".repeat(32)],
+    )
+    .unwrap();
+    core.store()
+        .save(&AgentBuilder::new("recipient").build())
+        .unwrap();
+    let scope = Scope::read(db).unwrap();
+    db.execute("INSERT INTO dh_inbound(message,peer,serial,issuer,recipient,external) VALUES('input',1,3,1,'recipient',1)",[]).unwrap();
+    db.execute("INSERT INTO dh_ids VALUES('m','input',1,3)", [])
+        .unwrap();
+    db.execute("INSERT INTO messages(id,sender,recipient,body,state,not_before,schedule_integrity) VALUES('input','external:sender','recipient','body','uncertain',12,'invalid_delivery_proof')",[]).unwrap();
+    let answer = scope
+        .observe(
+            core.store(),
+            1,
+            Lookup::Result {
+                id: scope.id(1, Kind::Message, 3),
+            },
+        )
+        .unwrap();
+    let Answer::Result(proof) = answer else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(proof.outcome, CallOutcome::Uncertain);
+    assert!(proof.output.is_none());
+    assert!(proof.turn_id.is_none());
 }

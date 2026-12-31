@@ -133,14 +133,16 @@ impl Hub {
 }
 
 fn has_attachments(args: &RequestEnvelope) -> bool {
-    args.request.attachment_paths().is_some_and(|p| {
-        !p.is_missing() && !matches!(p, crate::runtime::api::Input::Valid(v) if v.is_empty())
-    }) || args.batch_items().is_some_and(|items| {
-        items.iter().any(|item| {
-            item.operation()
-                .is_ok_and(|op| has_attachments(&op.request))
+    !args.peer_files.is_empty()
+        || args.request.attachment_paths().is_some_and(|p| {
+            !p.is_missing() && !matches!(p, crate::runtime::api::Input::Valid(v) if v.is_empty())
         })
-    })
+        || args.batch_items().is_some_and(|items| {
+            items.iter().any(|item| {
+                item.operation()
+                    .is_ok_and(|op| has_attachments(&op.request))
+            })
+        })
 }
 
 struct RequestPreparation;

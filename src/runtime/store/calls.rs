@@ -183,10 +183,10 @@ impl Queries {
             .query_opt_cached(queries::MESSAGE_RESULT, params![id, peer], Saved::read)?
             .ok_or_else(|| Error::unknown_message("No external message has this ID."))?;
         id.clone_into(&mut saved.result.message_id);
-        self.finish_result(saved)
+        self.finish_result(saved, peer != 0)
     }
 
-    fn finish_result(&self, saved: Saved) -> Result<api::MessageResult> {
+    fn finish_result(&self, saved: Saved, peer_receipt: bool) -> Result<api::MessageResult> {
         if saved.schedule_integrity.is_some()
             || !saved.delivery_present
             || (saved.result.delivery_state == MessageState::Scheduled
@@ -198,7 +198,7 @@ impl Queries {
                 "Missing or inconsistent message delivery proof.",
             ));
         }
-        if saved.startup || saved.mode != DeliveryMode::NextTurn {
+        if !peer_receipt && (saved.startup || saved.mode != DeliveryMode::NextTurn) {
             return Err(Error::unsupported_operation(
                 "Only external next-turn and redirect sends have call results.",
             ));

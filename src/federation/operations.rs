@@ -46,6 +46,11 @@ impl Policy {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Change {
+    Live {
+        target: Id,
+        mode: crate::runtime::domain::DeliveryMode,
+        body: String,
+    },
     Spawn {
         project: String,
         role: String,
@@ -67,6 +72,8 @@ pub(crate) struct Intent {
     pub agent: Option<Id>,
     pub ceiling: Sandbox,
     pub change: Change,
+    #[serde(deserialize_with = "hive_input::decode::objects")]
+    pub files: Vec<super::mail::Transfer>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -130,6 +137,10 @@ pub(crate) enum Refusal {
     Denied,
     Stale,
     NoTurn,
+    Unsupported,
+    StaleTurn,
+    MailboxFull,
+    AttachmentLimit,
     InvalidResponse,
     Closed,
     Busy,
@@ -144,6 +155,11 @@ pub(crate) enum Refusal {
 pub(crate) enum Decision {
     Refused {
         reason: Refusal,
+    },
+    Sent {
+        recipient: Id,
+        message_id: Id,
+        mode: crate::runtime::domain::DeliveryMode,
     },
     Spawned {
         agent_id: Id,
@@ -163,6 +179,9 @@ pub(crate) enum Decision {
 #[serde(deny_unknown_fields, tag = "state", rename_all = "snake_case")]
 pub(crate) enum Reply {
     ClosedApproval,
+    LiveRefusal {
+        reason: Refusal,
+    },
     Prepared {
         nonce: String,
     },

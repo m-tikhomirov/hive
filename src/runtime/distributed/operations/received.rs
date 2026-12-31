@@ -31,6 +31,27 @@ pub(super) fn answer(op: &Operation, answer: Option<Answer>) -> Result<Reply> {
             ) => Err(Error::approval_closed(
                 "This approval is no longer pending.",
             )),
+            (
+                Reply::LiveRefusal {
+                    reason: reason @ (Refusal::Completed | Refusal::Unsupported),
+                },
+                Operation::Prepare {
+                    intent:
+                        Intent {
+                            change: Change::Live { .. },
+                            ..
+                        },
+                    ..
+                },
+            ) => {
+                // Prepare refused before the origin spent its retry key.
+                match reason {
+                    Refusal::Completed => {
+                        Err(Error::agent_purged("This agent was permanently purged."))
+                    }
+                    _ => Err(Refusal::Unsupported.error()),
+                }
+            }
             (Reply::Prepared { .. }, Operation::Prepare { .. }) => Ok(*reply),
             _ => Err(denied()),
         },

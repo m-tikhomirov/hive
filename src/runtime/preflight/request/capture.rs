@@ -26,12 +26,16 @@ impl OperationCapture<'_> {
             Request::Spawn(_) | Request::Resume(_) => {
                 self.operations.push(OperationInput {
                     key: envelope.fingerprint(),
+                    peer_files: envelope.peer_files.clone(),
                     request: envelope.request.clone(),
                 });
             }
-            Request::Send(args) if attachment_preflight(&args.attachments) => {
+            Request::Send(args)
+                if !envelope.peer_files.is_empty() || attachment_preflight(&args.attachments) =>
+            {
                 self.operations.push(OperationInput {
                     key: envelope.fingerprint(),
+                    peer_files: envelope.peer_files.clone(),
                     request: envelope.request.clone(),
                 });
             }

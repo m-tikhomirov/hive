@@ -174,6 +174,8 @@ CREATE TABLE dh_outbox(
     seq INTEGER NOT NULL,
     sender TEXT NOT NULL,
     recipient INTEGER NOT NULL,
+    cursor INTEGER NOT NULL,
+    not_before INTEGER,
     body TEXT,
     digest TEXT NOT NULL,
     identity_check BLOB NOT NULL CHECK(length(identity_check)=32),
@@ -186,7 +188,7 @@ CREATE TABLE dh_outbox(
     UNIQUE(peer,seq)
 ) STRICT;
 CREATE INDEX dh_pending ON dh_outbox(peer,seq) WHERE state='queued_remote';
-CREATE INDEX dh_outbound ON dh_outbox(sender,peer,recipient,seq);
+CREATE INDEX dh_outbound ON dh_outbox(sender,peer,recipient,cursor);
 CREATE TABLE dh_mail_events(
     event INTEGER PRIMARY KEY,
     message TEXT NOT NULL,
@@ -204,25 +206,39 @@ CREATE TABLE dh_inbound(
     message TEXT PRIMARY KEY,
     peer INTEGER NOT NULL,
     serial INTEGER NOT NULL,
+    issuer INTEGER NOT NULL,
+    operation TEXT UNIQUE,
     recipient TEXT NOT NULL,
     external INTEGER NOT NULL,
     pending INTEGER NOT NULL DEFAULT 1,
-    UNIQUE(peer,serial)
+    UNIQUE(issuer,serial)
 ) STRICT;
 CREATE INDEX dh_mail_capacity ON dh_inbound(peer,recipient) WHERE pending=1;
 CREATE TABLE dh_outcomes(
     peer INTEGER NOT NULL,
     serial INTEGER NOT NULL,
+    issuer INTEGER NOT NULL,
+    operation TEXT,
     state TEXT NOT NULL,
-    PRIMARY KEY(peer,serial)
+    PRIMARY KEY(peer,issuer,serial)
 ) STRICT;
 -- Outcome delivery survives mailbox purge and is never itself an agent send.
 CREATE TRIGGER dh_terminal AFTER UPDATE OF state ON messages
-WHEN new.state IN ('failed','interrupted','uncertain','undeliverable','completed')
+WHEN new.state IN ('failed','interrupted','uncertain','undeliverable','completed','stale_turn')
  AND EXISTS(SELECT 1 FROM dh_inbound WHERE message=new.id AND pending=1)
 BEGIN
-    INSERT INTO dh_outcomes(peer,serial,state)
-      SELECT i.peer,i.serial,new.state FROM dh_inbound i JOIN dh_streams s ON i.peer=s.peer
+    INSERT INTO dh_outcomes(peer,issuer,serial,operation,state)
+      SELECT i.peer,i.issuer,i.serial,i.operation,new.state FROM dh_inbound i JOIN dh_streams s ON i.peer=s.peer
+      WHERE i.message=new.id AND i.external=0 AND s.retired=0 AND new.state<>'completed';
+    UPDATE dh_inbound SET pending=0 WHERE message=new.id;
+END;
+
+CREATE TRIGGER dh_terminal_insert AFTER INSERT ON messages
+WHEN new.state IN ('failed','interrupted','uncertain','undeliverable','completed','stale_turn')
+ AND EXISTS(SELECT 1 FROM dh_inbound WHERE message=new.id AND pending=1)
+BEGIN
+    INSERT INTO dh_outcomes(peer,issuer,serial,operation,state)
+      SELECT i.peer,i.issuer,i.serial,i.operation,new.state FROM dh_inbound i JOIN dh_streams s ON i.peer=s.peer
       WHERE i.message=new.id AND i.external=0 AND s.retired=0 AND new.state<>'completed';
     UPDATE dh_inbound SET pending=0 WHERE message=new.id;
 END;
@@ -254,8 +270,14 @@ CREATE TABLE dh_operations(
     id TEXT PRIMARY KEY,
     peer INTEGER NOT NULL,
     token TEXT NOT NULL,
+    sender TEXT,
+    cursor INTEGER,
+    recipient INTEGER,
+    message TEXT UNIQUE,
+    outcome TEXT,
     response TEXT
 ) STRICT;
+CREATE INDEX dh_live_history ON dh_operations(sender,peer,recipient,cursor);
 CREATE TABLE dh_decisions(
     id TEXT PRIMARY KEY,
     token TEXT NOT NULL,
@@ -306,6 +328,6 @@ CREATE TRIGGER dh_parcel_settle AFTER UPDATE OF state ON dh_outbox
 WHEN new.state<>'queued_remote' BEGIN
     DELETE FROM dh_parcels WHERE message=new.message AND root IS NOT NULL;
 END;
-CREATE TRIGGER dh_parcel_release AFTER DELETE ON messages BEGIN
+CREATE TRIGGER dh_parcel_release AFTER DELETE ON messages WHEN old.state<>'scheduled' BEGIN
     DELETE FROM dh_parcels WHERE message=old.id AND root IS NULL;
 END;

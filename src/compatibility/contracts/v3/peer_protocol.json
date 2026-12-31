@@ -54,9 +54,10 @@
       "key": {
         "seq": 1,
         "id": "dh1.00000000000000000000000000000000.1.m.12",
-        "digest": "ebc728eec57dd3c8fc99b1140618af0ec76e9248a08aea5bcf2bbefda8c9fc2f"
+        "digest": "a3cf0611ebe40a3052f2b2ec72420ec858323a484db322ab4ecc5584e790b434"
       },
       "letter": {
+        "not_before": 100,
         "to": "dh1.00000000000000000000000000000000.2.a.12",
         "from": null,
         "text": "hello",
@@ -78,11 +79,12 @@
       "key": {
         "seq": 1,
         "id": "dh1.00000000000000000000000000000000.1.m.12",
-        "digest": "ebc728eec57dd3c8fc99b1140618af0ec76e9248a08aea5bcf2bbefda8c9fc2f"
+        "digest": "a3cf0611ebe40a3052f2b2ec72420ec858323a484db322ab4ecc5584e790b434"
       },
       "decision": "accepted"
     },
     "confirmation": {
+      "operation": null,
       "id": "dh1.00000000000000000000000000000000.1.m.12",
       "failure": "interrupted"
     },

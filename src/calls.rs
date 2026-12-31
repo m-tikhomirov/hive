@@ -24,6 +24,13 @@ enum RemoteState {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, untagged)]
 enum Acceptance {
+    Redirect {
+        message_id: Id,
+        recipient: Id,
+        operation_id: Id,
+        mode: DeliveryMode,
+        delivery_state: crate::runtime::domain::MessageState,
+    },
     Local(api::SendResponse),
     Remote {
         message_id: Id,
@@ -138,15 +145,34 @@ pub(crate) async fn send(
         );
     }
     let deadline = Instant::now() + Duration::from_secs(timeout);
+    let redirect = args.mode.copied() == Some(DeliveryMode::Redirect);
     match exchange::<Acceptance>(root, id, &Request::Send(args), deadline).await {
         Ok(Acceptance::Local(accepted)) => {
             observe(root, accepted.message_id, result, deadline, progress).await
+        }
+        Ok(Acceptance::Redirect {
+            message_id,
+            recipient,
+            operation_id,
+            mode: DeliveryMode::Redirect,
+            delivery_state: crate::runtime::domain::MessageState::Accepted,
+        }) if redirect
+            && message_id.kind == Kind::Message
+            && recipient.kind == Kind::Agent
+            && operation_id.kind == Kind::Operation
+            && message_id.federation == recipient.federation
+            && operation_id.federation == recipient.federation
+            && message_id.issuer == recipient.issuer
+            && operation_id.issuer != recipient.issuer =>
+        {
+            observe(root, message_id.to_string(), result, deadline, progress).await
         }
         Ok(Acceptance::Remote {
             message_id,
             recipient,
             delivery_state: RemoteState::QueuedRemote,
-        }) if message_id.kind == Kind::Message
+        }) if !redirect
+            && message_id.kind == Kind::Message
             && recipient.kind == Kind::Agent
             && message_id.federation == recipient.federation
             && message_id.issuer != recipient.issuer =>

@@ -143,13 +143,16 @@ fn missing_agent(error: &Error) -> bool {
     )
 }
 struct OperationInput {
+    peer_files: Vec<crate::federation::mail::Transfer>,
     key: String,
     request: Request,
 }
 pub(in crate::runtime) fn needed(envelope: &RequestEnvelope) -> bool {
     match &envelope.request {
         Request::Spawn(_) | Request::Resume(_) => true,
-        Request::Send(args) => attachment_preflight(&args.attachments),
+        Request::Send(args) => {
+            !envelope.peer_files.is_empty() || attachment_preflight(&args.attachments)
+        }
         Request::Batch(_) => envelope.batch_items().is_some_and(|items| {
             items
                 .iter()
@@ -201,7 +204,7 @@ impl RequestInput {
     }
     fn resolve_spawns(&mut self, facts: &mut Facts) {
         // Filesystem checks and lease acquisition retain request order and deferred errors.
-        for OperationInput { key, request } in std::mem::take(&mut self.operations) {
+        for OperationInput { key, request, .. } in std::mem::take(&mut self.operations) {
             if let Request::Spawn(args) = request {
                 let mut spawn = self.spawn_inputs(&args);
                 let mut members = Vec::new();
@@ -358,6 +361,14 @@ impl Facts {
         &self,
         envelope: &RequestEnvelope,
     ) -> Result<&[crate::runtime::attachments::Attachment]> {
+        if !envelope.peer_files.is_empty() {
+            return self
+                .attachments
+                .get(&envelope.fingerprint())
+                .ok_or_else(missing)?
+                .as_deref()
+                .map_err(Clone::clone);
+        }
         let Some(paths) = envelope.request.attachment_paths() else {
             return Ok(&[]);
         };
@@ -401,10 +412,11 @@ impl RequestInput {
             if self.attachment_capability(&op.request).is_err() {
                 return false;
             }
-            op.request.attachment_paths().is_some_and(|paths| {
-                !paths.is_missing()
-                    && !matches!(paths, crate::runtime::api::Input::Valid(p) if p.is_empty())
-            })
+            !op.peer_files.is_empty()
+                || op.request.attachment_paths().is_some_and(|paths| {
+                    !paths.is_missing()
+                        && !matches!(paths, crate::runtime::api::Input::Valid(p) if p.is_empty())
+                })
         })
     }
     fn capture_attachments(
@@ -422,6 +434,16 @@ impl RequestInput {
         for op in &self.operations {
             #[cfg(not(feature = "comb"))]
             if self.attachment_capability(&op.request).is_err() {
+                continue;
+            }
+            if !op.peer_files.is_empty() {
+                let value = capture.as_mut().map_err(|e| e.clone()).and_then(|staging| {
+                    op.peer_files
+                        .iter()
+                        .map(|file| staging.receive(file))
+                        .collect()
+                });
+                results.insert(op.key.clone(), value);
                 continue;
             }
             let Some(paths) = op.request.attachment_paths() else {

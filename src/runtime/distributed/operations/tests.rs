@@ -41,6 +41,7 @@ fn owner() -> (tempfile::TempDir, Core) {
 fn interrupt(core: &Core) -> Intent {
     let target = crate::federation::directory::agent_id(core.store().distributed(), LOCAL).unwrap();
     Intent {
+        files: Vec::new(),
         agent: None,
         ceiling: Sandbox::ReadOnly,
         change: Change::Control {
@@ -146,6 +147,7 @@ fn project_binding_refuses_replacements_and_noncanonical_workspaces() {
     use std::fs;
     let (_root, core) = owner();
     let intent = Intent {
+        files: Vec::new(),
         agent: None,
         ceiling: Sandbox::ReadOnly,
         change: Change::Spawn {
@@ -328,6 +330,9 @@ fn only_a_bound_decision_settles_an_attempted_mutation() {
             Answer::ReadFailed,
             Answer::ArtifactUnavailable,
             Answer::InvalidOffset,
+            Answer::Operation(Box::new(Reply::LiveRefusal {
+                reason: Refusal::Unsupported,
+            })),
             Answer::Operation(Box::new(Reply::ClosedApproval)),
             reply(Token {
                 nonce: Uuid::new_v4().to_string(),
@@ -340,5 +345,111 @@ fn only_a_bound_decision_settles_an_attempted_mutation() {
             );
         }
         assert!(received::answer(&op, Some(reply(token.clone()))).is_ok());
+    }
+}
+
+#[test]
+fn live_permits_bind_the_attempt_and_turn_but_allow_redirect_after_finish() {
+    use crate::runtime::{
+        branching::{AttemptedTurn, FinishedTurn},
+        domain::ProviderTurnStatus,
+    };
+    let (_root, core) = owner();
+    let agent = || core.store().agent(LOCAL).unwrap();
+    let mut a = agent();
+    a.last_attempted_turn = Some(AttemptedTurn {
+        execution: "e".into(),
+        thread: "t".into(),
+        message: "initial".into(),
+    });
+    core.store().save(&a).unwrap();
+    let live = |mode| {
+        let mut intent = interrupt(&core);
+        let Change::Control { target, .. } = intent.change else {
+            unreachable!()
+        };
+        intent.change = Change::Live {
+            target,
+            mode,
+            body: "go".into(),
+        };
+        intent
+    };
+    let redirect = live(DeliveryMode::Redirect);
+    let steer = live(DeliveryMode::Steer);
+    let rt = prepare(&core, &redirect);
+    let mut st = prepare(&core, &steer);
+    st.id.serial += 1;
+    let mut a = agent();
+    a.name = Some("renamed".into());
+    core.store().save(&a).unwrap();
+    assert!(core.prepare_dispatch(1, &st, steer.clone()).is_ok());
+    a.turn_id = None;
+    a.last_finished_turn = Some(FinishedTurn {
+        execution: "e".into(),
+        thread: "t".into(),
+        turn: "first".into(),
+        message: Some("initial".into()),
+        outcome: ProviderTurnStatus::Completed,
+        at: 10,
+    });
+    core.store().save(&a).unwrap();
+    let missed = core.prepare_dispatch(1, &st, steer).err().unwrap();
+    assert_eq!(missed.code(), "stale_turn");
+    let scope = Scope::read(core.store().distributed()).unwrap();
+    scope.seal(&st, Refusal::from_error(&missed)).unwrap();
+    assert!(matches!(
+        scope.seal(&st, Refusal::Stale).unwrap(),
+        Decision::Refused {
+            reason: Refusal::StaleTurn
+        }
+    ));
+    assert!(core.prepare_dispatch(1, &rt, redirect.clone()).is_ok());
+    let idle = prepare(&core, &redirect);
+    a.last_attempted_turn.as_mut().unwrap().message = "new".into();
+    core.store().save(&a).unwrap();
+    for token in [rt, idle] {
+        assert!(core.prepare_dispatch(1, &token, redirect.clone()).is_err());
+    }
+}
+
+#[test]
+fn pre_mesh_catalog_reports_unsupported_only_for_live_prepare() {
+    let (_root, core) = owner();
+    let mut agent = core.store().agent(LOCAL).unwrap();
+    agent.tool_catalog = crate::compatibility::AgentCatalog::V2;
+    core.store().save(&agent).unwrap();
+    let mut intent = interrupt(&core);
+    let control = Operation::Prepare {
+        digest: digest(&intent).unwrap(),
+        intent: intent.descriptor(),
+    };
+    let Change::Control { target, .. } = intent.change else {
+        unreachable!()
+    };
+    intent.change = Change::Live {
+        target,
+        mode: DeliveryMode::Redirect,
+        body: "change".into(),
+    };
+    let digest = digest(&intent).unwrap();
+    let op = Operation::Prepare {
+        digest: digest.clone(),
+        intent: intent.descriptor(),
+    };
+    for (request, code) in [
+        (&op, "unsupported_operation"),
+        (&control, "invalid_request"),
+    ] {
+        let reply = core.prepare_peer(1, &intent.descriptor(), &digest).unwrap();
+        assert!(matches!(
+            reply,
+            Reply::LiveRefusal {
+                reason: Refusal::Unsupported
+            }
+        ));
+        let error =
+            received::answer(request, Some(Answer::Operation(Box::new(reply)))).unwrap_err();
+        assert_eq!(error.code(), code);
     }
 }

@@ -60,6 +60,8 @@ pub struct AttachArgs {
 /// include unknown keys and explicit null/default fields from the original input.
 #[derive(Clone, Debug)]
 pub(crate) struct RequestEnvelope {
+    /// Only a verified Apply can supply peer bytes. File names are never paths.
+    pub(in crate::runtime) peer_files: Vec<crate::federation::mail::Transfer>,
     pub request: Request,
     pub control_protocol: Option<u32>,
     raw: Value,
@@ -99,6 +101,7 @@ impl RequestEnvelope {
             request,
             raw,
             control_protocol: None,
+            peer_files: vec![],
         }
     }
     pub(crate) fn with_control_protocol(mut self, protocol: Option<u32>) -> Self {

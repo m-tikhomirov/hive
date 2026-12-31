@@ -66,7 +66,7 @@ impl Core {
         .record(self, &agent)
     }
     fn sender_turn_id(&self, caller: &Caller) -> Result<Option<String>> {
-        if caller.is_human() {
+        if caller.is_human() || matches!(caller, Caller::Peer(_)) {
             Ok(None)
         } else {
             Ok(self.store.agent(caller.name())?.turn_id)

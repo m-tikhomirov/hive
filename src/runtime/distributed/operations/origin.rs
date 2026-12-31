@@ -7,7 +7,6 @@ fn remote_spawn_fields(request: &RequestEnvelope, args: &api::SpawnArgs) -> Resu
         ("/from_agent", !args.from_agent.is_missing()),
         ("/cwd", !args.cwd.is_missing()),
         ("/preset", !args.preset.is_missing()),
-        ("/attachments", !args.attachments.is_missing()),
         ("/provider", !args.provider.is_missing()),
         ("/auth", !args.auth.is_missing()),
         ("/instructions", !args.instructions.is_missing()),
@@ -38,7 +37,14 @@ fn remote_spawn_fields(request: &RequestEnvelope, args: &api::SpawnArgs) -> Resu
     request.remote_fields(
         Op::Spawn,
         &[
-            "node", "project", "role", "body", "name", "sandbox", "lifetime",
+            "node",
+            "project",
+            "role",
+            "body",
+            "name",
+            "sandbox",
+            "lifetime",
+            "attachments",
         ],
     )
 }
@@ -104,8 +110,14 @@ impl Origin {
         scope
             .db
             .execute(
-                "INSERT INTO dh_operations(id,peer,token) VALUES(?1,?2,?3)",
-                params![token.id.to_string(), peer, packed(&token)?],
+                "INSERT INTO dh_operations(id,peer,token,sender,cursor) VALUES(?1,?2,?3,?4,?5)",
+                params![
+                    token.id.to_string(),
+                    peer,
+                    packed(&token)?,
+                    self.caller.name(),
+                    serial
+                ],
             )
             .runtime()?;
         core.store().remember_protocol(
@@ -127,6 +139,7 @@ impl Origin {
             if !matches!(
                 change,
                 Change::Spawn { .. }
+                    | Change::Live { .. }
                     | Change::Control {
                         action: Permission::Terminate,
                         ..
@@ -151,6 +164,7 @@ impl Origin {
             None
         };
         Ok(Intent {
+            files: Vec::new(),
             agent,
             ceiling,
             change,
@@ -178,7 +192,7 @@ impl Origin {
         if !self.caller.is_human()
             && !matches!(
                 request.request,
-                Request::Status(_) | Request::Read(_) | Request::Terminate(_)
+                Request::Status(_) | Request::Read(_) | Request::Terminate(_) | Request::Send(_)
             )
         {
             return Err(denied());
@@ -232,6 +246,20 @@ impl Origin {
             return Err(denied());
         }
         let change = match r {
+            Request::Send(a) if id.kind == Kind::Agent => {
+                request.remote_fields(
+                    Op::Send,
+                    &["target", "mode", "body", "attachments", "delay_seconds"],
+                )?;
+                request.remote_enum(Op::Send, "mode", "steer or redirect")?;
+                crate::runtime::scheduled::delay(a)?;
+                let mode = a.delivery_mode()?.ok_or_else(denied)?;
+                Change::Live {
+                    target: id,
+                    mode,
+                    body: a.body.required(Op::Send, "/body")?.into(),
+                }
+            }
             Request::Respond(a) if id.kind == Kind::Approval => {
                 request
                     .remote_fields(Op::Control, &["approval_id", "action", "content", "reason"])?;
@@ -378,6 +406,14 @@ fn address_kind(request: &Request) -> (Kind, &'static str) {
 }
 fn address(request: &Request) -> Option<&str> {
     match request {
+        Request::Send(a)
+            if matches!(
+                a.mode.copied(),
+                Some(DeliveryMode::Steer | DeliveryMode::Redirect)
+            ) =>
+        {
+            a.target.as_str()
+        }
         Request::Status(a) => a.target.as_str(),
         Request::Read(a) => a
             .target
@@ -488,6 +524,51 @@ impl Shared {
             _ => Err(denied()),
         }
     }
+    async fn snapshot_change(
+        &self,
+        caller: &Caller,
+        request: &Request,
+    ) -> Result<Vec<crate::federation::mail::Transfer>> {
+        let Some(paths) = request.attachment_paths() else {
+            return Ok(Vec::new());
+        };
+        let op = request.attachment_context();
+        let Some(paths) = paths
+            .optional(op, "/attachments", "an array of absolute path strings")?
+            .filter(|p| !p.is_empty())
+        else {
+            return Ok(Vec::new());
+        };
+        if paths.len() > crate::limits::MAX_FILES {
+            return Err(op.error(
+                hive_input::Code::OutOfRange,
+                "/attachments",
+                "at most 10 remote attachments",
+            ));
+        }
+        let caller = caller.clone();
+        let paths = paths.clone();
+        let (plan, lock) = self
+            .with(move |core| {
+                caller.check(core)?;
+                Ok((
+                    mail::export_plan(core, &caller, paths)?,
+                    core.daemon_lock().clone(),
+                ))
+            })
+            .await?;
+        let slot = self
+            .transfer_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|e| busy().with_source(e))?;
+        tokio::task::spawn_blocking(move || {
+            let _held = (lock, slot);
+            plan.capture().map(|(_, files)| files)
+        })
+        .await
+        .map_err(|e| invalid().with_source(e))?
+    }
     async fn dispatch_operation(
         &self,
         start: Start,
@@ -499,7 +580,21 @@ impl Shared {
             Start::Read(peer, op) => return self.read_operation(peer, op).await,
             Start::Done(value) => return finished(value),
             Start::Resume(peer, token) => (peer, token, None),
-            Start::Prepare(peer, intent) => {
+            Start::Prepare(peer, mut intent) => {
+                intent.files = self.snapshot_change(&origin.caller, &args.request).await?;
+                // Limit the encoded operation before spending the request ID.
+                if matches!(intent.change, Change::Spawn { .. } | Change::Live { .. })
+                    && serde_json::to_vec(&intent)
+                        .map_err(|e| invalid().with_source(e))?
+                        .len()
+                        > 1024 * 1024 - 1024
+                {
+                    return Err(args.request.attachment_context().error(
+                        hive_input::Code::OutOfRange,
+                        "/body",
+                        "a remote operation below 1 MiB encoded",
+                    ));
+                }
                 let Reply::Prepared { nonce } = self
                     .rpc(
                         peer,
@@ -522,7 +617,10 @@ impl Shared {
                             if let Some(prior) = origin.prior(core)? {
                                 return Ok((prior, None));
                             }
-                            let intent = origin.authorize(core, peer, intent.change)?;
+                            let current = origin.authorize(core, peer, intent.change.clone())?;
+                            if current.agent != intent.agent || current.ceiling != intent.ceiling {
+                                return Err(denied());
+                            }
                             let token = origin.remember(core, peer, &intent, nonce)?;
                             Ok((Start::Resume(peer, token), Some(intent)))
                         })
@@ -566,6 +664,14 @@ impl Shared {
         }
         // After Apply/Seal, a local failure cannot tell us that nothing
         // happened. Preserve the original key until a decision is durable.
+        let recipient = match decision.as_ref() {
+            Decision::Spawned { agent_id, .. }
+            | Decision::Sent {
+                recipient: agent_id,
+                ..
+            } => Some(agent_id.serial),
+            _ => None,
+        };
         let view = decision
             .view(&token.id, peer, expected)
             .map_err(|error| unconfirmed(peer, "decision", error))?;
@@ -575,8 +681,8 @@ impl Shared {
                     let db = core.store().distributed();
                     let encoded = packed(&view)?;
                     db.execute(
-                        "UPDATE dh_operations SET response=?2 WHERE id=?1 AND response IS NULL",
-                        params![token.id.to_string(), encoded],
+                        "UPDATE dh_operations SET response=?2,recipient=?3,message=CASE WHEN ?3 IS NOT NULL THEN json_extract(?2,'$.message_id') END WHERE id=?1 AND response IS NULL",
+                        params![token.id.to_string(), encoded,recipient],
                     )
                     .runtime()?;
                     let retained: String = db
@@ -624,6 +730,15 @@ impl Decision {
     fn agrees(&self, request: &Request) -> bool {
         match (self, request) {
             (Self::Refused { .. }, _) | (Self::Spawned { .. }, Request::Spawn(_)) => true,
+            (
+                Self::Sent {
+                    recipient, mode, ..
+                },
+                Request::Send(a),
+            ) => {
+                a.mode.copied() == Some(*mode)
+                    && a.target.as_str() == Some(recipient.to_string().as_str())
+            }
             (Self::Answered { approval_id, .. }, Request::Respond(a)) => {
                 a.approval_id.as_str() == Some(approval_id.to_string().as_str())
             }
@@ -649,6 +764,13 @@ impl Decision {
         };
         Ok(match self {
             Self::Refused { reason } => json!({"refused":reason}),
+            Self::Sent {
+                message_id,
+                recipient,
+                mode,
+            } if check(&recipient, Kind::Agent) && check(&message_id, Kind::Message) => {
+                json!({"message_id":message_id,"recipient":recipient,"operation_id":operation,"delivery_state":"accepted","mode":mode})
+            }
             Self::Spawned {
                 agent_id,
                 message_id,
