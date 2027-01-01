@@ -10,12 +10,12 @@
         ],
         "required_glibc": "2.34"
       },
-      "product_version": "0.3.0",
-      "sha256": "b464dda6142090e31ff2fe906a94024f55d93fecf68f8ba32e168cd8af330c65",
+      "product_version": "0.4.0",
+      "sha256": "4814e44919e43f39895511afc584dce768f2969a2de3340313910add29c9dbb5",
       "version": "version: 0.6.0-dev (build 1, commit d812350)"
     }
   },
-  "build_seconds": 161.8896287110001,
+  "build_seconds": 156.87730900299994,
   "clean": true,
   "command": [
     "cmake",
@@ -271,14 +271,14 @@
   },
   "inputs": {
     "README.md": {
-      "bytes": 28513,
+      "bytes": 28982,
       "mode": 420,
-      "sha256": "f72b0c5c606586cf18f0ee0bae329f09a5856e57d165ae7d5c9503dde3e10547"
+      "sha256": "72fc873e1bea1821b9a95d8c951781c07280b6ad0589784f7c21c1c2e944b8b6"
     },
     "comb/README.md": {
-      "bytes": 78902,
+      "bytes": 81266,
       "mode": 420,
-      "sha256": "1084b09b4abd8f67bca398c65368b551e03afd55fcb471e48aeaf1c470b550eb"
+      "sha256": "1f7b17a72d0c9497434b0ec8725c136eefdd80e694c9be41246b2211e77e2fbf"
     },
     "comb/logo.png": {
       "bytes": 430248,
@@ -286,29 +286,34 @@
       "sha256": "41caa38b91ddba8b3e683e9f9a901efc36a65fd36f0d459a6a15456a0fc8527c"
     },
     "docs/cli-reference.md": {
-      "bytes": 199792,
+      "bytes": 200482,
       "mode": 420,
-      "sha256": "761c867da56f88f3a64104b763c1f0e09abcd559bc0df494b7e9908e86260bfd"
+      "sha256": "afac5bae0e0bd2248bee24fb3756745ee2e8d238bbd4f278a231aff095af9dcf"
     },
     "docs/compatibility.md": {
-      "bytes": 12332,
+      "bytes": 12467,
       "mode": 420,
-      "sha256": "b676e53a0a04387ef159a0bfb6e6d669caef70a61f29620851d9b4064d973cee"
+      "sha256": "cd9137ec46c99af86607ac5af5dc149f40350ab327f7e28b92d55463de6c9cec"
     },
     "docs/platforms-and-installation.md": {
-      "bytes": 14417,
+      "bytes": 14507,
       "mode": 420,
-      "sha256": "bfda54cf6ab3cc1c0b38796c60fbf12c60f4b7a8e869f98df14cd26a72bef593"
+      "sha256": "cfb5fb2f51215d00c664787f6ff228c6b3a09919a8d47c45ce1f44e333c12f50"
     },
     "docs/setup.md": {
-      "bytes": 38385,
+      "bytes": 38414,
       "mode": 420,
-      "sha256": "1b504209b18c0c5ee3f2c988cbac895e65d2fe6bc4d7abbc66b3123e3731b795"
+      "sha256": "b7bb501efdc69aa06f1f1a0b7611b1d743c68e17da4c4800490a62c9be6fc763"
     },
     "docs/terminal.md": {
       "bytes": 24350,
       "mode": 420,
       "sha256": "d6e51e592c6379d696ef80acbfd18869b4b245d0e05ab114b498eb765861a3cd"
+    },
+    "docs/web.md": {
+      "bytes": 7475,
+      "mode": 420,
+      "sha256": "a789717d7863f9e8df30d7a5cbcbdfb136da134eb846ed2131c51e09492accab"
     },
     "examples/auth.yaml": {
       "bytes": 1282,
@@ -353,12 +358,12 @@
     "skills/comb-curator/SKILL.md": {
       "bytes": 7952,
       "mode": 420,
-      "sha256": "76dd07313f38673f32fb42c75c396df35750cbe77135985a490323eaf71b9a43"
+      "sha256": "95c4b0953f563927e7cc5deffb95145d4d4cc1f5938e27679777331e15062896"
     },
     "skills/hive/SKILL.md": {
       "bytes": 23627,
       "mode": 420,
-      "sha256": "291559b3d6a8d6a01535fd49f3725f1b8fcb32c5d54b8108bc4ffb0635ef562f"
+      "sha256": "6f7f1399a76f97be3d7ae3664ab738cf5c606b97a42c00cd2c1d3c9f24f7c25a"
     }
   },
   "llama": {
@@ -418,9 +423,9 @@
   "part": "comb-llama",
   "profile": "release",
   "source": {
-    "commit": "0132e0bb801f59d2a7fadeb3662ca2281905180f",
+    "commit": "b6bc2a5e5ce7046f422af03b3078070cbc900663",
     "dirty": false,
-    "tree_sha256": "5fa7ae58ba7c2a4b0037955ad06d66166e86b604b2ad50efa278bb71c0a0f2d9"
+    "tree_sha256": "f403f0fe3679bc85d31e45d3cd7ab96b077cbb5c45521a3a2d4ae348eaef5e4a"
   },
   "target": "aarch64-unknown-linux-gnu"
 }

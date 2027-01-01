@@ -1,7 +1,7 @@
 {
   "binaries": {
     "hive-daemon": {
-      "bytes": 39107472,
+      "bytes": 40788912,
       "cargo_features": [
         "comb",
         "default"
@@ -22,12 +22,12 @@
         ],
         "required_glibc": "2.34"
       },
-      "product_version": "0.3.0",
-      "sha256": "565655edf8d0cbe389dad7a8005b01d59e129f29b0e27b798b3126431e715b9c",
-      "version": "hive-daemon 0.3.0 (comb)"
+      "product_version": "0.4.0",
+      "sha256": "d764b0b37cd447eaf3874f16535c12caae2781c80781acf2951d39005db06329",
+      "version": "hive-daemon 0.4.0 (comb)"
     },
     "hivectl": {
-      "bytes": 39107448,
+      "bytes": 40788888,
       "cargo_features": [
         "comb",
         "default"
@@ -48,12 +48,12 @@
         ],
         "required_glibc": "2.34"
       },
-      "product_version": "0.3.0",
-      "sha256": "f4b1edbd03a1bcbddca0a4b2d362725348d50f53926039e490d1fa2edd5d65fb",
-      "version": "hivectl 0.3.0 (comb)"
+      "product_version": "0.4.0",
+      "sha256": "c4e82c1ebab8dcbab9fb0ac4637763249d2baf3ea3ee9da8e72c57010d21504c",
+      "version": "hivectl 0.4.0 (comb)"
     }
   },
-  "build_seconds": 196.7750761960001,
+  "build_seconds": 259.0908861879998,
   "clean": false,
   "command": [
     "cargo",
@@ -199,6 +199,25 @@
         }
       ],
       "version": "0.1.0"
+    },
+    {
+      "license": "Apache-2.0 OR MIT",
+      "name": "atomic-waker",
+      "notices": [
+        {
+          "file": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "file": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "file": "LICENSE-THIRD-PARTY",
+          "sha256": "6226d0632e2e1a80c23597e964da9812ae193c535fe058154afb034e94167aa5"
+        }
+      ],
+      "version": "1.1.2"
     },
     {
       "license": "MIT OR Apache-2.0",
@@ -791,6 +810,21 @@
       "version": "0.2.0"
     },
     {
+      "license": "MIT OR Apache-2.0",
+      "name": "futures-core",
+      "notices": [
+        {
+          "file": "LICENSE-APACHE",
+          "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+        },
+        {
+          "file": "LICENSE-MIT",
+          "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+        }
+      ],
+      "version": "0.3.34"
+    },
+    {
       "license": "MIT",
       "name": "generic-array",
       "notices": [
@@ -920,6 +954,95 @@
         }
       ],
       "version": "0.5.0"
+    },
+    {
+      "license": "MIT OR Apache-2.0",
+      "name": "http",
+      "notices": [
+        {
+          "file": "LICENSE-APACHE",
+          "sha256": "8bb1b50b0e5c9399ae33bd35fab2769010fa6c14e8860c729a52295d84896b7a"
+        },
+        {
+          "file": "LICENSE-MIT",
+          "sha256": "dc91f8200e4b2a1f9261035d4c18c33c246911a6c0f7b543d75347e61b249cff"
+        }
+      ],
+      "version": "1.5.0"
+    },
+    {
+      "license": "MIT",
+      "name": "http-body",
+      "notices": [
+        {
+          "file": "LICENSE",
+          "sha256": "248378d0a3383c173fb925f17141b88e71580b3ba17ddc6ac3d2a344683232ab"
+        }
+      ],
+      "version": "1.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "http-body-util",
+      "notices": [
+        {
+          "file": "LICENSE",
+          "sha256": "248378d0a3383c173fb925f17141b88e71580b3ba17ddc6ac3d2a344683232ab"
+        }
+      ],
+      "version": "0.1.5"
+    },
+    {
+      "license": "MIT OR Apache-2.0",
+      "name": "httparse",
+      "notices": [
+        {
+          "file": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "file": "LICENSE-MIT",
+          "sha256": "391a5396cec6230bfabd4ef4eb2350eb895bc5efce377a2218f5702ed020d3e3"
+        }
+      ],
+      "version": "1.10.1"
+    },
+    {
+      "license": "MIT OR Apache-2.0",
+      "name": "httpdate",
+      "notices": [
+        {
+          "file": "LICENSE-APACHE",
+          "sha256": "4d10fe5f3aa176b05b229a248866bad70b834c173f1252a814ff4748d8a13837"
+        },
+        {
+          "file": "LICENSE-MIT",
+          "sha256": "934887691e05d69d7c86ad3f2c360980fa30c15b035e351f3c9865e99da4debc"
+        }
+      ],
+      "version": "1.0.4"
+    },
+    {
+      "license": "MIT",
+      "name": "hyper",
+      "notices": [
+        {
+          "file": "LICENSE",
+          "sha256": "2d01890414494742ba4a509fcec8efa40f6d8be22cbd72be7cff08d6fda4ec89"
+        }
+      ],
+      "version": "1.12.0"
+    },
+    {
+      "license": "MIT",
+      "name": "hyper-util",
+      "notices": [
+        {
+          "file": "LICENSE",
+          "sha256": "9e0a97848ea543aef745c98e84fde696a9a3e0735538f6daefdd3cb1942effc1"
+        }
+      ],
+      "version": "0.1.21"
     },
     {
       "license": "MIT OR Apache-2.0",
@@ -2728,6 +2851,875 @@
       "version": "0.5.15"
     },
     {
+      "license": "OFL-1.1",
+      "name": "@fontsource-variable/figtree",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "6.0.1"
+    },
+    {
+      "license": "OFL-1.1",
+      "name": "@fontsource-variable/jetbrains-mono",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "6.0.2"
+    },
+    {
+      "license": "OFL-1.1",
+      "name": "@fontsource/montserrat",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "6.0.2"
+    },
+    {
+      "license": "MIT",
+      "name": "@tanstack/query-core",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "5.109.0"
+    },
+    {
+      "license": "MIT",
+      "name": "@tanstack/react-query",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "5.109.0"
+    },
+    {
+      "license": "ISC",
+      "name": "@ungap/structured-clone",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "1.4.1"
+    },
+    {
+      "license": "MIT",
+      "name": "bail",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.2"
+    },
+    {
+      "license": "MIT",
+      "name": "ccount",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "comma-separated-tokens",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.3"
+    },
+    {
+      "license": "MIT",
+      "name": "decode-named-character-reference",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "1.3.0"
+    },
+    {
+      "license": "MIT",
+      "name": "devlop",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "1.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "escape-string-regexp",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "5.0.0"
+    },
+    {
+      "license": "MIT",
+      "name": "estree-util-is-identifier-name",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "3.0.0"
+    },
+    {
+      "license": "MIT",
+      "name": "extend",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "3.0.2"
+    },
+    {
+      "license": "MIT",
+      "name": "hast-util-to-jsx-runtime",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.3.7"
+    },
+    {
+      "license": "MIT",
+      "name": "hast-util-whitespace",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "3.0.0"
+    },
+    {
+      "license": "MIT",
+      "name": "html-url-attributes",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "3.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "inline-style-parser",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "0.2.11"
+    },
+    {
+      "license": "MIT",
+      "name": "is-plain-obj",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "4.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "longest-streak",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "3.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "markdown-table",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "3.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "mdast-util-find-and-replace",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "3.0.5"
+    },
+    {
+      "license": "MIT",
+      "name": "mdast-util-from-markdown",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "mdast-util-gfm",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "3.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "mdast-util-gfm-autolink-literal",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.1.2"
+    },
+    {
+      "license": "MIT",
+      "name": "mdast-util-gfm-footnote",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "mdast-util-gfm-strikethrough",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "mdast-util-gfm-table",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "mdast-util-gfm-task-list-item",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "mdast-util-phrasing",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "4.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "mdast-util-to-hast",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "13.2.2"
+    },
+    {
+      "license": "MIT",
+      "name": "mdast-util-to-markdown",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.2.6"
+    },
+    {
+      "license": "MIT",
+      "name": "mdast-util-to-string",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "4.0.0"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "4.0.3"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-core-commonmark",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.4"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-extension-gfm",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "3.0.0"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-extension-gfm-autolink-literal",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-extension-gfm-footnote",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-extension-gfm-strikethrough",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-extension-gfm-table",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.1.2"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-extension-gfm-task-list-item",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-factory-destination",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-factory-label",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-factory-space",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-factory-title",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-factory-whitespace",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-util-character",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.1.1"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-util-chunked",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-util-classify-character",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-util-combine-extensions",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-util-decode-numeric-character-reference",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.2"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-util-decode-string",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-util-edit-map",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "1.0.0"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-util-html-tag-name",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-util-normalize-identifier",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-util-resolve-all",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-util-sanitize-uri",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "micromark-util-subtokenize",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "property-information",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "7.2.0"
+    },
+    {
+      "license": "MIT",
+      "name": "react",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "19.3.1"
+    },
+    {
+      "license": "MIT",
+      "name": "react-dom",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "19.3.1"
+    },
+    {
+      "license": "MIT",
+      "name": "react-markdown",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "10.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "remark-gfm",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "4.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "remark-parse",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "11.0.0"
+    },
+    {
+      "license": "MIT",
+      "name": "remark-rehype",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "11.1.2"
+    },
+    {
+      "license": "MIT",
+      "name": "scheduler",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "0.28.0"
+    },
+    {
+      "license": "MIT",
+      "name": "space-separated-tokens",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.2"
+    },
+    {
+      "license": "MIT",
+      "name": "style-to-object",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.0.4"
+    },
+    {
+      "license": "MIT",
+      "name": "trim-lines",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "3.0.1"
+    },
+    {
+      "license": "MIT",
+      "name": "trough",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "2.2.0"
+    },
+    {
+      "license": "MIT",
+      "name": "unified",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "11.0.6"
+    },
+    {
+      "license": "MIT",
+      "name": "unist-util-is",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "6.0.2"
+    },
+    {
+      "license": "MIT",
+      "name": "unist-util-position",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "5.0.0"
+    },
+    {
+      "license": "MIT",
+      "name": "unist-util-stringify-position",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "4.0.0"
+    },
+    {
+      "license": "MIT",
+      "name": "unist-util-visit",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "5.2.0"
+    },
+    {
+      "license": "MIT",
+      "name": "unist-util-visit-parents",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "6.1.0"
+    },
+    {
+      "license": "MIT",
+      "name": "vfile",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "6.0.4"
+    },
+    {
+      "license": "MIT",
+      "name": "vfile-message",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "4.0.4"
+    },
+    {
+      "license": "MIT",
+      "name": "zod",
+      "notices": [
+        {
+          "file": "web/bundle/assets/licenses.txt",
+          "sha256": "83c9698bf394d25edce3bfc5dcea11c2bed8375c0caff1fc1ee1d735dbdb46ef"
+        }
+      ],
+      "version": "4.6.7"
+    },
+    {
       "license": "MIT OR Apache-2.0; see bundled exceptions",
       "name": "rust-standard-library",
       "notices": [
@@ -2760,14 +3752,14 @@
   },
   "inputs": {
     "README.md": {
-      "bytes": 28513,
+      "bytes": 28982,
       "mode": 420,
-      "sha256": "f72b0c5c606586cf18f0ee0bae329f09a5856e57d165ae7d5c9503dde3e10547"
+      "sha256": "72fc873e1bea1821b9a95d8c951781c07280b6ad0589784f7c21c1c2e944b8b6"
     },
     "comb/README.md": {
-      "bytes": 78902,
+      "bytes": 81266,
       "mode": 420,
-      "sha256": "1084b09b4abd8f67bca398c65368b551e03afd55fcb471e48aeaf1c470b550eb"
+      "sha256": "1f7b17a72d0c9497434b0ec8725c136eefdd80e694c9be41246b2211e77e2fbf"
     },
     "comb/logo.png": {
       "bytes": 430248,
@@ -2775,29 +3767,34 @@
       "sha256": "41caa38b91ddba8b3e683e9f9a901efc36a65fd36f0d459a6a15456a0fc8527c"
     },
     "docs/cli-reference.md": {
-      "bytes": 199792,
+      "bytes": 200482,
       "mode": 420,
-      "sha256": "761c867da56f88f3a64104b763c1f0e09abcd559bc0df494b7e9908e86260bfd"
+      "sha256": "afac5bae0e0bd2248bee24fb3756745ee2e8d238bbd4f278a231aff095af9dcf"
     },
     "docs/compatibility.md": {
-      "bytes": 12332,
+      "bytes": 12467,
       "mode": 420,
-      "sha256": "b676e53a0a04387ef159a0bfb6e6d669caef70a61f29620851d9b4064d973cee"
+      "sha256": "cd9137ec46c99af86607ac5af5dc149f40350ab327f7e28b92d55463de6c9cec"
     },
     "docs/platforms-and-installation.md": {
-      "bytes": 14417,
+      "bytes": 14507,
       "mode": 420,
-      "sha256": "bfda54cf6ab3cc1c0b38796c60fbf12c60f4b7a8e869f98df14cd26a72bef593"
+      "sha256": "cfb5fb2f51215d00c664787f6ff228c6b3a09919a8d47c45ce1f44e333c12f50"
     },
     "docs/setup.md": {
-      "bytes": 38385,
+      "bytes": 38414,
       "mode": 420,
-      "sha256": "1b504209b18c0c5ee3f2c988cbac895e65d2fe6bc4d7abbc66b3123e3731b795"
+      "sha256": "b7bb501efdc69aa06f1f1a0b7611b1d743c68e17da4c4800490a62c9be6fc763"
     },
     "docs/terminal.md": {
       "bytes": 24350,
       "mode": 420,
       "sha256": "d6e51e592c6379d696ef80acbfd18869b4b245d0e05ab114b498eb765861a3cd"
+    },
+    "docs/web.md": {
+      "bytes": 7475,
+      "mode": 420,
+      "sha256": "a789717d7863f9e8df30d7a5cbcbdfb136da134eb846ed2131c51e09492accab"
     },
     "examples/auth.yaml": {
       "bytes": 1282,
@@ -2842,23 +3839,23 @@
     "skills/comb-curator/SKILL.md": {
       "bytes": 7952,
       "mode": 420,
-      "sha256": "76dd07313f38673f32fb42c75c396df35750cbe77135985a490323eaf71b9a43"
+      "sha256": "95c4b0953f563927e7cc5deffb95145d4d4cc1f5938e27679777331e15062896"
     },
     "skills/hive/SKILL.md": {
       "bytes": 23627,
       "mode": 420,
-      "sha256": "291559b3d6a8d6a01535fd49f3725f1b8fcb32c5d54b8108bc4ffb0635ef562f"
+      "sha256": "6f7f1399a76f97be3d7ae3664ab738cf5c606b97a42c00cd2c1d3c9f24f7c25a"
     }
   },
-  "notices_bytes": 3247001,
-  "notices_sha256": "f0086d2706deb38ec85e5abf235b7c3fe1aa0f57e71c31ef06c3f0049074f18b",
+  "notices_bytes": 3419275,
+  "notices_sha256": "58e2580f141f315ecc17baf22a1b0e6490bf1dc8e936499e4f1a066eaf4d07d2",
   "part": "hive",
   "profile": "release",
   "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)\nbinary: rustc\ncommit-hash: 48a229ceaefd4985c50990b14116b6d856af0985\ncommit-date: 2026-09-01\nhost: x86_64-unknown-linux-gnu\nrelease: 1.98.1\nLLVM version: 22.1.8",
   "source": {
-    "commit": "0132e0bb801f59d2a7fadeb3662ca2281905180f",
+    "commit": "b6bc2a5e5ce7046f422af03b3078070cbc900663",
     "dirty": false,
-    "tree_sha256": "5fa7ae58ba7c2a4b0037955ad06d66166e86b604b2ad50efa278bb71c0a0f2d9"
+    "tree_sha256": "f403f0fe3679bc85d31e45d3cd7ab96b077cbb5c45521a3a2d4ae348eaef5e4a"
   },
   "target": "x86_64-unknown-linux-gnu"
 }
