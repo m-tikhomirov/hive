@@ -34,6 +34,10 @@ pub const GUIDES: &[Guide] = &[
         text: include_str!("../../docs/terminal.md"),
     },
     Guide {
+        name: "web",
+        text: include_str!("../../docs/web.md"),
+    },
+    Guide {
         name: "comb",
         text: include_str!("../../comb/README.md"),
     },

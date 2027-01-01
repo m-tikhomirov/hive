@@ -128,6 +128,8 @@ pub(super) enum RawCommand {
     },
     Doctor,
     Stats,
+    /// Read and review knowledge in a browser on this computer.
+    Web(super::web::Web),
 }
 #[derive(Subcommand)]
 pub(super) enum CredentialCommand {

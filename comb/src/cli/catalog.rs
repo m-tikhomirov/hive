@@ -217,6 +217,11 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
         "Show page, chunk, link and backlog counts",
         "comb stats",
     ),
+    (
+        "web",
+        "Read and review knowledge in a browser on this computer",
+        "comb --root /private/knowledge web",
+    ),
 ];
 
 pub(super) fn examples(path: &str) -> Option<Examples> {

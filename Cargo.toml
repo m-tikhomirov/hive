@@ -18,12 +18,12 @@ name = "hive-daemon"
 path = "src/bin/hive_daemon.rs"
 
 [workspace]
-members = [".", "comb", "comb-protocol", "installer", "setup-support", "logging", "input"]
+members = [".", "comb", "comb-protocol", "installer", "setup-support", "logging", "input", "web-host"]
 default-members = [".", "comb", "comb-protocol"]
 resolver = "3"
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 
 [features]
 default = ["comb"]
@@ -40,6 +40,7 @@ hive-input = { path = "input", features = ["clap"] }
 hive-log = { path = "logging" }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 hive-setup-support = { path = "setup-support" }
+hive-web-host = { path = "web-host" }
 comb-protocol = { path = "comb-protocol", optional = true }
 clap = { version = "4.5", features = ["derive"] }
 libc = "0.2"
@@ -66,6 +67,7 @@ ratatui = { version = "0.30.2", default-features = false, features = ["crossterm
 unicode-width = "0.2"
 regex = "1"
 percent-encoding = "2"
+hyper = "1"
 
 [build-dependencies]
 cc = "1"

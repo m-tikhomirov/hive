@@ -58,6 +58,10 @@ impl LocalCommand {
                 service::auth::set_reviewers(&context.comb, &connection, roles)?,
             )?)),
             Self::Mcp { connection } => mcp(connection),
+            Self::Web { args, listener } => args.run(
+                listener.ok_or_else(comb::Error::internal_serialization)?,
+                context,
+            ),
             Self::Embed { args, config } => embed(context, args, config),
             Self::Rebuild => Ok(Exit::Json(value(Comb::rebuild(&context.comb)?.stats()?)?)),
         }

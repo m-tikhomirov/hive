@@ -13,6 +13,7 @@ pub(crate) use learning::CheckpointTarget;
 pub(crate) mod limits;
 mod ownership;
 mod records;
+mod review;
 pub use learning::{
     ConsolidationCheckpoint, ConsolidationWitness, ContentWitness, Decision, ProposalDecision,
 };

@@ -1,0 +1,27 @@
+.list {
+  display: grid;
+  gap: 14px;
+  padding: 0 26px 40px;
+}
+.item {
+  display: grid;
+  gap: 14px;
+  padding: 22px 24px;
+  border-radius: 16px;
+  background: var(--coral-wash);
+}
+.item > form {
+  max-width: 680px;
+}
+.by {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--soft);
+  font-size: 14px;
+}
+.by a {
+  color: var(--ink);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}

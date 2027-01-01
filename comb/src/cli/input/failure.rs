@@ -138,7 +138,7 @@ impl Failure {
             hint: None,
         }
     }
-    pub(super) fn caused_by(mut self, cause: Error) -> Self {
+    pub(in crate::cli) fn caused_by(mut self, cause: Error) -> Self {
         self.cause = Some(Box::new(cause));
         self
     }

@@ -3,12 +3,15 @@ use crate::error::ErrorCode;
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::cli::attach) struct Failure {
+pub(in crate::cli) struct Failure {
     pub code: Option<ErrorCode>,
     pub retry_id: Option<String>,
     message: String,
 }
 impl Failure {
+    pub(in crate::cli) fn message(&self) -> &str {
+        &self.message
+    }
     pub(super) fn refused(code: ErrorCode, message: String) -> Self {
         Self {
             code: Some(code),

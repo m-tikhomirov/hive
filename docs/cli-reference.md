@@ -266,6 +266,7 @@ Replace sample IDs, profiles and file paths with your own values. `evidence` and
 | `hivectl attach` | `hivectl attach AGENT_ID`<br>`hivectl attach AGENT_ID --read-only`<br>`hivectl attach AGENT_ID --exit-on-end --linger 10 --title` |
 | `hivectl panes` | `hivectl panes`<br>`hivectl panes --root AGENT_ID --max-panes 8 --linger 10` |
 | `hivectl tui` | `hivectl tui`<br>`hivectl tui --root AGENT_ID --max-views 4 --keep-ended --quiet` |
+| `hivectl web` | `hivectl web`<br>`hivectl web --port 0 --no-open` |
 | `hivectl messages` | `hivectl messages AGENT_ID --limit 100` |
 | `hivectl send` | `hivectl send AGENT_ID --body Review --request-id follow-up-1`<br>`hivectl send AGENT_ID --body-file follow-up.md --request-id follow-up-2` |
 | `hivectl set-auth` | `hivectl set-auth AGENT_ID codex-backup --request-id login-change-1` |
@@ -494,7 +495,7 @@ Comb's bundled llama-server are selected through Comb itself, with
 services, Comb reachability/backfill and bundled/installed skill copies. It
 prints a JSON report with repair commands and a stderr summary; error checks
 produce an unsuccessful exit. `hivectl version` prints one text line with the package
-version and build variant, for example `Hive 0.3.0 (comb)`. `hivectl version --json`
+version and build variant, for example `Hive 0.4.0 (comb)`. `hivectl version --json`
 reports `product`, `product_version`, `commit` and `compiled_features` as JSON.
 `commit` is the checkout HEAD captured during compilation, or `null` for an archive
 without Git; it does not certify an unmodified checkout. Both forms
@@ -2137,6 +2138,22 @@ counts for that long. At the cap, opening another agent replaces the least
 recently used view without a write in flight, or asks you to retry shortly. When
 the daemon is full, views and the sidebar show "waiting for a viewer slot" and
 retry.
+
+### Agents in your browser
+
+```sh
+# A page on this computer: every agent, conversations and open questions.
+hivectl web
+
+# Any free port; print the link without opening a browser.
+hivectl web --port 0 --no-open
+```
+
+`hivectl web` listens on `127.0.0.1` and serves until Ctrl-C. `--port` chooses the
+port; the default is 4483. Reading or changing anything needs the key in the printed
+link, which controls your agents as the terminal views do. The command never starts the daemon,
+and the page reconnects after a daemon restart. [Hive in your browser](web.md)
+describes the views, keys and access from another computer.
 
 ### Find quiet groups
 

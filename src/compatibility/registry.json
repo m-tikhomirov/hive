@@ -9,6 +9,11 @@
         "fingerprint": "801f9ee23213212440414c9de6767a0213c2999a471787ab2c6e682ce059abcc",
         "number": 1,
         "product_version": "0.3.0"
+      },
+      {
+        "fingerprint": "801f9ee23213212440414c9de6767a0213c2999a471787ab2c6e682ce059abcc",
+        "number": 1,
+        "product_version": "0.4.0"
       }
     ]
   },
@@ -22,6 +27,11 @@
         "fingerprint": "a44b21d40e3541ff6c7454e8936ca9bbd70c4ab1741a452f71fb689fd324db29",
         "number": 1,
         "product_version": "0.3.0"
+      },
+      {
+        "fingerprint": "a44b21d40e3541ff6c7454e8936ca9bbd70c4ab1741a452f71fb689fd324db29",
+        "number": 1,
+        "product_version": "0.4.0"
       }
     ]
   },
@@ -35,6 +45,11 @@
         "fingerprint": "bb1ae4e569d1dbd4341532c052ca8f18515a4c1e62be476b5159e9f227c45468",
         "number": 1,
         "product_version": "0.3.0"
+      },
+      {
+        "fingerprint": "bb1ae4e569d1dbd4341532c052ca8f18515a4c1e62be476b5159e9f227c45468",
+        "number": 1,
+        "product_version": "0.4.0"
       }
     ]
   },
@@ -48,6 +63,11 @@
         "fingerprint": "bea1d65c0793f0e90be3b90a0b259f3ff3cd7364a45557e7c29793174cfc5544",
         "number": 1,
         "product_version": "0.3.0"
+      },
+      {
+        "fingerprint": "bea1d65c0793f0e90be3b90a0b259f3ff3cd7364a45557e7c29793174cfc5544",
+        "number": 1,
+        "product_version": "0.4.0"
       }
     ]
   },
@@ -76,6 +96,11 @@
         "fingerprint": "8258a71be054c6c4d4e0c69768d63bab31f051a1c61825821790e451ff6421e2",
         "number": 3,
         "product_version": "0.3.0"
+      },
+      {
+        "fingerprint": "8258a71be054c6c4d4e0c69768d63bab31f051a1c61825821790e451ff6421e2",
+        "number": 3,
+        "product_version": "0.4.0"
       }
     ]
   },
@@ -104,6 +129,11 @@
         "fingerprint": "bfaa8c1d7ddf988855254f748d66bd424f05528a4a7cc5cace04fd0f341dafd0",
         "number": 1,
         "product_version": "0.3.0"
+      },
+      {
+        "fingerprint": "bfaa8c1d7ddf988855254f748d66bd424f05528a4a7cc5cace04fd0f341dafd0",
+        "number": 1,
+        "product_version": "0.4.0"
       }
     ]
   },
@@ -132,6 +162,11 @@
         "fingerprint": "be049fa30c3c9d4f1da820300c53edf260be6f08bcc7ca3639ce7953b75f28a3",
         "number": 1,
         "product_version": "0.3.0"
+      },
+      {
+        "fingerprint": "be049fa30c3c9d4f1da820300c53edf260be6f08bcc7ca3639ce7953b75f28a3",
+        "number": 1,
+        "product_version": "0.4.0"
       }
     ]
   },
@@ -160,6 +195,11 @@
         "fingerprint": "75fdbfe21acf919f45e97992ff8cb4b58e2d696fd26471f068ac3d515beb20ad",
         "number": 3,
         "product_version": "0.3.0"
+      },
+      {
+        "fingerprint": "75fdbfe21acf919f45e97992ff8cb4b58e2d696fd26471f068ac3d515beb20ad",
+        "number": 3,
+        "product_version": "0.4.0"
       }
     ]
   },
@@ -188,6 +228,11 @@
         "fingerprint": "30ebc4dc815e6d601bb34ebfc6f407422f62341def167315bd1ffd4469f69a4a",
         "number": 3,
         "product_version": "0.3.0"
+      },
+      {
+        "fingerprint": "30ebc4dc815e6d601bb34ebfc6f407422f62341def167315bd1ffd4469f69a4a",
+        "number": 3,
+        "product_version": "0.4.0"
       }
     ]
   },
@@ -216,6 +261,11 @@
         "fingerprint": "b7f35d9daff4bed6b351e83d1ebd9213bbe7594aa04b2591beb2216f37539bc7",
         "number": 1,
         "product_version": "0.3.0"
+      },
+      {
+        "fingerprint": "b7f35d9daff4bed6b351e83d1ebd9213bbe7594aa04b2591beb2216f37539bc7",
+        "number": 1,
+        "product_version": "0.4.0"
       }
     ]
   }

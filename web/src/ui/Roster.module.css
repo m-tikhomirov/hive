@@ -1,0 +1,68 @@
+.roster {
+  display: grid;
+  gap: 12px;
+}
+.roster h2 {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 10px 4px;
+  color: var(--faint);
+  font-size: 13px;
+  font-weight: 600;
+}
+.roster h2 span {
+  font-weight: 400;
+}
+.roster p {
+  padding: 2px 10px;
+  color: var(--faint);
+  font-size: 14px;
+}
+.roster a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  color: var(--soft);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.roster a:hover {
+  background: var(--rail-hover);
+  color: var(--ink);
+}
+.roster a[aria-current] {
+  background: var(--panel);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow);
+}
+.roster a:focus-visible {
+  outline-offset: -2px;
+}
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.roster small {
+  margin-inline-start: auto;
+  color: var(--faint);
+  font-size: 13px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.roster .hot {
+  color: var(--coral-text);
+  font-weight: 600;
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -1,0 +1,42 @@
+.question {
+  display: grid;
+  gap: 13px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.question h3 {
+  font-size: 18px;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.warning {
+  color: var(--coral-text);
+  font-weight: 600;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+.actions > button {
+  white-space: normal;
+}
+.check {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.check input {
+  accent-color: var(--ink);
+}
+.check small {
+  display: block;
+  color: var(--soft);
+  font-size: 14px;
+}

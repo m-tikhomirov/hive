@@ -26,7 +26,7 @@ impl<'a> Context<'a> {
     pub(in crate::cli) fn optional_file(self, path: Option<&'a Path>) -> Self {
         Self { path, ..self }
     }
-    pub(super) fn invalid(self, code: Code, expected: &str) -> Failure {
+    pub(in crate::cli) fn invalid(self, code: Code, expected: &str) -> Failure {
         let error = crate::cli::catalog::examples(self.command)
             .ok_or_else(Error::internal_serialization)
             .and_then(|examples| {

@@ -39,25 +39,10 @@ impl Consumer<'_> {
                 {
                     continue;
                 }
-                Command::History { before } => {
-                    let request = observe::value(Observation::Attach {
-                        target,
-                        before: Some(before),
-                        after: None,
-                        limit: Some(HISTORY_ROWS),
-                    });
-                    Update::History(match read(root, &request) {
-                        Outcome::Ok(mut reply) => {
-                            artifacts::expand(
-                                &mut reply,
-                                &mut |request| read(root, request),
-                                cancelled,
-                            );
-                            Ok(views::read::<HistoryAttachment>(&reply).events)
-                        }
-                        failure => Err(describe(failure)),
-                    })
-                }
+                Command::History { before } => Update::History(
+                    history(root, target, before, cancelled)
+                        .map(|reply| views::read::<HistoryAttachment>(&reply).events),
+                ),
                 Command::Usage { auth } => {
                     let request = observe::value(Observation::Usage { auth: &auth });
                     let result = match read(root, &request) {
@@ -73,6 +58,29 @@ impl Consumer<'_> {
             // writes even when their receipts can no longer be shown.
             let _ = updates.send(update);
         }
+    }
+}
+
+/// The `attach` reply with the event page before `before`, its large payloads
+/// loaded within the page budget.
+pub(in crate::cli) fn history(
+    root: &Path,
+    target: &str,
+    before: u64,
+    cancelled: &AtomicBool,
+) -> Result<Value, Failure> {
+    let request = observe::value(Observation::Attach {
+        target,
+        before: Some(before),
+        after: None,
+        limit: Some(HISTORY_ROWS),
+    });
+    match read(root, &request) {
+        Outcome::Ok(mut reply) => {
+            artifacts::expand(&mut reply, &mut |request| read(root, request), cancelled);
+            Ok(reply)
+        }
+        failure => Err(describe(failure)),
     }
 }
 
@@ -119,16 +127,11 @@ pub(super) fn retry(
             } if remote => wait(attempt),
             // A retry only occurs after an ambiguous attempt. Local failure
             // before looking up that attempt is not an owner refusal.
-            Outcome::Failed {
-                code:
-                    code @ (ErrorCode::Database
-                    | ErrorCode::StateIo
-                    | ErrorCode::Internal
-                    | ErrorCode::DaemonStopping
-                    | ErrorCode::DaemonBusy
-                    | ErrorCode::DaemonProtocol),
-                ..
-            } if remote && attempt > 0 => return Err(Failure::unconfirmed(id, code)),
+            Outcome::Failed { code, .. }
+                if remote && attempt > 0 && code.leaves_write_unconfirmed() =>
+            {
+                return Err(Failure::unconfirmed(id, code));
+            }
             Outcome::Failed { code, message, .. } => {
                 return Err(Failure::refused(code, message));
             }

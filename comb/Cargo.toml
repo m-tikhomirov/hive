@@ -13,6 +13,8 @@ atomic-fs = "0.1"
 hive-log = { path = "../logging" }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 hive-setup-support = { path = "../setup-support" }
+hive-web-host = { path = "../web-host" }
+hyper = "1"
 comb-protocol = { path = "../comb-protocol" }
 clap = { version = "4.5", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }

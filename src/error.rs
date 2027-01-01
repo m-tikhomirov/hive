@@ -322,6 +322,22 @@ impl From<hive_input::InputError> for Error {
     }
 }
 
+impl ErrorCode {
+    /// The daemon failed or stopped while it handled a request, so a write may
+    /// have happened. Repeating it with the same request ID tells.
+    pub(crate) const fn leaves_write_unconfirmed(self) -> bool {
+        matches!(
+            self,
+            Self::Database
+                | Self::StateIo
+                | Self::Internal
+                | Self::DaemonStopping
+                | Self::DaemonBusy
+                | Self::DaemonProtocol
+        )
+    }
+}
+
 impl Error {
     pub(crate) fn before_submission(self) -> Self {
         let cause = Unsubmitted(self.clone());

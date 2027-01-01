@@ -1,17 +1,15 @@
 //! Convert caller input before connection setup; attribute only execution failures.
-use comb::service::auth::ConnectionExt as _;
-mod credential;
+pub(super) mod credential;
 mod mutation;
 mod query;
 
-use super::{Context, args::CredentialCommand, command::RemoteCommand, limits, runtime};
+use super::{
+    Context, args::CredentialCommand, command::RemoteCommand, limits, runtime, target::Target,
+};
 use comb::{
-    Comb, Error, Result,
+    Error, Result,
     embedding::{Config, Engine},
-    service::{
-        self, Operation,
-        auth::{Connection, Grant},
-    },
+    service::{self, Operation, auth::Grant},
 };
 use serde_json::Value;
 #[cfg(test)]
@@ -109,44 +107,25 @@ impl Plan {
 
     fn execute_inner(&mut self, context: &Context) -> Result<Value> {
         let engine = self.embedding_config.take().map(Engine::load).transpose()?;
-        let stored = comb::provision::settings(&context.comb)?;
-        let socket = service::socket_path(
-            &context.comb,
-            context
-                .socket
-                .as_deref()
-                .or_else(|| stored.as_ref().map(|s| s.socket.as_path())),
-        )?;
-        let connection = Connection::human(&context.comb, socket.clone())?;
+        let target = Target::new(context)?;
         let rt = runtime()?;
         if engine.is_some()
             && rt
-                .block_on(service::client::try_call(
-                    &connection,
-                    &Operation::Capabilities,
-                    None,
-                    limits::CAPABILITIES,
-                ))?
+                .block_on(target.serving(&Operation::Capabilities, limits::CAPABILITIES))?
                 .is_some()
         {
             return Err(Error::server_embedding_config());
         }
-        let result = if let Some(reply) = rt.block_on(service::client::try_call(
-            &connection,
-            &self.operation,
-            None,
-            limits::REQUEST,
-        ))? {
-            reply
-        } else {
-            tracing::debug!(name: "comb.offline_fallback", decision = "acquire_exclusive_writer");
-            let mut comb = Comb::open(&context.comb)?;
-            credential::check_identity(&comb, &connection)?;
-            service::offline(&mut comb, &self.operation, engine)?
+        let served = rt.block_on(target.serving(&self.operation, limits::REQUEST))?;
+        let result = match served {
+            Some(reply) => reply,
+            None => target.offline(&self.operation, engine, limits::OPENING)?,
         };
         match &mut self.after {
             AfterReply::Print => Ok(result),
-            AfterReply::SaveCredential(output) => output.apply(context, &connection, &rt, result),
+            AfterReply::SaveCredential(output) => {
+                output.apply(context, &target.connection, &rt, result)
+            }
         }
     }
 }

@@ -113,10 +113,10 @@ pub(super) fn preparation<T>(
     result
 }
 
-pub(super) fn run<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
-    let (level, invalid) = match environment_level(LevelFilter::INFO) {
+pub(super) fn run<T>(default: LevelFilter, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    let (level, invalid) = match environment_level(default) {
         Ok(level) => (level, None),
-        Err(error) => (LevelFilter::INFO, Some(error)),
+        Err(error) => (default, Some(error)),
     };
     let (backend, guard) = hive_log::start_stderr(hive_log::Config {
         level,

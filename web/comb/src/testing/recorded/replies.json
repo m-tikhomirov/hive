@@ -1,0 +1,706 @@
+{
+  "folded": {
+    "hash": "ac3379a2822a1192150f131cd49380b09acc899b56dec601355ecc1c65e298a3",
+    "markdown": "---\ntitle: Orders\ntype: component\ntags: []\naliases: []\ncreated_at: 2027-01-01T16:36:29Z\nupdated_at: 2027-01-01T16:36:30Z\nauthor:\n  kind: human\npromotion:\n  digest: 58253695653ca3a37c6bd6934ab110b7b0aab303e6fd8497431dd41d39e94709\n  by:\n    kind: human\n  at: 2027-01-01T16:36:30Z\n  evidence: null\nconsolidated_into: []\ndecision: null\nexternal: false\nseal: 9b40d4427829604ba51b8989f192cd44160cd8faa55d7fdbda755156bf630c4e\n---\nIt is old. [evidence:864b9458-7032-4922-85be-992425ce1f21]\n\n---\n## Timeline\n\n<!-- comb-entry {\"id\":\"864b9458-7032-4922-85be-992425ce1f21\",\"at\":\"2027-01-01T16:36:30Z\",\"source\":\"[[inbox/a44fcee528d405a577f5e5afb209301787a056b9aba9f9854ef5d077c83263fe]] hash:485f9424dec91644ab2a369cdbec2ad2115282249ec09c1d8363c42bbbd62f88\",\"actor\":{\"kind\":\"human\"},\"run\":\"upkeep\",\"consolidation\":{\"source\":\"inbox/a44fcee528d405a577f5e5afb209301787a056b9aba9f9854ef5d077c83263fe\",\"source_hash\":\"485f9424dec91644ab2a369cdbec2ad2115282249ec09c1d8363c42bbbd62f88\",\"content\":{\"compiled_digest\":\"9d2e39d805a11522a0aa985d73767741cd91cca165ca471e11efe2c1a209f15a\",\"timeline_count\":1,\"timeline_digest\":\"8111245d06d63b760a3c937db08194b2066cb7e4491fb85ae4f037e28ab38e18\"},\"recopy\":false}} -->\nSource payload (JSON):\n\n    {\"recopy\":false,\"original_markdown\":null,\"compiled\":null,\"entries\":[{\"metadata\":{\"id\":\"233d43d2-6c09-40ab-9b3a-6e29eb82d71f\",\"at\":\"2027-01-01T16:36:30Z\",\"source\":\"a person\",\"actor\":{\"kind\":\"human\"},\"run\":null,\"consolidation\":null},\"text\":\"It is older than we thought.\"}]}\n\n<!-- comb-entry {\"id\":\"367e4428-707e-4d0f-9501-c7b6bb2a83c5\",\"at\":\"2027-01-01T16:36:30Z\",\"source\":\"[[inbox/a44fcee528d405a577f5e5afb209301787a056b9aba9f9854ef5d077c83263fe]] hash:d51667fa8aaf2d37faff467ca4aa15f1328f8a0f29c81c0f5d0caf65da0efc4d\",\"actor\":{\"kind\":\"human\"},\"run\":\"upkeep\",\"consolidation\":{\"source\":\"inbox/a44fcee528d405a577f5e5afb209301787a056b9aba9f9854ef5d077c83263fe\",\"source_hash\":\"d51667fa8aaf2d37faff467ca4aa15f1328f8a0f29c81c0f5d0caf65da0efc4d\",\"content\":{\"compiled_digest\":\"9d2e39d805a11522a0aa985d73767741cd91cca165ca471e11efe2c1a209f15a\",\"timeline_count\":0,\"timeline_digest\":\"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\"},\"recopy\":false}} -->\nSource payload (JSON):\n\n    {\"recopy\":false,\"original_markdown\":\"---\\ntitle: The staging index is old.\\ntype: note\\ntags: []\\naliases: []\\ncreated_at: 2027-01-01T16:36:30Z\\nupdated_at: 2027-01-01T16:36:30Z\\nauthor:\\n  kind: agent\\n  bridge: f09a02d8-c1d6-48bc-9fa1-ec0342195714\\n  id: agent-1\\n  role: curator\\n  execution: execution-1\\n  turn: turn-1\\npromotion: null\\nconsolidated_into: []\\ndecision: null\\nexternal: false\\nseal: f5a7b3797f608e4d5ebf1c9cf145d4a117b5b3b40b14aa5f808bb640d12d8df0\\n---\\nThe staging index is old.\\n\\n---\\n## Timeline\\n\",\"compiled\":null,\"entries\":[]}\n",
+    "page": {
+      "compiled": "It is old. [evidence:864b9458-7032-4922-85be-992425ce1f21]",
+      "metadata": {
+        "aliases": [],
+        "author": {
+          "kind": "human"
+        },
+        "consolidated_into": [],
+        "created_at": "2027-01-01T16:36:29Z",
+        "decision": null,
+        "external": false,
+        "promotion": {
+          "at": "2027-01-01T16:36:30Z",
+          "by": {
+            "kind": "human"
+          },
+          "digest": "58253695653ca3a37c6bd6934ab110b7b0aab303e6fd8497431dd41d39e94709",
+          "evidence": null
+        },
+        "seal": "9b40d4427829604ba51b8989f192cd44160cd8faa55d7fdbda755156bf630c4e",
+        "tags": [],
+        "title": "Orders",
+        "type": "component",
+        "updated_at": "2027-01-01T16:36:30Z"
+      },
+      "timeline": [
+        {
+          "metadata": {
+            "actor": {
+              "kind": "human"
+            },
+            "at": "2027-01-01T16:36:30Z",
+            "consolidation": {
+              "content": {
+                "compiled_digest": "9d2e39d805a11522a0aa985d73767741cd91cca165ca471e11efe2c1a209f15a",
+                "timeline_count": 1,
+                "timeline_digest": "8111245d06d63b760a3c937db08194b2066cb7e4491fb85ae4f037e28ab38e18"
+              },
+              "recopy": false,
+              "source": "inbox/a44fcee528d405a577f5e5afb209301787a056b9aba9f9854ef5d077c83263fe",
+              "source_hash": "485f9424dec91644ab2a369cdbec2ad2115282249ec09c1d8363c42bbbd62f88"
+            },
+            "id": "864b9458-7032-4922-85be-992425ce1f21",
+            "run": "upkeep",
+            "source": "[[inbox/a44fcee528d405a577f5e5afb209301787a056b9aba9f9854ef5d077c83263fe]] hash:485f9424dec91644ab2a369cdbec2ad2115282249ec09c1d8363c42bbbd62f88"
+          },
+          "text": "Source payload (JSON):\n\n    {\"recopy\":false,\"original_markdown\":null,\"compiled\":null,\"entries\":[{\"metadata\":{\"id\":\"233d43d2-6c09-40ab-9b3a-6e29eb82d71f\",\"at\":\"2027-01-01T16:36:30Z\",\"source\":\"a person\",\"actor\":{\"kind\":\"human\"},\"run\":null,\"consolidation\":null},\"text\":\"It is older than we thought.\"}]}"
+        },
+        {
+          "metadata": {
+            "actor": {
+              "kind": "human"
+            },
+            "at": "2027-01-01T16:36:30Z",
+            "consolidation": {
+              "content": {
+                "compiled_digest": "9d2e39d805a11522a0aa985d73767741cd91cca165ca471e11efe2c1a209f15a",
+                "timeline_count": 0,
+                "timeline_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+              },
+              "recopy": false,
+              "source": "inbox/a44fcee528d405a577f5e5afb209301787a056b9aba9f9854ef5d077c83263fe",
+              "source_hash": "d51667fa8aaf2d37faff467ca4aa15f1328f8a0f29c81c0f5d0caf65da0efc4d"
+            },
+            "id": "367e4428-707e-4d0f-9501-c7b6bb2a83c5",
+            "run": "upkeep",
+            "source": "[[inbox/a44fcee528d405a577f5e5afb209301787a056b9aba9f9854ef5d077c83263fe]] hash:d51667fa8aaf2d37faff467ca4aa15f1328f8a0f29c81c0f5d0caf65da0efc4d"
+          },
+          "text": "Source payload (JSON):\n\n    {\"recopy\":false,\"original_markdown\":\"---\\ntitle: The staging index is old.\\ntype: note\\ntags: []\\naliases: []\\ncreated_at: 2027-01-01T16:36:30Z\\nupdated_at: 2027-01-01T16:36:30Z\\nauthor:\\n  kind: agent\\n  bridge: f09a02d8-c1d6-48bc-9fa1-ec0342195714\\n  id: agent-1\\n  role: curator\\n  execution: execution-1\\n  turn: turn-1\\npromotion: null\\nconsolidated_into: []\\ndecision: null\\nexternal: false\\nseal: f5a7b3797f608e4d5ebf1c9cf145d4a117b5b3b40b14aa5f808bb640d12d8df0\\n---\\nThe staging index is old.\\n\\n---\\n## Timeline\\n\",\"compiled\":null,\"entries\":[]}"
+        }
+      ]
+    },
+    "reviewed": true,
+    "slug": "components/orders",
+    "unreviewed": [],
+    "unverified": false,
+    "waits": false
+  },
+  "session": {
+    "name": "orchard",
+    "version": "0.3.0"
+  },
+  "pages": [
+    {
+      "hash": "ac3379a2822a1192150f131cd49380b09acc899b56dec601355ecc1c65e298a3",
+      "kind": "component",
+      "known": true,
+      "reviewed": true,
+      "slug": "components/orders",
+      "title": "Orders",
+      "unverified": false,
+      "waits": false
+    },
+    {
+      "hash": "e86d528548956bb54e118f0385c4443b18886dc4862ba4ecee474357c338e070",
+      "kind": "component",
+      "known": true,
+      "reviewed": true,
+      "slug": "components/payments",
+      "title": "Payments",
+      "unverified": false,
+      "waits": false
+    },
+    {
+      "hash": "b3bd3f19f525b475141e3dd0fb92ee1c7762da91bc3acbc2d1be61d8cb8c3871",
+      "kind": "concept",
+      "known": true,
+      "reviewed": false,
+      "slug": "concepts/retries",
+      "title": "Retries",
+      "unverified": false,
+      "waits": true
+    },
+    {
+      "hash": "5349733dc0caddaebc40de11b1572f65730a2da45723e962a0a77757cd30e12b",
+      "kind": "note",
+      "known": true,
+      "reviewed": false,
+      "slug": "inbox/a44fcee528d405a577f5e5afb209301787a056b9aba9f9854ef5d077c83263fe",
+      "title": "The staging index is old.",
+      "unverified": true,
+      "waits": false
+    },
+    {
+      "hash": "7a26b6562800266e84199dd6be1d4ccc4aa78e5094530caef7b8767918c7de92",
+      "kind": "proposal",
+      "known": true,
+      "reviewed": false,
+      "slug": "review/merge",
+      "title": "Merge two pages",
+      "unverified": true,
+      "waits": false
+    }
+  ],
+  "page": {
+    "hash": "e86d528548956bb54e118f0385c4443b18886dc4862ba4ecee474357c338e070",
+    "markdown": "---\ntitle: Payments\ntype: component\ntags: []\naliases: []\ncreated_at: 2027-01-01T16:36:29Z\nupdated_at: 2027-01-01T16:36:30Z\nauthor:\n  kind: agent\n  bridge: f09a02d8-c1d6-48bc-9fa1-ec0342195714\n  id: agent-1\n  role: curator\n  execution: execution-1\n  turn: turn-1\npromotion:\n  digest: 89471203bab9c19c71af1ea77b67899a74d3842dcdf7e98a08c1a5d5eed9f69f\n  by:\n    kind: human\n  at: 2027-01-01T16:36:30Z\n  evidence:\n    count: 1\n    digest: 809a245c6db6df4393b65bfbeb8e37e7c29a6527395e02897bcf6a65a134a72c\n    by:\n      kind: human\n    at: 2027-01-01T16:36:30Z\nconsolidated_into: []\ndecision: null\nexternal: false\nseal: 27af00dfcaf6b658dffb7e917b9f6b9519e09a4fe2631b7feb0c383d2c358bf8\n---\nA charge is repeated for 12 hours. [evidence:9734f215-8730-4e14-85dc-6bfcdf79814a]\n\n---\n## Timeline\n\n<!-- comb-entry {\"id\":\"9734f215-8730-4e14-85dc-6bfcdf79814a\",\"at\":\"2027-01-01T16:36:30Z\",\"source\":\"retry.rs\",\"actor\":{\"kind\":\"agent\",\"bridge\":\"f09a02d8-c1d6-48bc-9fa1-ec0342195714\",\"id\":\"agent-1\",\"role\":\"curator\",\"execution\":\"execution-1\",\"turn\":\"turn-1\"},\"run\":null,\"consolidation\":null} -->\nThe window is 12 hours.\n",
+    "page": {
+      "compiled": "A charge is repeated for 12 hours. [evidence:9734f215-8730-4e14-85dc-6bfcdf79814a]",
+      "metadata": {
+        "aliases": [],
+        "author": {
+          "bridge": "f09a02d8-c1d6-48bc-9fa1-ec0342195714",
+          "execution": "execution-1",
+          "id": "agent-1",
+          "kind": "agent",
+          "role": "curator",
+          "turn": "turn-1"
+        },
+        "consolidated_into": [],
+        "created_at": "2027-01-01T16:36:29Z",
+        "decision": null,
+        "external": false,
+        "promotion": {
+          "at": "2027-01-01T16:36:30Z",
+          "by": {
+            "kind": "human"
+          },
+          "digest": "89471203bab9c19c71af1ea77b67899a74d3842dcdf7e98a08c1a5d5eed9f69f",
+          "evidence": {
+            "at": "2027-01-01T16:36:30Z",
+            "by": {
+              "kind": "human"
+            },
+            "count": 1,
+            "digest": "809a245c6db6df4393b65bfbeb8e37e7c29a6527395e02897bcf6a65a134a72c"
+          }
+        },
+        "seal": "27af00dfcaf6b658dffb7e917b9f6b9519e09a4fe2631b7feb0c383d2c358bf8",
+        "tags": [],
+        "title": "Payments",
+        "type": "component",
+        "updated_at": "2027-01-01T16:36:30Z"
+      },
+      "timeline": [
+        {
+          "metadata": {
+            "actor": {
+              "bridge": "f09a02d8-c1d6-48bc-9fa1-ec0342195714",
+              "execution": "execution-1",
+              "id": "agent-1",
+              "kind": "agent",
+              "role": "curator",
+              "turn": "turn-1"
+            },
+            "at": "2027-01-01T16:36:30Z",
+            "consolidation": null,
+            "id": "9734f215-8730-4e14-85dc-6bfcdf79814a",
+            "run": null,
+            "source": "retry.rs"
+          },
+          "text": "The window is 12 hours."
+        }
+      ]
+    },
+    "reviewed": true,
+    "slug": "components/payments",
+    "unreviewed": [],
+    "unverified": false,
+    "waits": false
+  },
+  "added": {
+    "hash": "b3bd3f19f525b475141e3dd0fb92ee1c7762da91bc3acbc2d1be61d8cb8c3871",
+    "markdown": "---\ntitle: Retries\ntype: concept\ntags: []\naliases: []\ncreated_at: 2027-01-01T16:36:29Z\nupdated_at: 2027-01-01T16:36:30Z\nauthor:\n  kind: human\npromotion:\n  digest: cb303b84c1be8647b115d981d0b6d0fd8c50ccf5534fc12bf7dd3b2b47c8cd68\n  by:\n    kind: human\n  at: 2027-01-01T16:36:29Z\n  evidence: null\nconsolidated_into: []\ndecision: null\nexternal: false\nseal: 787bb6da4eb03b2614ba95815fef43301d52ed0c9e9aa5e9fbd5176719785d64\n---\nWe repeat what may have failed.\n\n---\n## Timeline\n\n<!-- comb-entry {\"id\":\"31be2c2f-7c23-477b-b12a-d313e4147647\",\"at\":\"2027-01-01T16:36:30Z\",\"source\":\"pay.rs\",\"actor\":{\"kind\":\"agent\",\"bridge\":\"f09a02d8-c1d6-48bc-9fa1-ec0342195714\",\"id\":\"agent-1\",\"role\":\"curator\",\"execution\":\"execution-1\",\"turn\":\"turn-1\"},\"run\":null,\"consolidation\":null} -->\nPayments does it twice.\n",
+    "page": {
+      "compiled": "We repeat what may have failed.",
+      "metadata": {
+        "aliases": [],
+        "author": {
+          "kind": "human"
+        },
+        "consolidated_into": [],
+        "created_at": "2027-01-01T16:36:29Z",
+        "decision": null,
+        "external": false,
+        "promotion": {
+          "at": "2027-01-01T16:36:29Z",
+          "by": {
+            "kind": "human"
+          },
+          "digest": "cb303b84c1be8647b115d981d0b6d0fd8c50ccf5534fc12bf7dd3b2b47c8cd68",
+          "evidence": null
+        },
+        "seal": "787bb6da4eb03b2614ba95815fef43301d52ed0c9e9aa5e9fbd5176719785d64",
+        "tags": [],
+        "title": "Retries",
+        "type": "concept",
+        "updated_at": "2027-01-01T16:36:30Z"
+      },
+      "timeline": [
+        {
+          "metadata": {
+            "actor": {
+              "bridge": "f09a02d8-c1d6-48bc-9fa1-ec0342195714",
+              "execution": "execution-1",
+              "id": "agent-1",
+              "kind": "agent",
+              "role": "curator",
+              "turn": "turn-1"
+            },
+            "at": "2027-01-01T16:36:30Z",
+            "consolidation": null,
+            "id": "31be2c2f-7c23-477b-b12a-d313e4147647",
+            "run": null,
+            "source": "pay.rs"
+          },
+          "text": "Payments does it twice."
+        }
+      ]
+    },
+    "reviewed": false,
+    "slug": "concepts/retries",
+    "unreviewed": ["31be2c2f-7c23-477b-b12a-d313e4147647"],
+    "unverified": false,
+    "waits": true
+  },
+  "decided": {
+    "hash": "7a26b6562800266e84199dd6be1d4ccc4aa78e5094530caef7b8767918c7de92",
+    "markdown": "---\ntitle: Merge two pages\ntype: proposal\ntags: []\naliases: []\ncreated_at: 2027-01-01T16:36:30Z\nupdated_at: 2027-01-01T16:36:30Z\nauthor:\n  kind: agent\n  bridge: f09a02d8-c1d6-48bc-9fa1-ec0342195714\n  id: agent-1\n  role: curator\n  execution: execution-1\n  turn: turn-1\npromotion: null\nconsolidated_into: []\ndecision:\n  decision: accept\n  reason: One is enough.\n  by:\n    kind: human\n  at: 2027-01-01T16:36:30Z\nexternal: false\nseal: f8819359792281c5c1380d60690f49fe194978745a3c51475f7253f443bf0783\n---\nSee [[components/orders]].\n\n---\n## Timeline\n\n<!-- comb-entry {\"id\":\"1242d267-1784-4b18-ba14-f1701deb7080\",\"at\":\"2027-01-01T16:36:30Z\",\"source\":\"review:explicit-decision\",\"actor\":{\"kind\":\"human\"},\"run\":null,\"consolidation\":null} -->\nSource payload (JSON):\n\n    {\"decision\":\"accept\",\"reason\":\"One is enough.\",\"by\":{\"kind\":\"human\"},\"at\":\"2027-01-01T16:36:30Z\"}\n",
+    "page": {
+      "compiled": "See [[components/orders]].",
+      "metadata": {
+        "aliases": [],
+        "author": {
+          "bridge": "f09a02d8-c1d6-48bc-9fa1-ec0342195714",
+          "execution": "execution-1",
+          "id": "agent-1",
+          "kind": "agent",
+          "role": "curator",
+          "turn": "turn-1"
+        },
+        "consolidated_into": [],
+        "created_at": "2027-01-01T16:36:30Z",
+        "decision": {
+          "at": "2027-01-01T16:36:30Z",
+          "by": {
+            "kind": "human"
+          },
+          "decision": "accept",
+          "reason": "One is enough."
+        },
+        "external": false,
+        "promotion": null,
+        "seal": "f8819359792281c5c1380d60690f49fe194978745a3c51475f7253f443bf0783",
+        "tags": [],
+        "title": "Merge two pages",
+        "type": "proposal",
+        "updated_at": "2027-01-01T16:36:30Z"
+      },
+      "timeline": [
+        {
+          "metadata": {
+            "actor": {
+              "kind": "human"
+            },
+            "at": "2027-01-01T16:36:30Z",
+            "consolidation": null,
+            "id": "1242d267-1784-4b18-ba14-f1701deb7080",
+            "run": null,
+            "source": "review:explicit-decision"
+          },
+          "text": "Source payload (JSON):\n\n    {\"decision\":\"accept\",\"reason\":\"One is enough.\",\"by\":{\"kind\":\"human\"},\"at\":\"2027-01-01T16:36:30Z\"}"
+        }
+      ]
+    },
+    "reviewed": false,
+    "slug": "review/merge",
+    "unreviewed": [],
+    "unverified": true,
+    "waits": false
+  },
+  "note": {
+    "hash": "5349733dc0caddaebc40de11b1572f65730a2da45723e962a0a77757cd30e12b",
+    "markdown": "---\ntitle: The staging index is old.\ntype: note\ntags: []\naliases: []\ncreated_at: 2027-01-01T16:36:30Z\nupdated_at: 2027-01-01T16:36:30Z\nauthor:\n  kind: agent\n  bridge: f09a02d8-c1d6-48bc-9fa1-ec0342195714\n  id: agent-1\n  role: curator\n  execution: execution-1\n  turn: turn-1\npromotion: null\nconsolidated_into:\n- target: components/orders\n  content:\n    compiled_digest: 9d2e39d805a11522a0aa985d73767741cd91cca165ca471e11efe2c1a209f15a\n    timeline_count: 1\n    timeline_digest: 8111245d06d63b760a3c937db08194b2066cb7e4491fb85ae4f037e28ab38e18\n  target_content:\n    compiled_digest: 58253695653ca3a37c6bd6934ab110b7b0aab303e6fd8497431dd41d39e94709\n    timeline_count: 2\n    timeline_digest: 468a9a72d346a0c7dcc5f80a4906a4d8f52659850b197a51608862824490e621\n  target_entry: 864b9458-7032-4922-85be-992425ce1f21\n  by:\n    kind: human\n  run: upkeep\ndecision: null\nexternal: false\nseal: 664e7c687a058566bf3f423cedef4eb735d84cf3ba303afdee1726594f72bd6b\n---\nThe staging index is old.\n\n---\n## Timeline\n\n<!-- comb-entry {\"id\":\"233d43d2-6c09-40ab-9b3a-6e29eb82d71f\",\"at\":\"2027-01-01T16:36:30Z\",\"source\":\"a person\",\"actor\":{\"kind\":\"human\"},\"run\":null,\"consolidation\":null} -->\nIt is older than we thought.\n",
+    "page": {
+      "compiled": "The staging index is old.",
+      "metadata": {
+        "aliases": [],
+        "author": {
+          "bridge": "f09a02d8-c1d6-48bc-9fa1-ec0342195714",
+          "execution": "execution-1",
+          "id": "agent-1",
+          "kind": "agent",
+          "role": "curator",
+          "turn": "turn-1"
+        },
+        "consolidated_into": [
+          {
+            "by": {
+              "kind": "human"
+            },
+            "content": {
+              "compiled_digest": "9d2e39d805a11522a0aa985d73767741cd91cca165ca471e11efe2c1a209f15a",
+              "timeline_count": 1,
+              "timeline_digest": "8111245d06d63b760a3c937db08194b2066cb7e4491fb85ae4f037e28ab38e18"
+            },
+            "run": "upkeep",
+            "target": "components/orders",
+            "target_content": {
+              "compiled_digest": "58253695653ca3a37c6bd6934ab110b7b0aab303e6fd8497431dd41d39e94709",
+              "timeline_count": 2,
+              "timeline_digest": "468a9a72d346a0c7dcc5f80a4906a4d8f52659850b197a51608862824490e621"
+            },
+            "target_entry": "864b9458-7032-4922-85be-992425ce1f21"
+          }
+        ],
+        "created_at": "2027-01-01T16:36:30Z",
+        "decision": null,
+        "external": false,
+        "promotion": null,
+        "seal": "664e7c687a058566bf3f423cedef4eb735d84cf3ba303afdee1726594f72bd6b",
+        "tags": [],
+        "title": "The staging index is old.",
+        "type": "note",
+        "updated_at": "2027-01-01T16:36:30Z"
+      },
+      "timeline": [
+        {
+          "metadata": {
+            "actor": {
+              "kind": "human"
+            },
+            "at": "2027-01-01T16:36:30Z",
+            "consolidation": null,
+            "id": "233d43d2-6c09-40ab-9b3a-6e29eb82d71f",
+            "run": null,
+            "source": "a person"
+          },
+          "text": "It is older than we thought."
+        }
+      ]
+    },
+    "reviewed": false,
+    "slug": "inbox/a44fcee528d405a577f5e5afb209301787a056b9aba9f9854ef5d077c83263fe",
+    "unreviewed": [],
+    "unverified": true,
+    "waits": false
+  },
+  "links": {
+    "complete": true,
+    "current_incomplete_sources": 0,
+    "generation": {
+      "identity": "0f9b0345e0448bb4b110a0e1c68fedad",
+      "revision": 9
+    },
+    "incoming": true,
+    "next_after": null,
+    "references": [
+      {
+        "ordinary": [],
+        "ordinary_source_page_unverified": null,
+        "page_unverified": true,
+        "slug": "components/orders",
+        "typed": [
+          {
+            "predicate": "depends_on",
+            "unverified": true
+          }
+        ]
+      }
+    ],
+    "slug": "components/payments"
+  },
+  "search": {
+    "coverage": {
+      "embedded": 0,
+      "pending": 11,
+      "rejected": 0,
+      "total": 11
+    },
+    "fallback": "embeddings_unavailable",
+    "mode": "text",
+    "results": [
+      {
+        "create_safety": "probable",
+        "evidence": "keyword_exact",
+        "heading": "",
+        "highlights": [[12, 20]],
+        "matched_by": "text",
+        "page_unverified": false,
+        "score": 0.019836065573770496,
+        "slug": "components/payments",
+        "snippet": "A charge is repeated for 12 hours. [evidence:9734f215-8730-4e14-85dc-6bfcdf79814a]",
+        "title": "Payments",
+        "type": "component",
+        "unverified": false,
+        "zone": "compiled"
+      }
+    ]
+  },
+  "copies": {
+    "coverage": {
+      "embedded": 0,
+      "pending": 11,
+      "rejected": 0,
+      "total": 11
+    },
+    "fallback": "embeddings_unavailable",
+    "mode": "text",
+    "results": [
+      {
+        "create_safety": "probable",
+        "evidence": "keyword_exact",
+        "heading": "",
+        "highlights": [[76, 83]],
+        "matched_by": "text",
+        "page_unverified": false,
+        "score": 0.017741935483870968,
+        "slug": "components/orders",
+        "snippet": "Source payload (JSON): {\"recopy\":false,\"original_markdown\":\"---\\ntitle: The staging index is old.\\ntype: note\\ntags: []\\naliases: []\\ncreated_at: 2027-01-01T16:36:30Z\\nupdated_at: 2027-01-01T16:36:30Z\\nauthor:\\n kind: agent\\n bridge: f09a02d8-c1d6-48bc-9fa1-ec0342195714\\n id: agent-1\\n role: curator\\n execution: execution-1\\n turn: turn-1\\npromotion: null\\nconsolidated_into: []\\ndecision: null\\nexternal: false\\nseal: f5a7b3797f608e4d5ebf1c9cf145d4a117b5b3b40b14aa5f808bb640d12",
+        "title": "Orders",
+        "type": "component",
+        "unverified": false,
+        "zone": "timeline"
+      },
+      {
+        "create_safety": "probable",
+        "evidence": "keyword_exact",
+        "heading": "",
+        "highlights": [[4, 11]],
+        "matched_by": "text",
+        "page_unverified": true,
+        "score": 0.01639344262295082,
+        "slug": "inbox/a44fcee528d405a577f5e5afb209301787a056b9aba9f9854ef5d077c83263fe",
+        "snippet": "The staging index is old.",
+        "title": "The staging index is old.",
+        "type": "note",
+        "unverified": true,
+        "zone": "compiled"
+      }
+    ]
+  },
+  "problems": {
+    "citation_check": "Structural references only; evidence support requires review.",
+    "embedding_worker_error": null,
+    "embeddings": {
+      "embedded": 0,
+      "pending": 9,
+      "rejected": 0,
+      "total": 9
+    },
+    "findings": [
+      {
+        "detail": "Page has no incoming or outgoing references.",
+        "kind": "orphan",
+        "slug": "inbox/a44fcee528d405a577f5e5afb209301787a056b9aba9f9854ef5d077c83263fe"
+      },
+      {
+        "detail": "The staging index is old.",
+        "kind": "uncited_paragraph",
+        "slug": "inbox/a44fcee528d405a577f5e5afb209301787a056b9aba9f9854ef5d077c83263fe"
+      },
+      {
+        "detail": "gone",
+        "kind": "broken_link",
+        "slug": "components/orders"
+      },
+      {
+        "detail": "It sells. See [[gone]].",
+        "kind": "uncited_paragraph",
+        "slug": "components/orders"
+      },
+      {
+        "detail": "- [[depends_on::components/payments]]",
+        "kind": "uncited_paragraph",
+        "slug": "components/orders"
+      },
+      {
+        "detail": "See [[components/orders]].",
+        "kind": "uncited_paragraph",
+        "slug": "review/merge"
+      },
+      {
+        "detail": "Page has no incoming or outgoing references.",
+        "kind": "orphan",
+        "slug": "concepts/retries"
+      },
+      {
+        "detail": "We repeat what may have failed.",
+        "kind": "uncited_paragraph",
+        "slug": "concepts/retries"
+      },
+      {
+        "detail": "Git tracking could not be checked. Ensure Git is available and this root is in a Git repository, then rerun doctor; private state has not been verified as untracked.",
+        "kind": "private_state_unchecked",
+        "slug": ".comb"
+      }
+    ],
+    "findings_truncated": false,
+    "graph": {
+      "current_incomplete_sources": 0,
+      "current_reviewed": 0,
+      "current_unreviewed": 1,
+      "generation": {
+        "identity": "0f9b0345e0448bb4b110a0e1c68fedad",
+        "revision": 9
+      },
+      "historical_incomplete_sources": 0,
+      "historical_reviewed": 0,
+      "historical_unreviewed": 0,
+      "past_occurrences": [],
+      "past_occurrences_omitted": 0,
+      "problems": [],
+      "problems_omitted": 0
+    },
+    "stats": {
+      "chunks": 9,
+      "embedding_runtime": null,
+      "inbox": 1,
+      "links": 2,
+      "pages": 5,
+      "quarantined_pages": 0,
+      "unresolved_proposals": 0,
+      "unverified": 3
+    }
+  },
+  "manual": {
+    "hash": "ae0435c5ab311ab455530258a26edec43030b2b3b0a325e6c35d6b5dfe7540a3",
+    "markdown": "---\ntitle: Manual\ntype: component\ntags: []\naliases: []\ncreated_at: ''\nupdated_at: ''\nauthor:\n  kind: external\npromotion: null\nconsolidated_into: []\ndecision: null\nexternal: true\nseal: 773d1e7cfd1370fa680afb7b781e770e8405c11dbb8e6f506b396233b58f23fb\n---\nSomebody wrote this by hand.\n\n## Relations\n\n- [[depends_on::components/gone]] [evidence:5f0c6f2e-6a52-4c7e-9a53-0d6f3c5f9f10]\n- [[feeds::components/orders]]\n- [[depends_on::Not A Page]]\n\n---\n## Timeline\n",
+    "page": {
+      "compiled": "Somebody wrote this by hand.\n\n## Relations\n\n- [[depends_on::components/gone]] [evidence:5f0c6f2e-6a52-4c7e-9a53-0d6f3c5f9f10]\n- [[feeds::components/orders]]\n- [[depends_on::Not A Page]]",
+      "metadata": {
+        "aliases": [],
+        "author": {
+          "kind": "external"
+        },
+        "consolidated_into": [],
+        "created_at": "",
+        "decision": null,
+        "external": true,
+        "promotion": null,
+        "seal": "773d1e7cfd1370fa680afb7b781e770e8405c11dbb8e6f506b396233b58f23fb",
+        "tags": [],
+        "title": "Manual",
+        "type": "component",
+        "updated_at": ""
+      },
+      "timeline": []
+    },
+    "reviewed": false,
+    "slug": "components/manual",
+    "unreviewed": [],
+    "unverified": true,
+    "waits": true
+  },
+  "relations": {
+    "citation_check": "Structural references only; evidence support requires review.",
+    "embedding_worker_error": null,
+    "embeddings": {
+      "embedded": 0,
+      "pending": 2,
+      "rejected": 0,
+      "total": 2
+    },
+    "findings": [
+      {
+        "detail": "Unexplained file edit; owned trust and receipts were discarded.",
+        "kind": "external_edit",
+        "slug": "components/manual"
+      },
+      {
+        "detail": "Somebody wrote this by hand.",
+        "kind": "uncited_paragraph",
+        "slug": "components/manual"
+      },
+      {
+        "detail": "5f0c6f2e-6a52-4c7e-9a53-0d6f3c5f9f10",
+        "kind": "dangling_citation",
+        "slug": "components/manual"
+      },
+      {
+        "detail": "Git tracking could not be checked. Ensure Git is available and this root is in a Git repository, then rerun doctor; private state has not been verified as untracked.",
+        "kind": "private_state_unchecked",
+        "slug": ".comb"
+      }
+    ],
+    "findings_truncated": false,
+    "graph": {
+      "current_incomplete_sources": 1,
+      "current_reviewed": 0,
+      "current_unreviewed": 1,
+      "generation": {
+        "identity": "95636af7c0321f4a407e497641846d65",
+        "revision": 1
+      },
+      "historical_incomplete_sources": 0,
+      "historical_reviewed": 0,
+      "historical_unreviewed": 0,
+      "past_occurrences": [],
+      "past_occurrences_omitted": 0,
+      "problems": [
+        {
+          "extraction_issue": "unknown_predicate",
+          "kind": "extraction",
+          "location": {
+            "end": 156,
+            "entry": null,
+            "page_unverified": true,
+            "source": "components/manual",
+            "source_hash": "ae0435c5ab311ab455530258a26edec43030b2b3b0a325e6c35d6b5dfe7540a3",
+            "start": 128,
+            "zone": "compiled"
+          },
+          "reference": null
+        },
+        {
+          "extraction_issue": "invalid_target",
+          "kind": "extraction",
+          "location": {
+            "end": 185,
+            "entry": null,
+            "page_unverified": true,
+            "source": "components/manual",
+            "source_hash": "ae0435c5ab311ab455530258a26edec43030b2b3b0a325e6c35d6b5dfe7540a3",
+            "start": 159,
+            "zone": "compiled"
+          },
+          "reference": null
+        },
+        {
+          "extraction_issue": null,
+          "kind": "missing_target",
+          "location": {
+            "end": 77,
+            "entry": null,
+            "page_unverified": true,
+            "source": "components/manual",
+            "source_hash": "ae0435c5ab311ab455530258a26edec43030b2b3b0a325e6c35d6b5dfe7540a3",
+            "start": 46,
+            "zone": "compiled"
+          },
+          "reference": "components/gone"
+        },
+        {
+          "extraction_issue": null,
+          "kind": "unresolved_evidence",
+          "location": {
+            "end": 77,
+            "entry": null,
+            "page_unverified": true,
+            "source": "components/manual",
+            "source_hash": "ae0435c5ab311ab455530258a26edec43030b2b3b0a325e6c35d6b5dfe7540a3",
+            "start": 46,
+            "zone": "compiled"
+          },
+          "reference": "5f0c6f2e-6a52-4c7e-9a53-0d6f3c5f9f10"
+        }
+      ],
+      "problems_omitted": 0
+    },
+    "stats": {
+      "chunks": 2,
+      "embedding_runtime": null,
+      "inbox": 0,
+      "links": 0,
+      "pages": 1,
+      "quarantined_pages": 0,
+      "unresolved_proposals": 0,
+      "unverified": 1
+    }
+  }
+}

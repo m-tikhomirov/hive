@@ -114,6 +114,7 @@ mod stalls;
 mod steering;
 mod tui;
 mod usage;
+mod web;
 
 mod claude;
 

@@ -1,0 +1,50 @@
+.page {
+  flex: 1;
+  overflow: auto;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.page > header {
+  padding: 24px 26px 20px;
+}
+.page > header p {
+  margin-top: 7px;
+  font-size: 16px;
+  color: var(--soft);
+  text-wrap: pretty;
+}
+.empty {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  padding: 90px 26px;
+  color: var(--soft);
+  text-align: center;
+}
+.empty b {
+  color: var(--ink);
+  font-size: 21px;
+}
+.problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 11px 15px;
+  border-radius: 11px;
+  background: var(--coral-wash);
+  color: var(--coral-text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.errorLine {
+  color: var(--coral-text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .page {
+    border-radius: 0;
+  }
+}

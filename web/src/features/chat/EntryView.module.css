@@ -1,0 +1,139 @@
+.said {
+  font-size: 16px;
+}
+.typing > :first-child > :last-child::after {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 17px;
+  margin-inline-start: 3px;
+  background: var(--honey);
+  vertical-align: -3px;
+  animation: blink 1s steps(2) infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+.thinking {
+  color: var(--faint);
+  font-size: 14px;
+  font-style: italic;
+  white-space: pre-wrap;
+}
+.message {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 3px 11px;
+  align-items: start;
+}
+.from {
+  padding-top: 3px;
+  color: var(--faint);
+  font-size: 14px;
+}
+.from a,
+.from b {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+.from a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.body {
+  grid-column: 2;
+  padding: 10px 14px;
+  border-radius: 4px 14px 14px 14px;
+  background: var(--hover);
+}
+.yours .body {
+  background: var(--honey-wash);
+}
+.tool {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--soft);
+  font-size: 14px;
+}
+.tool + .tool,
+.tool + .toolWithOutput,
+.toolWithOutput + .tool,
+.toolWithOutput + .toolWithOutput {
+  margin-top: -8px;
+}
+.tool span:first-child {
+  display: grid;
+  place-items: center;
+}
+.tool em {
+  color: var(--coral-text);
+  font-style: normal;
+}
+.what {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+.what code {
+  color: var(--ink);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.failed {
+  color: var(--coral-text);
+}
+summary.tool {
+  list-style: none;
+  cursor: pointer;
+}
+summary.tool::-webkit-details-marker {
+  display: none;
+}
+summary.tool:hover {
+  background: var(--hover);
+}
+.toolWithOutput pre {
+  max-height: 320px;
+  margin: 6px 0 0;
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: var(--hover);
+  font: 13px/1.55 var(--code);
+  white-space: pre-wrap;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2.4px solid var(--line);
+  border-top-color: var(--honey);
+  border-radius: 50%;
+  animation: spin 1.2s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.notice,
+.problem {
+  color: var(--faint);
+  font-size: 14px;
+  text-align: center;
+  text-wrap: pretty;
+}
+.problem {
+  color: var(--coral-text);
+  overflow-wrap: anywhere;
+}

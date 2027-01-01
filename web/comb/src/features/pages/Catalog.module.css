@@ -1,0 +1,74 @@
+.body {
+  display: grid;
+  gap: 26px;
+  padding: 0 26px 40px;
+}
+.search {
+  position: relative;
+  max-width: 620px;
+}
+.search svg {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  color: var(--soft);
+}
+.search input {
+  width: 100%;
+  padding: 12px 16px 12px 44px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: light-dark(var(--field), var(--card));
+  color: var(--field-ink);
+  font-size: 17px;
+}
+.search input::placeholder {
+  color: var(--field-soft);
+  opacity: 1;
+}
+.search input:focus {
+  border-color: var(--honey);
+  outline: 0;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--honey) 30%, transparent);
+}
+.sections {
+  columns: 270px;
+  column-gap: 34px;
+}
+.shelf {
+  margin-bottom: 26px;
+  break-inside: avoid;
+}
+.shelf h2 {
+  display: flex;
+  gap: 7px;
+  padding: 0 10px 5px;
+  font-size: 16px;
+}
+.shelf h2 span {
+  color: var(--soft);
+  font-weight: 500;
+}
+.shelf a {
+  display: flex;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  line-height: 1.4;
+  text-decoration: none;
+}
+.shelf a:hover {
+  background: var(--hover);
+}
+.shelf a svg {
+  margin-top: 3px;
+}
+.shelf a span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.shelf > button {
+  margin: 6px 10px 0;
+}

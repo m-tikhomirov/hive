@@ -51,6 +51,8 @@ mod runtime_guidance;
 mod support;
 #[path = "cli/values.rs"]
 mod values;
+#[path = "cli/web.rs"]
+mod web;
 #[path = "cli/wire_input.rs"]
 mod wire_input;
 use support::cli;

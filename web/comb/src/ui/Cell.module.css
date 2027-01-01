@@ -1,0 +1,15 @@
+.cell {
+  flex: none;
+  fill: none;
+  stroke: var(--control);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.capped {
+  fill: var(--honey);
+  stroke: var(--honey);
+}
+.asks {
+  fill: var(--coral-wash);
+  stroke: var(--coral);
+}

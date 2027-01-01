@@ -1,0 +1,63 @@
+.mark {
+  flex: none;
+  display: block;
+  overflow: visible;
+}
+.body {
+  fill: none;
+  stroke: var(--faint);
+  stroke-width: 2;
+}
+.detail {
+  fill: none;
+  stroke: var(--faint);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.working .body {
+  fill: var(--honey);
+  stroke: var(--honey);
+}
+.core {
+  fill: var(--honey-ink);
+}
+.idle .body {
+  stroke: var(--ink);
+}
+.needs .body {
+  fill: var(--coral);
+  stroke: var(--coral);
+}
+.needs .detail {
+  stroke: var(--coral-ink);
+}
+.failed .body,
+.failed .detail {
+  stroke: var(--coral);
+}
+.level {
+  fill: var(--faint);
+}
+.offline .body {
+  stroke-dasharray: 2.4 2.2;
+}
+.cancelled .body {
+  opacity: 0.6;
+}
+
+.avatar {
+  flex: none;
+  display: block;
+}
+.avatar text {
+  fill: #fff;
+  font: 600 17.5px var(--text);
+  text-anchor: middle;
+}
+.you {
+  fill: var(--ink);
+}
+.person {
+  fill: var(--panel);
+}

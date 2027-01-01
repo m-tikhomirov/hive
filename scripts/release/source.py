@@ -42,6 +42,7 @@ def ignored_paths(run):
         policy.BINARY_FILES,
         policy.RELEASE_CORPUS,
         policy.ICONS,
+        policy.WEB_BUNDLES,
         policy.PRODUCT_PYTHON,
         policy.MOCKS,
         policy.GUIDES,

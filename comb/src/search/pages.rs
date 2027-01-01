@@ -15,7 +15,7 @@ pub struct Document {
     pub markdown: String,
     pub unverified: bool,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Summary {
     pub slug: Slug,
     pub title: String,

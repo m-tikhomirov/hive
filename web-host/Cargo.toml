@@ -1,0 +1,25 @@
+[package]
+name = "hive-web-host"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+rust-version = "1.89"
+description = "Serve a built-in page to the browser of the same computer"
+publish = false
+
+[dependencies]
+atomic-fs = "0.1"
+base64 = "0.23.1"
+getrandom = { version = "0.4", features = ["std"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "signal"] }
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

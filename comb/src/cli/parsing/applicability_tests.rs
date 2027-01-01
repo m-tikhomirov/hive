@@ -11,7 +11,7 @@ fn globals_are_checked_for_every_public_command_in_both_positions() {
         if *path == "init" {
             args.pop(); // Test global root independently of the positional DIR conflict.
         }
-        if matches!(*path, "serve" | "consolidate" | "logs") {
+        if matches!(*path, "serve" | "consolidate" | "logs" | "web") {
             args.drain(..2); // Explicit globals are varied by the matrix below.
         }
         check_command(path, &args);

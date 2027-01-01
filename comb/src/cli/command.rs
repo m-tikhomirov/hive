@@ -38,6 +38,11 @@ pub(super) enum LocalCommand {
     Upgrade {
         dry_run: bool,
     },
+    Web {
+        args: super::web::Web,
+        /// Taken before the command starts.
+        listener: Option<std::net::TcpListener>,
+    },
 }
 
 pub(super) enum RemoteCommand {
@@ -135,6 +140,10 @@ impl TryFrom<RawCommand> for Command {
             RawCommand::Sync { rebuild: false } => Self::Remote(Remote::Sync),
             RawCommand::Doctor => Self::Remote(Remote::Doctor),
             RawCommand::Stats => Self::Remote(Remote::Stats),
+            RawCommand::Web(args) => Self::Local(Local::Web {
+                args,
+                listener: None,
+            }),
             RawCommand::Credential { command } => Self::Remote(Remote::Credential(command)),
         })
     }

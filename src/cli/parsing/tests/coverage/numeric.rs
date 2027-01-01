@@ -51,6 +51,7 @@ const BOUNDS: &[Boundary] = &[
     ("panes", "limit", "1", "32", "33"),
     ("panes", "linger", "0", "60", "61"),
     ("tui", "limit", "1", "12", "13"),
+    ("web", "port", "0", "65535", "65536"),
     ("send", "delay", "1s", "604800s", "604801s"),
     ("send", "timeout", "1", "600", "601"),
     ("spawn", "timeout", "1", "3600", "3601"),

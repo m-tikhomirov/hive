@@ -1,7 +1,7 @@
 //! `hivectl attach`: a terminal chat view of one agent, built on `attach` and `live`.
 mod app;
 mod card;
-mod client;
+pub(super) mod client;
 mod model;
 mod picker;
 mod usage;

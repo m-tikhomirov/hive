@@ -1,0 +1,298 @@
+{
+  "approval": {
+    "approval": {
+      "action": null,
+      "agent_id": "0e138e6f-5f8b-48f6-8c28-d6497b1366a9",
+      "closed_at": null,
+      "content": null,
+      "created_at": 1798798177,
+      "destructive": false,
+      "execution": "e49b8731-0c5f-46f2-9024-e3021d27569c",
+      "id": "d16e2859-3cb9-43c9-b2c4-273658f78d8a",
+      "message": "The tests pass. Ship **now**?",
+      "reason": null,
+      "response_message": null,
+      "schema": {
+        "properties": {
+          "note": {
+            "description": "Anything to add",
+            "type": "string"
+          },
+          "when": {
+            "enum": [
+              "now",
+              "later"
+            ],
+            "title": "When",
+            "type": "string"
+          }
+        },
+        "required": [
+          "when"
+        ],
+        "type": "object"
+      },
+      "state": "pending",
+      "title": "Ship it?",
+      "turn": "61b3dbf2-1f71-4a56-8fea-e54c3e6afe53"
+    }
+  },
+  "session": {
+    "directory": "/work/project",
+    "version": "0.3.0"
+  },
+  "choices": {
+    "default_provider": "codex",
+    "groups": [
+      {
+        "name": "pool",
+        "provider": "codex"
+      }
+    ],
+    "profiles": [
+      {
+        "name": "mock",
+        "provider": "codex"
+      }
+    ],
+    "roles": [
+      {
+        "name": "implementor",
+        "provider": "codex"
+      },
+      {
+        "name": "lead",
+        "provider": "codex"
+      },
+      {
+        "name": "reviewer",
+        "provider": "codex"
+      }
+    ]
+  },
+  "logins": {
+    "groups": [
+      {
+        "members": [
+          {
+            "active_turns": 0,
+            "availability": [
+              {
+                "confirmed_at": null,
+                "generation": "36f9917d-67b6-4dc1-959d-4340c4fd7eb6",
+                "key": null,
+                "probe_agent": null,
+                "probe_deadline": null,
+                "probe_error": null,
+                "probe_id": null,
+                "probe_message": null,
+                "profile": "mock",
+                "reason": null,
+                "retry_at": null,
+                "revision": 1,
+                "state": "available",
+                "until": null,
+                "updated_at": 1798818699,
+                "window": null
+              }
+            ],
+            "bound_agents": 1,
+            "method": "subscription",
+            "profile": "mock"
+          }
+        ],
+        "mode": "ordered",
+        "name": "pool",
+        "paid_tail": [],
+        "provider": "codex"
+      }
+    ],
+    "profiles": [
+      {
+        "availability": [
+          {
+            "confirmed_at": null,
+            "generation": "36f9917d-67b6-4dc1-959d-4340c4fd7eb6",
+            "key": null,
+            "probe_agent": null,
+            "probe_deadline": null,
+            "probe_error": null,
+            "probe_id": null,
+            "probe_message": null,
+            "profile": "mock",
+            "reason": null,
+            "retry_at": null,
+            "revision": 1,
+            "state": "available",
+            "until": null,
+            "updated_at": 1798818699,
+            "window": null
+          }
+        ],
+        "name": "mock",
+        "provider": "codex"
+      }
+    ],
+    "usage": []
+  },
+  "history": {
+    "agent": {
+      "agent_options": {
+        "option_sources": {
+          "effort": {
+            "source": "role:implementor"
+          },
+          "model": {
+            "source": "role:implementor"
+          }
+        },
+        "options": {
+          "effort": "medium",
+          "model": "gpt-5.6-terra"
+        }
+      },
+      "api_fallback": true,
+      "applied_options_revision": 0,
+      "auth": "mock",
+      "auth_checked_revision": 2,
+      "auth_cutoff_message": null,
+      "auth_cutoff_turn": null,
+      "auth_decision": {
+        "mode": "ordered",
+        "reason": "ordered"
+      },
+      "auth_generation": "5b9b6d15-8e9f-433f-a0e8-10171ea946bf",
+      "auth_group": "pool",
+      "auth_probe_id": null,
+      "auth_switch_pending": null,
+      "automatic_continuation": "none",
+      "billing": "subscription",
+      "branch_hold": 0,
+      "branch_phase": null,
+      "branched_from_agent_id": null,
+      "comb": null,
+      "completed_by": null,
+      "completion_pending": null,
+      "completion_pending_by": null,
+      "control": null,
+      "conversation_clean": false,
+      "created_at": 1798798171,
+      "cwd": "/work/project",
+      "effort": "medium",
+      "ended_at": null,
+      "error": null,
+      "execution_id": "e49b8731-0c5f-46f2-9024-e3021d27569c",
+      "execution_key": null,
+      "expired": false,
+      "handoff": null,
+      "id": "0e138e6f-5f8b-48f6-8c28-d6497b1366a9",
+      "idle_since": 1798798179,
+      "last_accepted_selection": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {
+          "sources": {
+            "effort": {
+              "source": "role:implementor"
+            },
+            "model": {
+              "source": "role:implementor"
+            }
+          },
+          "values": {
+            "effort": "medium",
+            "model": "gpt-5.6-terra"
+          }
+        },
+        "revision": 0
+      },
+      "last_attempted_turn": {
+        "execution": "e49b8731-0c5f-46f2-9024-e3021d27569c",
+        "message": "a20a4d55-b313-4ad4-b6f6-9f79044fbf61",
+        "thread": "8c76ac2b-265d-402a-8590-30bf5490d229"
+      },
+      "last_finished_turn": {
+        "at": 1798798179,
+        "execution": "e49b8731-0c5f-46f2-9024-e3021d27569c",
+        "message": "a20a4d55-b313-4ad4-b6f6-9f79044fbf61",
+        "outcome": "completed",
+        "thread": "8c76ac2b-265d-402a-8590-30bf5490d229",
+        "turn": "f6f15f9e-1e6a-4909-b686-f716f9747f69"
+      },
+      "lifetime": "independent",
+      "mcp_servers": [],
+      "model": "gpt-5.6-terra",
+      "model_key": null,
+      "name": "Hazel",
+      "native_input_attempted": true,
+      "native_usage": null,
+      "one_shot": false,
+      "one_shot_waiting": "none",
+      "open_joins_truncated": false,
+      "options_revision": 0,
+      "parent_id": null,
+      "paused": false,
+      "profile": {
+        "api_key_env": null,
+        "api_key_file": null,
+        "method": "subscription",
+        "provider": "codex"
+      },
+      "provider": "codex",
+      "provider_id": "b39ee602-e26a-46d3-8e19-8357e3447440",
+      "provider_pid": 45069,
+      "provider_spawn_after": 1798796486,
+      "provider_spawn_before": 1798796486,
+      "quota_wait_until": null,
+      "reserved_turn": null,
+      "result": null,
+      "result_read_target": null,
+      "result_selection": null,
+      "role": "implementor",
+      "sandbox": "workspace-write",
+      "session_selection": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {
+          "sources": {
+            "effort": {
+              "source": "role:implementor"
+            },
+            "model": {
+              "source": "role:implementor"
+            }
+          },
+          "values": {
+            "effort": "medium",
+            "model": "gpt-5.6-terra"
+          }
+        },
+        "revision": 0
+      },
+      "state": "idle",
+      "steering_supported": true,
+      "task_outcome": "open",
+      "thread_id": "8c76ac2b-265d-402a-8590-30bf5490d229",
+      "tool_catalog": 3,
+      "turn_auth_revision": 2,
+      "turn_id": null,
+      "turn_selection": null,
+      "waiting_reason": null
+    },
+    "children": 0,
+    "events": {
+      "events": [],
+      "history_expired": false,
+      "older": null,
+      "pruned_through": 0
+    },
+    "live": {
+      "durable": 27,
+      "epoch": 6517151844682986,
+      "generation": 6,
+      "seq": 48
+    },
+    "mail": 0,
+    "queued": 0
+  }
+}

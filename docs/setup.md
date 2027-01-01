@@ -14,7 +14,7 @@ is that release URL; it can also be a local directory holding a downloaded
 release:
 
 ```sh
-HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.3.0
+HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.4.0
 curl -fsSLO "$HIVE_RELEASE/install.sh"
 # Hive; the wizard asks for provider, login and model choices.
 sh install.sh --from "$HIVE_RELEASE"
@@ -422,7 +422,7 @@ If the `commit` in `hivectl version --json` starts with `bd13c33`, follow the
 before installing the replacement. Use a fresh state directory and new mesh
 identity.
 
-**Upgrading an existing Hive 0.1.0 or 0.2.x service to 0.3.0** requires an offline state
+**Upgrading an existing Hive 0.1.0 or 0.2.x service to 0.4.0** requires an offline state
 upgrade. Use the original configuration, state directory, prefix and variant for
 each command. For service and daemon commands with custom paths, pass `--config`
 and `--state-dir` before the subcommand. For `state upgrade`, pass only
@@ -430,10 +430,10 @@ and `--state-dir` before the subcommand. For `state upgrade`, pass only
 
 1. With the old executable, run `hivectl service stop` for each owned Hive
    service. For manually started daemons, run `hivectl daemon stop`.
-2. Run the 0.3.0 installer with `--no-setup`, for example
+2. Run the 0.4.0 installer with `--no-setup`, for example
    `sh install.sh --from "$HIVE_RELEASE" --no-setup`. Include your original
    `--prefix`, `--comb` or `--core` selection as appropriate.
-3. With the installed 0.3.0 executable, run `hivectl state upgrade --dry-run`,
+3. With the installed 0.4.0 executable, run `hivectl state upgrade --dry-run`,
    then `hivectl state upgrade` for each state directory. Hive retains a backup.
 4. Run `hivectl service start` for each previously running service. Confirm it
    with `hivectl daemon status`. For a manual daemon use `hivectl daemon start`.
@@ -444,8 +444,8 @@ follow [Distributed Hive membership](cli-reference.md#distributed-hive-membershi
 after upgrading each installation. Keep its private identity directory separate
 from state backups.
 
-For a binary update within the same state format, re-run the installer
-with the desired archives/variants. It stages and validates
+For a binary update within the same state format, such as from 0.3.0 to 0.4.0, re-run
+the installer with the desired archives/variants. It stages and validates
 binaries before stopping affected owned services, then switches to the new
 programs. Only services that were loaded before upgrade restart automatically;
 stopped scopes stay stopped. An interrupted upgrade can be retried.

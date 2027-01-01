@@ -1,0 +1,48 @@
+.related,
+.about {
+  padding-inline: 4px;
+  font-size: 15px;
+}
+.related h2 {
+  margin-bottom: 7px;
+  color: var(--soft);
+  font-size: 14px;
+  font-weight: 600;
+}
+.related ul {
+  display: grid;
+  gap: 6px;
+}
+.related button {
+  margin-top: 8px;
+}
+.related small {
+  margin-inline-start: 8px;
+  color: var(--soft);
+  font-size: 13.5px;
+}
+.gap {
+  padding-inline: 4px;
+  color: var(--soft);
+  font-size: 14px;
+}
+.about {
+  display: grid;
+  gap: 5px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.about div {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr);
+}
+.about dt {
+  color: var(--soft);
+}
+.about dd {
+  overflow-wrap: anywhere;
+}
+.about code {
+  font-size: 13px;
+}

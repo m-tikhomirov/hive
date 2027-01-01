@@ -31,6 +31,7 @@ jobs:
           - {name: hive-log, package: hive-log, flags: ''}
           - {name: hive-input, package: hive-input, flags: ''}
           - {name: hive-input-clap, package: hive-input, flags: '--features clap'}
+          - {name: hive-web-host, package: hive-web-host, flags: ''}
         # A release needs the third native archive set. The ordinary matrix
         # continues to test both operating systems on every push.
         include: >-
@@ -263,3 +264,32 @@ jobs:
             dist/ci-installed/results.json
           if-no-files-found: ignore
           retention-days: 14
+  web:
+    name: web pages
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_BUILD_JOBS: 4
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.98.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run check
+      - name: The committed pages are the ones these sources build
+        run: |
+          npm run build
+          git add --intent-to-add bundle comb/bundle
+          git diff --exit-code --stat -- bundle comb/bundle
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+      - run: cargo build --release --locked -p hive
+      - run: cargo build --release --locked -p comb
+      - name: The pages against a real Comb, a real daemon and a deterministic provider
+        run: npm run e2e:live

@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from release.acceptance import Cli
 from release.policy import (
     PACKAGES,
+    WEB_PAGES,
     allowed_path,
     check_product_text,
     check_text,
@@ -93,6 +94,18 @@ class ProductBoundaryTests(unittest.TestCase):
         check_product_text(ROOT)
         check_tracked(ROOT)
 
+    def test_every_bundled_web_file_is_classified_and_embedded(self):
+        servers = {"web/bundle": "src/cli/web/mod.rs", "web/comb/bundle": "comb/src/cli/web.rs"}
+        self.assertEqual(set(WEB_PAGES), set(servers))
+        for folder, files in WEB_PAGES.items():
+            with self.subTest(folder=folder):
+                found = (ROOT / folder).rglob("*")
+                built = {p.relative_to(ROOT).as_posix() for p in found if p.is_file()}
+                self.assertEqual(built, files)
+                embedded = (ROOT / servers[folder]).read_text()
+                for name in files:
+                    self.assertIn(f'"{name.removeprefix(folder)}" =>', embedded)
+
     def test_internal_material_cannot_enter_a_product_category(self):
         for name in (
             "docs/new-plan.md",
@@ -111,7 +124,16 @@ class ProductBoundaryTests(unittest.TestCase):
             "compat/0.1.0/unreviewed.py",
             "compat/0.2.0/unreviewed.py",
             "compat/0.3.0/unreviewed.py",
+            "compat/0.4.0/unreviewed.py",
             "compat/99.0.0/provider",
+            "web/notes.md",
+            "web/bundle/assets/extra.js",
+            "web/src/plan.md",
+            "web/e2e/live/results.json",
+            "web/node_modules/react/index.js",
+            "web/shared/plan.md",
+            "web/comb/notes.md",
+            "web/comb/bundle/assets/extra.js",
             *(
                 f"scripts/release/{prefix}{gate}.py"
                 for prefix in ("", "test_")
@@ -140,10 +162,19 @@ class ProductBoundaryTests(unittest.TestCase):
             "compat/0.2.0/provider",
             "compat/0.3.0/corpus.json",
             "compat/0.3.0/provider",
+            "compat/0.4.0/corpus.json",
+            "compat/0.4.0/provider",
             "logo.png",
             "comb/logo.png",
             "icons/generated/hive-64.data-uri",
             "scripts/release/policy.py",
+            "web/bundle/assets/app.js",
+            "web/src/features/new/View.tsx",
+            "web/src/features/new/View.module.css",
+            "web/e2e/mock/new.spec.ts",
+            "web/shared/ui/New.tsx",
+            "web/comb/src/features/new/View.tsx",
+            "web/comb/bundle/assets/app.js",
         ):
             with self.subTest(name=name):
                 self.assertTrue(allowed_path(name))

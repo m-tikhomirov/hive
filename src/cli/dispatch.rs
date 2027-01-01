@@ -75,17 +75,19 @@ impl Invocation {
             }
             Command::Setup(options) => return self.setup(options),
             Command::Service { command } => return self.service(command),
-            Command::Version { .. } => unreachable!("version output precedes ordinary commands"),
-            Command::Config { .. } => unreachable!("config checks do not resolve state paths"),
-            Command::Logs(_) | Command::Attach(_) | Command::Panes(_) | Command::Tui(_) => {
-                unreachable!("views")
-            }
+            Command::Config { .. }
+            | Command::Version { .. }
+            | Command::Logs(_)
+            | Command::Attach(_)
+            | Command::Panes(_)
+            | Command::Tui(_)
+            | Command::Web(_)
+            | Command::Mcp => unreachable!("these precede ordinary JSON commands"),
             Command::Nodes => return crate::federation::nodes(&self.root).map(CommandOutcome::ok),
             Command::Federation { command } => {
                 return crate::federation::run(&self.root, command).map(CommandOutcome::ok);
             }
             Command::Doctor => return self.doctor(),
-            Command::Mcp => unreachable!("stdio dispatch precedes ordinary JSON commands"),
             Command::Auth { command } => {
                 return auth_command(command, self.root, &self.cli);
             }
@@ -96,9 +98,7 @@ impl Invocation {
             | Command::Batch(_)
             | Command::Send(_)
             | Command::SetOptions(_)
-            | Command::Complete(_) => {
-                unreachable!("content commands are prepared once before invocation")
-            }
+            | Command::Complete(_) => unreachable!("content commands are prepared first"),
             Command::Gc {
                 older_than,
                 dry_run,

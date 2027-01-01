@@ -34,6 +34,7 @@ fn workspace(target: &str) -> bool {
         "comb_protocol",
         "hive_install",
         "hive_setup_support",
+        "hive_web_host",
         "atomic_fs",
         "hive_log",
     ]

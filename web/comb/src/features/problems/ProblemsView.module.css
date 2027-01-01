@@ -1,0 +1,52 @@
+.body {
+  position: relative;
+  display: grid;
+  gap: 30px;
+  padding: 4px 26px 40px;
+}
+.again {
+  position: absolute;
+  top: -66px;
+  right: 26px;
+}
+.group {
+  max-width: 820px;
+}
+.group h2 {
+  display: flex;
+  gap: 8px;
+  font-size: 18px;
+}
+.group h2 span {
+  color: var(--soft);
+  font-weight: 500;
+}
+.group > p {
+  margin: 2px 0 9px;
+  color: var(--soft);
+}
+.group ul {
+  display: grid;
+  gap: 5px;
+}
+.group li {
+  padding: 11px 15px;
+  border-radius: 12px;
+  background: light-dark(var(--field), var(--card));
+}
+.group li > span {
+  color: var(--field-soft);
+}
+.group q {
+  display: -webkit-box;
+  margin-top: 3px;
+  color: var(--field-soft);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  quotes: none;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.group code {
+  font-size: 13.5px;
+}

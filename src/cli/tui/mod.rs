@@ -113,7 +113,11 @@ fn ui(root: PathBuf, settings: keys::Settings, args: &Tui) -> Result<Option<Valu
     crate::os::install_cancellation(&signals).map_err(Error::state_io_from)?;
     let (sender, feed) = std::sync::mpsc::sync_channel(4);
     let (scope, follower) = (args.root.clone(), root.clone());
-    std::thread::spawn(move || tree_feed::follow(follower, scope, sender));
+    std::thread::spawn(move || {
+        tree_feed::follow(&follower, scope.as_deref(), |update| {
+            sender.send(update).is_ok()
+        });
+    });
     let (asks, pending) = std::sync::mpsc::channel();
     let (answered, answers) = std::sync::mpsc::channel();
     let worker = root.clone();

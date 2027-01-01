@@ -76,6 +76,8 @@ authorized a single replacement of the preliminary 0.3.0 at cba717b.
 That build is not a supported predecessor. Refuse its incompatible state
 without adoption or conversion. All earlier contracts, including shared
 Comb formats, remain frozen. The replacement is immutable after publication.
+Hive 0.4.0 keeps the formats and protocols of 0.3.0, including agent catalog
+version 3 and peer protocol version 1.
 Keep each released corpus and its exact pins.
 
 Preserve actual build provenance: a release commit may add generated binaries and
@@ -285,6 +287,51 @@ Use the crates.io `atomic-fs` primitives for file publication and
 Never downgrade authoritative durability to satisfy a performance check. Select
 `AtomicVisible` only for a justified regenerable output; preserve Comb's ordered
 and coalesced barriers through the helper's durability interface.
+
+# Web pages
+
+`web/` holds two pages: the one that `hivectl web` serves and the one of `comb web`. The
+built pages in `web/bundle/` and `web/comb/bundle/` are committed and embedded in the
+binaries, so Cargo and release builds never need Node. After changing anything in `web/`,
+rebuild both and then the binaries. CI rebuilds them and refuses a difference. Run from
+`web/`:
+
+```sh
+npm ci
+npm run check     # types, lint, format, unit and component tests
+npm run build     # writes web/bundle and web/comb/bundle
+npm run e2e       # the built pages against a Hive and a Comb in memory
+cargo build --release --locked -p hive
+cargo build --release --locked -p comb
+npm run e2e:live  # the pages, their servers, a private daemon with the mock provider and a private Comb
+```
+
+`npx playwright install chromium` provides the browser once. `npm run dev` and
+`npm run dev:comb` serve the sources and forward `/api` to a running `hivectl web` or
+`comb web` (`HIVE_WEB` and `COMB_WEB` override the addresses). Sign in there with the key
+alone, the part of the printed link after `#key=`.
+
+- `web-host/` is what the two servers share: the loopback listener, the Host check, the
+  page's files, signing in, and finding the other page. `web-host/src/content-policy.txt`
+  is the content security policy of both, also in the browser tests. `src/cli/web/` and
+  `comb/src/cli/web.rs` answer the rest of `/api`.
+- The servers add no protocol of their own. Hive's forwards the operations listed in
+  `src/cli/web/commands.rs` and the replies of existing daemon requests; Comb's performs the
+  existing operations listed in `comb/src/cli/web/requests.rs` and adds what
+  `comb/src/page/review.rs` makes of their pages: what is reviewed and what waits for a
+  person. The pages never work that out themselves. Keep both on the loopback
+  address, and keep keys and page text out of query strings, cookies and logs.
+- `web/shared` is for both pages; `web/src` is Hive's and `web/comb/src` is Comb's, and they
+  never use each other. Each has layers: `lib`, `api`, `live`, `ui`, `features`, `app`
+  (`page` in `web/shared`). A file imports only from its own layer or the ones before it,
+  and features never import each other. Lint enforces this.
+- `web/src/testing/mock-hive.ts` and `web/comb/src/testing/mock-comb.ts` are the only mocks.
+  Component and browser tests share them. The `recorded/` folders beside them hold replies of
+  a real daemon with the mock provider and of a real Comb, which keep the mocks honest.
+  Record them again only for a deliberate change of those replies.
+- A new bundled file needs an entry in `src/cli/web/mod.rs` or `comb/src/cli/web.rs`, and in
+  `WEB_PAGES` in `scripts/release/policy.py`. The build writes the licenses of bundled
+  packages to `assets/licenses.txt` in each bundle; packaging refuses unreviewed ones.
 
 # Diagnostic logging checks
 

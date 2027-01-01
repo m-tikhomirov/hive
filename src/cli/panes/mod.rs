@@ -234,7 +234,11 @@ fn control(setup: Setup, args: &Panes) -> Result<Option<Value>> {
     let (sender, feed) = std::sync::mpsc::sync_channel(4);
     let root = setup.root.clone();
     let scope = args.root.clone();
-    std::thread::spawn(move || tree_feed::follow(root, scope, sender));
+    std::thread::spawn(move || {
+        tree_feed::follow(&root, scope.as_deref(), |update| {
+            sender.send(update).is_ok()
+        });
+    });
     let mut terminal = ratatui::try_init().map_err(terminal_error)?;
     super::hangup::watch();
     let Setup {

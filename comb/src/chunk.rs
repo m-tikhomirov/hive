@@ -19,14 +19,8 @@ pub(crate) struct Chunk {
 }
 pub(crate) fn chunks(page: &Page) -> Vec<Chunk> {
     let mut chunks = split(&page.compiled, Zone::Compiled, page.verified());
-    let reviewed = page.reviewed_start();
-    for (position, entry) in page.timeline.iter().enumerate() {
-        chunks.extend(split(
-            &entry.text,
-            Zone::Timeline,
-            entry.metadata.owned().actor().is_human()
-                || reviewed.is_some_and(|start| position >= start),
-        ));
+    for (entry, reviewed) in page.reviewed_evidence() {
+        chunks.extend(split(&entry.text, Zone::Timeline, reviewed));
     }
     chunks
 }

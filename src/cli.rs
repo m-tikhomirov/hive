@@ -39,6 +39,7 @@ mod tui;
 mod version;
 mod views;
 mod wait;
+mod web;
 
 /// Resolved CLI paths and native-provider overrides shared by local operations.
 #[derive(Clone, Copy)]
@@ -299,6 +300,8 @@ enum Command {
     #[doc = " One terminal for many agents: a tree sidebar, tabs and splits of chat views, an \
         attention queue and a spawn dialog."]
     Tui(tui::Tui),
+    /// Watch and steer your agents in a browser on this computer.
+    Web(web::Web),
     /// Read a page of an agent's incoming messages.
     Messages(requests::Messages),
     /// Queue, steer, redirect or schedule a message for an agent.

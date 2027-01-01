@@ -82,6 +82,7 @@ fn allowed(command: &RawCommand) -> &'static [Global] {
         | RawCommand::Sync { rebuild: false }
         | RawCommand::Doctor
         | RawCommand::Stats
+        | RawCommand::Web(_)
         | RawCommand::Credential { .. } => &[Root, Socket],
     }
 }

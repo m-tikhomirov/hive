@@ -1,0 +1,65 @@
+.composer {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  max-width: 772px;
+  margin-inline: auto;
+  padding: 4px 16px 16px;
+}
+.box {
+  display: grid;
+  gap: 8px;
+  padding: 11px 11px 10px 15px;
+  border: 1px solid var(--control);
+  border-radius: 14px;
+  background: var(--card);
+}
+.box:focus-within {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.box textarea {
+  width: 100%;
+  max-height: 180px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  font-size: 16px;
+  resize: none;
+  field-sizing: content;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--soft);
+  font-size: 14px;
+}
+.row > button {
+  min-height: 34px;
+  margin-inline-start: auto;
+}
+.when {
+  display: flex;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--hover);
+}
+.when button {
+  padding: 3px 11px;
+  border-radius: 7px;
+  color: var(--soft);
+  font-weight: 500;
+}
+.when button[aria-pressed='true'] {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+.closed {
+  padding: 14px 22px 18px;
+  color: var(--soft);
+  font-size: 14px;
+  text-align: center;
+}

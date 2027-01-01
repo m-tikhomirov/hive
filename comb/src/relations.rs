@@ -79,16 +79,14 @@ pub(crate) fn extract(page: &Page) -> Extraction {
         page.verified(),
         OCCURRENCE_LIMIT,
     );
-    let reviewed = page.reviewed_start();
     let mut historical = 0;
-    for (position, entry) in page.timeline.iter().enumerate() {
+    for (entry, reviewed) in page.reviewed_evidence() {
         let before = result.occurrences.len();
         parse::append(
             &mut result,
             &entry.text,
             Some(&entry.metadata.authored.id),
-            entry.metadata.owned().actor().is_human()
-                || reviewed.is_some_and(|start| position >= start),
+            reviewed,
             OCCURRENCE_LIMIT - historical,
         );
         historical += result.occurrences.len() - before;

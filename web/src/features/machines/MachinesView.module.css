@@ -1,0 +1,71 @@
+.list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr));
+  gap: 14px;
+  padding: 0 26px 40px;
+}
+.machine {
+  display: grid;
+  gap: 15px;
+  align-content: start;
+  max-width: 720px;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+}
+.offline {
+  border-style: dashed;
+  background: none;
+}
+.machine h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 22px;
+  letter-spacing: -0.013em;
+}
+.machine h2 small {
+  margin-inline-start: auto;
+  color: var(--soft);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.machine > p {
+  color: var(--soft);
+}
+.machine ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.machine li a {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.machine li a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.machine dl div {
+  display: flex;
+  gap: 16px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  color: var(--soft);
+  font-size: 14px;
+}
+.machine dl div:last-child {
+  padding-bottom: 0;
+}
+.machine dd {
+  margin-inline-start: auto;
+  color: var(--ink);
+  font-weight: 500;
+  text-align: end;
+}

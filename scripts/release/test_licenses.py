@@ -25,6 +25,10 @@ class LicenseTests(unittest.TestCase):
             (docs / "licenses").mkdir(parents=True)
             for name in ["COPYRIGHT-library.html", "licenses/MIT.txt", "licenses/Apache-2.0.txt"]:
                 (docs / name).write_text("Toolchain notice.\n")
+            web = root / licenses.WEB_NOTICES["hive"]
+            web.parent.mkdir(parents=True)
+            rule = "-" * 72
+            web.write_text(f"Title.\n\n{rule}\n\n@scope/page 2.0.0 (OFL-1.1)\n\nPage notice.\n")
             entries = [
                 dict(
                     name="hive",
@@ -63,13 +67,24 @@ class LicenseTests(unittest.TestCase):
                     "hive", [], "fixture", env=environment, source=source
                 )
                 records, text = licenses.collect(graph, env=environment, source=source)
-                self.assertEqual([r["name"] for r in records], ["widget", "rust-standard-library"])
+                self.assertEqual(
+                    [r["name"] for r in records],
+                    ["widget", "@scope/page", "rust-standard-library"],
+                )
+                self.assertIn("Page notice.", text)
                 self.assertIn("Third-party widget permission notice.", text)
                 self.assertIn("path dependency from the build checkout", text)
                 self.assertNotIn("crates.io/api/v1/crates/widget", text)
                 self.assertFalse(
                     licenses.first_party(dict(entries[0], manifest_path=str(vendor / "Cargo.toml")))
                 )
+                for content, problem in (
+                    (web.read_text().replace("OFL-1.1", "GPL-3.0"), "Unreviewed web package"),
+                    ("No packages.\n", "lists no package licenses"),
+                ):
+                    web.write_text(content)
+                    with self.assertRaisesRegex(ValueError, problem):
+                        licenses.collect(graph, env=environment, source=source)
                 (vendor / "LICENSE").unlink()
                 with self.assertRaisesRegex(ValueError, "Missing license text: widget"):
                     licenses.collect(graph, env=environment, source=source)

@@ -1,0 +1,4 @@
+**/bundle
+package-lock.json
+test-results
+src/testing/recorded

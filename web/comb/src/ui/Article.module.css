@@ -1,0 +1,66 @@
+.article {
+  container: article / inline-size;
+  padding: 26px 30px 44px;
+}
+.article > header {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.article > header > :first-child {
+  flex: 1;
+}
+.article h1 {
+  max-width: 24em;
+  font-size: 30px;
+  line-height: 1.15;
+  outline: 0;
+  text-wrap: balance;
+}
+.kind {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 7px;
+  color: var(--soft);
+  font-size: 14px;
+  font-weight: 500;
+}
+.standing {
+  margin-top: 9px;
+  color: var(--soft);
+  font-size: 14.5px;
+  text-wrap: pretty;
+}
+.columns {
+  display: grid;
+  gap: 30px 38px;
+}
+.text {
+  max-width: 68ch;
+  font-size: 17px;
+  line-height: 1.66;
+}
+.text > div {
+  gap: 16px;
+  line-height: inherit;
+}
+.beside {
+  display: grid;
+  gap: 26px;
+  align-content: start;
+}
+@container article (min-width: 740px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr) clamp(290px, 36%, 380px);
+  }
+}
+@media (max-width: 900px) {
+  .article {
+    padding: 18px 18px 34px;
+  }
+  .article h1 {
+    font-size: 26px;
+  }
+}

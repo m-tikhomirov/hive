@@ -1,0 +1,41 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 15px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.button:hover:enabled {
+  background: var(--hover);
+}
+.button:disabled {
+  opacity: 0.5;
+}
+.primary {
+  background: var(--button);
+  color: var(--button-ink);
+  border-color: transparent;
+}
+.primary:hover:enabled {
+  background: var(--button);
+  opacity: 0.88;
+}
+.icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  color: var(--soft);
+}
+.icon:hover {
+  background: var(--hover);
+  color: var(--ink);
+}

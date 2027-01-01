@@ -134,8 +134,8 @@ Use a new installation prefix, state directory and mesh identity. The
 incompatible layout even though it reports the same version number.
 
 For a supported 0.1.0 or 0.2.x installation, stop each owned Hive service with the old
-`hivectl service stop` and stop other writers. Install 0.3.0 with `--no-setup`.
-Use the 0.3.0 executable with the existing state directory:
+`hivectl service stop` and stop other writers. Install 0.4.0 with `--no-setup`.
+Use the 0.4.0 executable with the existing state directory:
 
 ```sh
 hivectl --state-dir "$HIVE_STATE" state upgrade --dry-run
@@ -143,7 +143,10 @@ hivectl --state-dir "$HIVE_STATE" state upgrade
 ```
 
 Set `HIVE_STATE` to the original directory. The upgrade retains a backup. Start
-the 0.3.0 daemon with the same state and configuration after it finishes.
+the 0.4.0 daemon with the same state and configuration after it finishes.
+
+Hive 0.3.0 uses the same state format as 0.4.0, so its state directory needs no
+upgrade.
 
 If the directory contains an unsupported development format, use a new `--state-dir`.
 Keep the old directory until you deliberately choose to remove it.
@@ -186,7 +189,7 @@ The installer downloads the selected archives, its helper and the checksums from
 the release, and verifies them before changing anything:
 
 ```sh
-HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.3.0
+HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.4.0
 curl -fsSLO "$HIVE_RELEASE/install.sh"
 sh install.sh --from "$HIVE_RELEASE" --prefix "$HOME/.local"
 # Add standalone Comb:
@@ -198,8 +201,8 @@ hivectl --version
 comb --version
 ```
 
-These commands pin release 0.3.0. For another published version, change
-`download/v0.3.0` to its tag. GitHub’s `latest/download` endpoint selects the latest
+These commands pin release 0.4.0. For another published version, change
+`download/v0.4.0` to its tag. GitHub’s `latest/download` endpoint selects the latest
 stable release. `--from` also accepts a local directory holding a release set:
 `install.sh`, the archives, `hive-install-<target>` and `SHA256SUMS`. Omitting
 `--from` uses the directory containing `install.sh`; a piped script requires an

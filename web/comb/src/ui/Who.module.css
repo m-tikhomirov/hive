@@ -1,0 +1,7 @@
+.agent {
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+}
+.agent:hover {
+  color: var(--ink);
+}

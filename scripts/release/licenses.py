@@ -27,6 +27,13 @@ ALLOWED = {
     # domain without the Unlicense or CC0 wording. Retain their exact notices.
     "LicenseRef-Public-Domain",
 }
+# The bundler writes these from the packages that it put into each page.
+WEB_NOTICES = {
+    "hive": "web/bundle/assets/licenses.txt",
+    "comb": "web/comb/bundle/assets/licenses.txt",
+}
+WEB_ALLOWED = ALLOWED | {"OFL-1.1"}  # Fonts.
+WEB_PACKAGE = re.compile(r"^-{72}\n\n(\S+) (\S+) \((.+)\)$", re.M)
 # Lines retained from a header that embeds its license after a reviewed marker.
 EXCERPT_LINES = 64
 FIRST_PARTY = {
@@ -37,6 +44,7 @@ FIRST_PARTY = {
     "hive-setup-support": "setup-support/Cargo.toml",
     "hive-log": "logging/Cargo.toml",
     "hive-input": "input/Cargo.toml",
+    "hive-web-host": "web-host/Cargo.toml",
 }
 
 
@@ -67,6 +75,11 @@ def collect(graph, *, env, source):
         record, notice = package_notice(entry)
         records.append(record)
         text.extend(notice)
+    for name, _ in sorted(selected):
+        if name in WEB_NOTICES:
+            web, notice = web_notices(WEB_NOTICES[name], source)
+            records.extend(web)
+            text.append(notice)
     record, notice = standard_notices(env=env)
     records.append(record)
     text.extend(notice)
@@ -145,8 +158,7 @@ def walk_error(error):
 def package_notice(entry):
     text = []
     license = entry.get("license") or ""
-    tokens = set(re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]*", license)) - {"AND", "OR", "WITH"}
-    if not tokens or not tokens <= ALLOWED:
+    if not _reviewed(license):
         raise ValueError(f"Unreviewed dependency license: {entry['name']} {license}")
     directory = Path(entry["manifest_path"]).parent
     files = set()
@@ -187,9 +199,27 @@ def package_notice(entry):
     return record, text
 
 
-def _license_tokens(license):
+def web_notices(name, source):
+    """Notices of the packages and fonts inside the web page that a binary embeds."""
+    path = ROOT / name
+    source.check_path(path)
+    content = path.read_text()
+    notices = [{"file": name, "sha256": digest(path)}]
+    records = []
+    for package, version, license in WEB_PACKAGE.findall(content):
+        if not _reviewed(license, WEB_ALLOWED):
+            raise ValueError(f"Unreviewed web package license: {package} {license}")
+        records.append(
+            {"name": package, "version": version, "license": license, "notices": notices}
+        )
+    if not records:
+        raise ValueError("The web page lists no package licenses")
+    return records, f"\n{'=' * 72}\n{content}"
+
+
+def _reviewed(license, allowed=ALLOWED):
     tokens = set(re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]*", license)) - {"AND", "OR", "WITH"}
-    return tokens if tokens and tokens <= ALLOWED else None
+    return bool(tokens) and tokens <= allowed
 
 
 def _linked(root, path):
@@ -219,7 +249,7 @@ def source_notices(root, declarations, *, vendor, not_compiled, version, origin)
                 raise ValueError(f"Unreviewed vendored component: vendor/{entry.name}")
     records, text = [], []
     for name, license, files in declarations:
-        if _license_tokens(license) is None:
+        if not _reviewed(license):
             raise ValueError(f"Unreviewed native component license: {name} {license}")
         text.append(
             f"\n{'=' * 72}\n{name} — {license}\n{origin}\nSource: {origin} at {version}\n"

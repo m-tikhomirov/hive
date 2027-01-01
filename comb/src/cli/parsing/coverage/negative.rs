@@ -55,6 +55,7 @@ pub(super) const ROWS: &[Row] = &[
     ("service", "log_file_mib log_files", Reject("bad")),
     ("service", "log_level", Reject("")),
     ("logs", "tail", Reject("bad")),
+    ("web", "port", Reject("bad")),
     ("logs", "level event", Reject("")),
     ("mcp|set-reviewers", "credential", Deferred(PATH)),
     ("set-reviewers", "reviewer_role", Reject("")),

@@ -1,0 +1,15 @@
+.view {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.view > * {
+  flex: 1;
+}
+.notice {
+  margin-bottom: 8px;
+  padding: 9px 16px;
+  border-radius: 12px;
+  background: var(--honey-wash);
+  text-align: center;
+}

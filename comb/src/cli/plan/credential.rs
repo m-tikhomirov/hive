@@ -134,7 +134,7 @@ fn revoke(
     };
     check_revoked(reply, id)
 }
-pub(super) fn check_identity(comb: &Comb, human: &Connection) -> Result<()> {
+pub(in crate::cli) fn check_identity(comb: &Comb, human: &Connection) -> Result<()> {
     if comb.identity() != human.credential.comb_id {
         return Err(Error::forbidden());
     }

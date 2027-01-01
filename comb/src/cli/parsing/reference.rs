@@ -27,6 +27,7 @@ const ANCHORS: &[guide::Anchor] = &[
         "Core command reference",
     ),
     ("embed", "comb", "Embeddings"),
+    ("web", "comb", "Comb in your browser"),
     ("upgrade", "comb", "Core command reference"),
     (
         "graph-query",

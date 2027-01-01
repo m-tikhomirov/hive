@@ -1,7 +1,3 @@
-<div align="center">
-  <img src="logo.png" alt="Comb logo" width="480">
-</div>
-
 <h1 align="center">Comb</h1>
 
 Shared Markdown knowledge for people and agents. Comb stores summaries and
@@ -118,7 +114,7 @@ option is rejected if the command does not use it:
 | Option | Applicable commands |
 | --- | --- |
 | `--root DIR` | All public commands except `version` and `mcp`. For `init`, use this or positional `DIR`, not both. |
-| `--socket PATH` | `setup`, `serve`, `mcp`, and remote knowledge/credential commands, including `doctor`, `stats` and `sync` without `--rebuild`. Local `init`, `upgrade`, `set-reviewers`, `embed`, `sync --rebuild`, `model`, `service` and `version` reject it. |
+| `--socket PATH` | `setup`, `serve`, `mcp`, and remote knowledge/credential commands, including `doctor`, `stats`, `web` and `sync` without `--rebuild`. Local `init`, `upgrade`, `set-reviewers`, `embed`, `sync --rebuild`, `model`, `service` and `version` reject it. |
 | `--run NAME` | `put`, `append`, `capture`, `promote`, `consolidate` and `decide`. Required for `consolidate`. |
 
 Most examples use the current directory unless `--root` is supplied. Setup and
@@ -169,6 +165,7 @@ show command syntax and do not imply that resources already exist.
 | `upgrade` | `comb upgrade --dry-run` |
 | `doctor` | `comb doctor` |
 | `stats` | `comb stats` |
+| `web` | `comb --root /private/knowledge web` |
 
 ## Pages and evidence
 
@@ -317,6 +314,49 @@ query highlights as UTF-8 byte ranges. `evidence` explains the matching route.
 and word matches mean `probable`. Duplicate aliases may identify several existing
 pages. The result is evidence to inspect before creating a duplicate, not a
 uniqueness constraint. A semantic-only match has `create_safety: unknown`.
+
+## Comb in your browser
+
+`comb web` opens a page for reading and reviewing what your agents wrote:
+
+```sh
+comb --root "$COMB" web                     # opens your browser; Ctrl-C closes the page
+comb --root "$COMB" web --port 0 --no-open  # any free port; only print the link
+```
+
+| View | Shows |
+| --- | --- |
+| **To review** | What waits for a person, one after the other: proposals without a decision, pages with a summary or evidence that nobody has reviewed, and such notes until they are consolidated. New evidence is marked. A page that Comb cannot read waits too. |
+| **Pages** | Every page by section, and a search by meaning and by words. A page shows its text, its evidence, and the pages it links to or is linked from. |
+| **Problems** | What `comb doctor` finds, in plain words and the most serious first |
+
+A filled cell means the page and all its evidence have been reviewed. A solid outline
+means it still needs review. A dashed outline means Comb is still checking.
+The numbers in a text lead to the evidence for it. **Mark as reviewed** does what `comb promote`
+does, **Accept** and **Reject** do what `comb decide` does, and **Remove** in the menu does
+what `comb rm` does. Each applies to the text you have read: if it changes meanwhile, the
+page shows the current text and waits until you have read that. Other changes need the
+commands or an agent.
+
+Searching by meaning needs the Comb service with [an embedding model](#embeddings).
+Otherwise the search uses words alone and says so.
+
+The command works with a running Comb service or without one. Without one, commands that read
+or change pages take turns with the page. A command that needs the root for itself, such as
+`comb serve` or `comb embed`, can find it in use for a moment; run it again then.
+
+| Option | Meaning |
+| --- | --- |
+| `--port PORT` | Port to listen on. The default is 2662; 0 picks a free one. |
+| `--no-open` | Print the link without opening a browser |
+
+The page listens on `127.0.0.1` only. Everything in your Comb, and every action, needs the
+key at the end of the printed link. The key is new each time the command starts. Whoever
+has the link reviews in your name, so keep it private. The page loads nothing from the
+internet and sends nothing there.
+
+While [Hive's page](../docs/web.md) runs on its usual port, the two link to each other, and
+the name of an agent leads to its chat.
 
 ## Embeddings
 

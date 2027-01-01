@@ -15,12 +15,15 @@ pub(super) mod parsing;
 mod plan;
 mod replies;
 mod serve_log;
+mod target;
+mod web;
 
 pub(super) use args::Cli;
 use comb::Result;
 use command::Command;
 use serde_json::Value;
 use std::path::PathBuf;
+use tracing::level_filters::LevelFilter;
 
 pub(super) enum Exit {
     Json(Value),
@@ -114,12 +117,18 @@ impl Context {
         if let Some(exit) = managed::prepared(managed.as_ref(), self.prepare_local(&mut command))? {
             return Ok(exit);
         }
-        let standalone = !matches!(command, command::LocalCommand::Serve { .. });
+        let standalone = match &command {
+            command::LocalCommand::Serve { .. } => None,
+            // It opens the root again and again, which is no news to anyone.
+            command::LocalCommand::Web { .. } => Some(LevelFilter::WARN),
+            _ => Some(LevelFilter::INFO),
+        };
         let exclusive = input::Exclusive::for_command(&command);
         let input_command = match &command {
             command::LocalCommand::Serve { .. } => Some("serve"),
             command::LocalCommand::Setup(_) => Some("setup"),
             command::LocalCommand::Embed { .. } => Some("embed"),
+            command::LocalCommand::Web { .. } => Some("web"),
             _ => None,
         };
         managed::execute(managed, raw, standalone, || command.execute(self)).map_err(|error| {
@@ -149,8 +158,10 @@ impl Context {
         };
         let plan = command.plan(self)?;
         let plan = plan.prepare(|| self.prepare_knowledge(name, true))?;
-        managed::execute(managed, raw, true, || Ok(Exit::Json(plan.execute(self)?)))
-            .map_err(|error| input::Failure::remote(error, name, source))
+        managed::execute(managed, raw, Some(LevelFilter::INFO), || {
+            Ok(Exit::Json(plan.execute(self)?))
+        })
+        .map_err(|error| input::Failure::remote(error, name, source))
     }
 
     fn prepare_outputs(&self, command: &Command) -> input::Result<()> {
@@ -212,6 +223,11 @@ impl Context {
                 Ok(())
             }
             LocalCommand::Logs(_) => input::Context::new("logs", "--root").root(&self.comb),
+            LocalCommand::Web { args, listener } => {
+                self.prepare_knowledge("web", true)?;
+                *listener = Some(args.bind()?);
+                Ok(())
+            }
             LocalCommand::Service(..)
             | LocalCommand::Setup(_)
             | LocalCommand::SetupMaintenance(_)

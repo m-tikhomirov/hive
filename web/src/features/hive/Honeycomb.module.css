@@ -1,0 +1,35 @@
+.scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  mask-image: linear-gradient(#0000 40px, #000 124px);
+}
+.scroll svg {
+  display: block;
+}
+.scroll text {
+  text-anchor: middle;
+  fill: var(--field-ink);
+  pointer-events: none;
+}
+.wax {
+  fill: none;
+  stroke: var(--wax);
+  stroke-width: 1.5;
+}
+.halo {
+  fill: var(--halo);
+  pointer-events: none;
+}
+.free {
+  pointer-events: none;
+}
+.free path {
+  fill: var(--halo);
+}
+.free text {
+  font-size: 30px;
+}
+.scroll rect {
+  cursor: pointer;
+}

@@ -114,6 +114,7 @@ pub(super) const ROWS: &[Row] = &[
     ("attach", "linger", Reject("bad")),
     ("tui", "root", Reject("")),
     ("tui", "limit", Reject("bad")),
+    ("web", "port", Reject("bad")),
     ("respond", "data_file", Deferred(PATH)),
     ("respond", "data reason", Deferred(TEXT)),
     ("send", "attachments body_file", Deferred(PATH)),

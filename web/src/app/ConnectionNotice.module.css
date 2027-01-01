@@ -1,0 +1,15 @@
+.notice {
+  margin-bottom: 8px;
+  padding: 9px 16px;
+  border-radius: 12px;
+  background: var(--coral-wash);
+  color: var(--coral-text);
+  font-size: 14px;
+  font-weight: 500;
+}
+@media (max-width: 900px) {
+  .notice {
+    margin: 0;
+    border-radius: 0;
+  }
+}

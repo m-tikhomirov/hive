@@ -15,6 +15,9 @@ pub(super) enum Observation<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         limit: Option<u64>,
     },
+    Status {
+        target: &'a str,
+    },
     Live {
         target: &'a str,
         after: &'a Value,

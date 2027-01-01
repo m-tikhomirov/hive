@@ -1,0 +1,49 @@
+.evidence {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.evidence h2 {
+  padding-inline-start: 4px;
+  color: var(--soft);
+  font-size: 14px;
+  font-weight: 600;
+}
+.piece {
+  display: grid;
+  gap: 9px;
+  padding: 13px 15px 12px;
+  border-radius: 14px;
+  background: light-dark(var(--field), var(--card));
+  font-size: 14.5px;
+  scroll-margin: 20px;
+  outline-offset: 0;
+  transition: box-shadow 120ms;
+}
+.shown {
+  box-shadow: 0 0 0 2px var(--honey);
+}
+.piece header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.piece header b {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.fresh {
+  margin-inline-start: auto;
+  padding: 1px 9px;
+  border-radius: 20px;
+  background: var(--honey);
+  color: var(--honey-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.piece footer {
+  color: var(--field-soft);
+  font-size: 13px;
+}

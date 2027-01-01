@@ -224,6 +224,7 @@ pub(super) const COMMANDS: &[(&str, &[&str])] = &[
             "hivectl tui --root AGENT_ID --max-views 4 --keep-ended --quiet",
         ],
     ),
+    ("web", &["hivectl web", "hivectl web --port 0 --no-open"]),
     ("messages", &["hivectl messages AGENT_ID --limit 100"]),
     (
         "send",

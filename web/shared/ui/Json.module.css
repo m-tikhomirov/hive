@@ -1,0 +1,34 @@
+.json,
+.block {
+  color: var(--soft);
+}
+.block {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+:not(pre) > code.block {
+  margin-block: 6px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+/* A long value continues under itself, one step in. */
+.line {
+  --indent: calc((var(--depth) + 1) * 2ch);
+  display: block;
+  padding-inline-start: var(--indent);
+  text-indent: calc(-1 * var(--indent));
+}
+.name {
+  color: var(--code-name);
+}
+.string {
+  color: var(--code-string);
+}
+.value {
+  color: var(--code-value);
+}

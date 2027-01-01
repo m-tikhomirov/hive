@@ -1,0 +1,25 @@
+.menu {
+  position: relative;
+}
+.menu [role='menu'] {
+  position: absolute;
+  z-index: 3;
+  inset: calc(100% + 6px) 0 auto auto;
+  display: grid;
+  min-width: 170px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--lift);
+}
+.menu [role='menuitem'] {
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.menu [role='menuitem']:is(:hover, :focus-visible) {
+  outline: 0;
+  background: var(--hover);
+}

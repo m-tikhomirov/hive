@@ -1,7 +1,3 @@
-<div align="center">
-  <img src="logo.png" alt="Hive logo" width="480">
-</div>
-
 <h1 align="center">Hive</h1>
 
 **Hive runs a persistent team of coding agents.** Agents delegate work to
@@ -52,6 +48,7 @@ Use the provider ID in configuration and with `hivectl spawn --provider`.
 - [Why Hive](#why-hive)
 - [Quick start](#quick-start)
 - [Agents in your terminal](docs/terminal.md)
+- [Hive in your browser](docs/web.md)
 - [Check configuration](#check-configuration)
 - [API-key profiles](#api-key-profiles)
 - [CLI reference](docs/cli-reference.md)
@@ -63,6 +60,7 @@ Use the provider ID in configuration and with `hivectl spawn --provider`.
 For source installation and supported systems, see [installation](docs/platforms-and-installation.md).
 For an incompatible state directory, follow [fresh-state setup](docs/platforms-and-installation.md#incompatible-state).
 Upgrading from Hive 0.1.0 or 0.2.x requires an offline state upgrade. Follow the [service and state upgrade steps](docs/setup.md#upgrade-and-uninstall).
+From 0.3.0, run the new installer; the state directory stays as it is.
 
 If `hivectl version --json` reports a commit starting with `bd13c33`, you have
 the [preliminary 0.3.0 build](docs/compatibility.md#preliminary-hive-030).
@@ -78,7 +76,7 @@ Install Hive for macOS Apple Silicon or Linux arm64. Linux x86_64 archives are
 experimental. Both Linux builds require glibc 2.35 or newer.
 
 ```sh
-HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.3.0
+HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.4.0
 curl -fsSLO "$HIVE_RELEASE/install.sh"
 sh install.sh --from "$HIVE_RELEASE" --prefix "$HOME/.local" --comb
 # Core Hive plus standalone Comb:
@@ -140,7 +138,7 @@ batch targeting a held agent is rejected atomically.
 Install the current release with `curl` and follow the setup wizard:
 
 ```sh
-HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.3.0
+HIVE_RELEASE=https://github.com/m-tikhomirov/hive/releases/download/v0.4.0
 curl -fsSLO "$HIVE_RELEASE/install.sh"
 sh install.sh --from "$HIVE_RELEASE" --comb
 export PATH="$HOME/.local/bin:$PATH"
@@ -178,11 +176,14 @@ hivectl live AGENT_ID --follow # Streamed text and tool output as it happens.
 hivectl attach AGENT_ID        # A chat view: history, live output and input.
 hivectl panes                  # Inside zellij or tmux: one pane per live agent.
 hivectl tui                    # Every agent in one terminal: tree, tabs, questions.
+hivectl web                    # Every agent in your browser: comb, chats, questions.
 hivectl wait AGENT_ID --until completed --timeout 60
 ```
 
 [Agents in your terminal](docs/terminal.md) covers `hivectl tui`, `hivectl attach` and
 `hivectl panes`: every key, command and option, and which terminals each supports.
+[Hive in your browser](docs/web.md) covers `hivectl web`. For reading and reviewing what
+agents wrote down, see [Comb in your browser](comb/README.md#comb-in-your-browser).
 
 Use `hivectl logs --level warn --follow` to watch daemon diagnostics, or
 `hivectl logs --agent AGENT_ID --tail 100` to inspect one agent's recent records.
@@ -491,6 +492,8 @@ Hive relies on each provider’s native execution policy. All hosted agents can 
 - Agents on one login share that provider account and its limits.
 - The state directory, its credentials and the control socket are private to
   your user account. Anyone who can act as that user controls every agent.
+- `hivectl web` serves only this computer, and shows or changes nothing without the key
+  from its printed link. Whoever has that link controls every agent until the command stops.
 
 Hive does not isolate groups of agents within a single installation.
 

@@ -4,6 +4,7 @@ use super::{
 };
 use comb::Result;
 use hive_setup_support::service::Spec;
+use tracing::level_filters::LevelFilter;
 
 pub(super) fn prepare(
     context: &Context,
@@ -57,7 +58,7 @@ pub(super) fn prepare(
 pub(super) fn execute(
     managed: Option<Spec>,
     raw: Option<hive_log::raw::Owner>,
-    standalone: bool,
+    standalone: Option<LevelFilter>,
     run: impl FnOnce() -> Result<Exit>,
 ) -> Result<Exit> {
     let mut retention = None;
@@ -68,14 +69,15 @@ pub(super) fn execute(
             return Ok(suppressed);
         }
         retention = raw.map(hive_log::raw::Owner::start).transpose()?;
-        if standalone {
-            super::logging::run(run)
-        } else {
-            run()
+        match standalone {
+            Some(level) => super::logging::run(level, run),
+            None => run(),
         }
     })();
     let result = match result {
-        Err(error) if (!standalone || managed.is_some()) && report(managed.as_ref(), &error) => {
+        Err(error)
+            if (standalone.is_none() || managed.is_some()) && report(managed.as_ref(), &error) =>
+        {
             Ok(Exit::Suppressed(super::replies::failure(error)))
         }
         result => result,

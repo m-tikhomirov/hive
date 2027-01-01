@@ -2,7 +2,7 @@
 use super::api;
 use super::{
     Cli, Command, CommandOutcome, EXIT_ERROR, Error, Result, attach, dispatch, execute, live,
-    logging, logs, panes, parsing, read, services, tui, version,
+    logging, logs, panes, parsing, read, services, tui, version, web,
 };
 use std::process::ExitCode;
 
@@ -15,6 +15,7 @@ pub(super) fn run_parsed(cli: Cli) -> ExitCode {
         Command::Attach(args) => attach::run(&cli, args),
         Command::Panes(args) => panes::run(&cli, args),
         Command::Tui(args) => tui::run(&cli, args),
+        Command::Web(args) => web::run(&cli, args),
         Command::Mcp => match logging::run(|| serve_mcp(&cli)) {
             Ok(()) => 0,
             Err(error) => parsing::emit_stderr(parsing::human(&error)),

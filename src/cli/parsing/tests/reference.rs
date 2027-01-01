@@ -56,6 +56,7 @@ const ANCHORS: &[guide::Anchor] = &[
     ("attach", "terminal", "hivectl attach"),
     ("panes", "terminal", "hivectl panes"),
     ("tui", "terminal", "hivectl tui"),
+    ("web", "web", "Options"),
     ("send", "cli", "Send, steer, redirect, and schedule"),
     ("wait", "cli", "Wait for results and external MCP"),
     ("mcp", "cli", "Use from an outside MCP client"),

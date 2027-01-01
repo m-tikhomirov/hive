@@ -1,0 +1,88 @@
+.agent {
+  text-decoration: none;
+  outline: 0;
+  animation: settle 0.35s backwards;
+}
+@keyframes settle {
+  from {
+    opacity: 0;
+  }
+}
+.name {
+  font-weight: 600;
+}
+.agent .detail,
+.machine .detail {
+  font-size: 13.5px;
+  fill: var(--field-soft);
+}
+.body {
+  fill: var(--field);
+  stroke: var(--field-ink);
+  stroke-width: 6;
+  transition:
+    fill 0.25s,
+    stroke 0.25s;
+}
+.agent:hover .body {
+  filter: brightness(1.06);
+}
+.outline {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 4;
+}
+.agent:is([aria-current], :focus-visible) .outline {
+  stroke: var(--field-ink);
+}
+.working .body {
+  fill: var(--honey);
+  stroke: var(--honey);
+}
+.agent.working .name {
+  fill: var(--honey-ink);
+}
+.agent.working .detail {
+  fill: var(--honey-soft);
+}
+.run {
+  fill: none;
+  stroke: var(--honey-ink);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 44 202;
+  animation: run 4.5s linear infinite;
+}
+@keyframes run {
+  to {
+    stroke-dashoffset: -246;
+  }
+}
+.needs .body {
+  fill: var(--coral);
+  stroke: var(--coral);
+}
+.agent.needs text {
+  fill: var(--coral-ink);
+}
+.quota .level {
+  fill: light-dark(#ffe093, #384147);
+}
+.failed .body {
+  stroke: var(--coral);
+}
+.done .body,
+.cancelled .body {
+  stroke-width: 2;
+}
+.offline .body {
+  fill: transparent;
+  stroke-width: 2;
+  stroke-dasharray: 5 5;
+}
+.offline .name {
+  font-weight: 500;
+}
+.machine .name {
+  font-weight: 700;
+}

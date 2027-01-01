@@ -1,0 +1,74 @@
+.pools {
+  display: grid;
+  gap: 30px;
+  padding: 0 26px 40px;
+}
+.pools h2 {
+  font-size: 19px;
+  font-weight: 600;
+}
+.pools h2 + p {
+  margin-bottom: 8px;
+  color: var(--soft);
+}
+.login {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr) minmax(0, 330px);
+  align-items: center;
+  gap: 12px 24px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.login h3 {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.login small {
+  color: var(--faint);
+  font-size: 14px;
+}
+.login em {
+  color: var(--coral-text);
+  font-style: normal;
+  font-weight: 600;
+}
+.agents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.limits {
+  display: grid;
+  gap: 10px;
+}
+.meter {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--soft);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.meter > div {
+  grid-column: 1 / -1;
+  height: 7px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+.meter i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--honey);
+}
+.full i {
+  background: var(--coral);
+}
+@media (max-width: 900px) {
+  .login {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

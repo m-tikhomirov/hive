@@ -1,0 +1,11 @@
+.list {
+  max-width: 560px;
+  padding: 0 16px 40px;
+}
+.list a {
+  padding-block: 9px;
+  font-size: 15px;
+}
+.list a:hover {
+  background: var(--hover);
+}

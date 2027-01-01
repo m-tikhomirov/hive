@@ -41,6 +41,7 @@ fn flat_subcommand_order_and_shared_filter_positions_are_stable() {
             "sync",
             "doctor",
             "stats",
+            "web",
         ]
     );
     for name in ["list", "search"] {

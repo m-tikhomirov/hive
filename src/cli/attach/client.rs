@@ -4,11 +4,12 @@
 //! Accepted writes drain independently, retaining their stable retry IDs.
 mod commands;
 mod failure;
+pub(in crate::cli) use commands::history;
 pub(super) use commands::remote_write;
 #[cfg(test)]
 use commands::retry;
 use commands::{deliver, problem};
-pub(super) use failure::Failure;
+pub(in crate::cli) use failure::Failure;
 
 mod artifacts;
 mod snapshot;
@@ -43,7 +44,7 @@ const RETRY_LIMIT: u32 = 5;
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
-pub(super) enum Update {
+pub(in crate::cli) enum Update {
     /// The first attach reply, with the newest page.
     Snapshot(Value),
     /// An `attach {after}` reply: the header and the next forward page.
@@ -138,7 +139,7 @@ fn backoff(attempt: u32) -> Duration {
     Duration::from_millis(250 << attempt.min(5)).min(MAX_BACKOFF)
 }
 
-pub(super) struct Subscription(Arc<AtomicBool>);
+pub(in crate::cli) struct Subscription(Arc<AtomicBool>);
 impl Drop for Subscription {
     fn drop(&mut self) {
         self.0.store(true, Ordering::Release);
@@ -151,16 +152,8 @@ pub(super) fn start(
 ) -> (Receiver<Update>, Sender<Command>, Subscription) {
     let (updates, received) = std::sync::mpsc::sync_channel(UPDATE_SLOTS);
     let (commands, pending) = std::sync::mpsc::channel();
-    let reader = root.clone();
-    let follower = Follower::new(
-        target.clone(),
-        updates.clone(),
-        Box::new(move |request| read(&reader, request)),
-        std::thread::sleep,
-    );
-    let cancelled = Arc::clone(&follower.cancelled);
-    let subscription = Subscription(Arc::clone(&cancelled));
-    std::thread::spawn(move || follower.run());
+    let subscription = follow(root.clone(), target.clone(), LONG_POLL_MS, updates.clone());
+    let cancelled = Arc::clone(&subscription.0);
     std::thread::spawn(move || {
         commands::Consumer {
             root: &root,
@@ -174,6 +167,35 @@ pub(super) fn start(
     (received, commands, subscription)
 }
 
+/// Follow one agent without a command worker. Its daemon slot is free once the
+/// receiver disconnects, at most `long_poll_ms` after the subscription drops.
+pub(in crate::cli) fn watch(
+    root: PathBuf,
+    target: String,
+    long_poll_ms: u64,
+) -> (Receiver<Update>, Subscription) {
+    let (updates, received) = std::sync::mpsc::sync_channel(UPDATE_SLOTS);
+    (received, follow(root, target, long_poll_ms, updates))
+}
+
+fn follow(
+    root: PathBuf,
+    target: String,
+    long_poll_ms: u64,
+    updates: SyncSender<Update>,
+) -> Subscription {
+    let mut follower = Follower::new(
+        target,
+        updates,
+        Box::new(move |request| read(&root, request)),
+        std::thread::sleep,
+    );
+    follower.long_poll_ms = long_poll_ms;
+    let subscription = Subscription(Arc::clone(&follower.cancelled));
+    std::thread::spawn(move || follower.run());
+    subscription
+}
+
 /// One read request and its outcome; tests script these.
 type Reader = Box<dyn FnMut(&Value) -> Outcome + Send>;
 
@@ -182,6 +204,7 @@ struct Follower {
     updates: SyncSender<Update>,
     reader: Reader,
     pause: fn(Duration),
+    long_poll_ms: u64,
     cancelled: Arc<AtomicBool>,
     /// The live cursor; `Null` until attached.
     live: Value,
@@ -190,6 +213,9 @@ struct Follower {
     approval: Option<String>,
     /// Known direct children, once the first count has been seen.
     children: Option<u64>,
+    /// Whether the agent of another machine takes in messages while a turn runs,
+    /// and the state it was in when its machine said so.
+    steering: Option<(Value, bool)>,
     /// Monotonic listing cursor, including children subsequently removed.
     child_after: Option<u64>,
     /// The last capacity state reported to the view.
@@ -208,11 +234,13 @@ impl Follower {
             updates,
             reader,
             pause,
+            long_poll_ms: LONG_POLL_MS,
             cancelled: Arc::new(AtomicBool::new(false)),
             live: Value::Null,
             durable: 0,
             approval: None,
             children: None,
+            steering: None,
             child_after: None,
             waiting: false,
         }
@@ -234,8 +262,33 @@ impl Follower {
             && let Outcome::Ok(reply) = &mut outcome
         {
             artifacts::expand(reply, &mut self.reader, &self.cancelled);
+            self.add_steering(reply);
         }
         outcome
+    }
+
+    /// The reply about an agent of another machine leaves this out, but its status has it.
+    /// It is settled before a turn starts, so it only changes together with the state.
+    fn add_steering(&mut self, reply: &mut Value) {
+        if !self.target.starts_with("dh1.") {
+            return;
+        }
+        let agent = &mut reply["agent"];
+        let state = &agent["state"];
+        if self.steering.as_ref().is_none_or(|(at, _)| at != state) {
+            let request = observe::value(Observation::Status {
+                target: &self.target,
+            });
+            // Without an answer, what was known still holds, and the next reply asks again.
+            if let Outcome::Ok(status) = (self.reader)(&request)
+                && let Some(supported) = status["agent"]["steering_supported"].as_bool()
+            {
+                self.steering = Some((state.clone(), supported));
+            }
+        }
+        if let Some((_, supported)) = self.steering {
+            agent["steering_supported"] = supported.into();
+        }
     }
 
     /// Report a change in capacity; `false` once the view is gone.
@@ -322,7 +375,7 @@ impl Follower {
             let wait = if self.waiting {
                 SLOT_PROBE_MS
             } else {
-                LONG_POLL_MS
+                self.long_poll_ms
             };
             let request = observe::value(Observation::Live {
                 target: &self.target,

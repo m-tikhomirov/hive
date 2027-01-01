@@ -49,7 +49,7 @@ ROOT_FILES = {
 }
 RELEASE_CORPUS = {
     f"compat/{version}/{name}"
-    for version in ("0.1.0", "0.2.0", "0.2.1", "0.3.0")
+    for version in ("0.1.0", "0.2.0", "0.2.1", "0.3.0", "0.4.0")
     for name in (
         "corpus.json",
         "provider",
@@ -83,6 +83,51 @@ ICONS = {
     for name in (
         "hive-64.data-uri",
         "comb-64.data-uri",
+    )
+}
+# The built web pages. Hive's binaries embed exactly the first set, Comb's the second.
+WEB_PAGES = {
+    folder: {
+        f"{folder}/{name}"
+        for name in (
+            "index.html",
+            "assets/app.css",
+            "assets/app.js",
+            "assets/figtree.woff2",
+            f"assets/{icon}",
+            "assets/jetbrains-mono.woff2",
+            "assets/licenses.txt",
+            "assets/montserrat.woff2",
+        )
+    }
+    for folder, icon in (("web/bundle", "hive.svg"), ("web/comb/bundle", "comb.svg"))
+}
+WEB_BUNDLES = set().union(*WEB_PAGES.values())
+WEB_FILES = WEB_BUNDLES | {
+    f"web/{name}"
+    for name in (
+        ".gitignore",
+        ".prettierignore",
+        ".prettierrc.json",
+        "eslint.config.js",
+        "index.html",
+        "package.json",
+        "package-lock.json",
+        "playwright.config.ts",
+        "tsconfig.json",
+        "vite.config.ts",
+        "scripts/licenses.test.ts",
+        "scripts/licenses.ts",
+        "scripts/page.ts",
+        "comb/index.html",
+        "comb/vite.config.ts",
+        "comb/src/app/comb.svg",
+        "comb/src/testing/recorded/replies.json",
+        "e2e/live/comb.py",
+        "e2e/live/hive.py",
+        "src/app/hive.svg",
+        "src/testing/recorded/conversation.ndjson",
+        "src/testing/recorded/replies.json",
     )
 }
 PRODUCT_PYTHON = {
@@ -122,8 +167,19 @@ SOURCE_ROOTS = (
     "setup-support/src/",
     "logging/src/",
     "input/src/",
+    "web-host/src/",
 )
-PACKAGES = ("comb", "comb-protocol", "installer", "setup-support", "logging", "input")
+PACKAGES = (
+    "comb",
+    "comb-protocol",
+    "installer",
+    "setup-support",
+    "logging",
+    "input",
+    "web-host",
+)
+# What both pages share, Hive's page and Comb's page.
+WEB_SOURCES = ("web/shared/", "web/src/", "web/comb/src/")
 
 
 def allowed_path(name):
@@ -131,7 +187,8 @@ def allowed_path(name):
     path = PurePosixPath(name)
     if path.is_absolute() or ".." in path.parts:
         return False
-    listed = name in ROOT_FILES | RELEASE_CORPUS | BINARY_FILES | ICONS | E2E_FILES | {
+    listed = name in ROOT_FILES | RELEASE_CORPUS | BINARY_FILES | ICONS | E2E_FILES | WEB_FILES | {
+        "web-host/src/content-policy.txt",
         "logo.png",
         "comb/logo.png",
         "docs/demo.gif",
@@ -212,6 +269,7 @@ TEXT_OWNERS = (
     "comb-protocol/src/values/prefix.rs",
     "installer/src/**/*.rs",
     "setup-support/src/**/*.rs",
+    "web-host/src/**/*.rs",
 )
 # This source path is executable logic, not emitted help. Do not exempt a file.
 NON_DISPLAY_LITERALS = {
@@ -267,6 +325,11 @@ def check_product_text(root):
             if (name, text) not in NON_DISPLAY_LITERALS:
                 # Native protocol dates are exact machine values, not prose.
                 check_text(name, text, literal=literal and bool(DATE.fullmatch(text)))
+    for folder in WEB_SOURCES:
+        for path in sorted((root / folder).rglob("*.ts*")):
+            name = path.relative_to(root / folder)
+            if name.parts[0] != "testing" and ".test." not in name.name:
+                check_text(f"{folder}{name.as_posix()}", path.read_text(), literal=True)
     # Bootstrap shell help and diagnostics are shipped too, not only Rust help.
     check_text("packaging/install.sh", (root / "packaging/install.sh").read_text(), literal=True)
 
@@ -274,6 +337,10 @@ def check_product_text(root):
 def source_path(name, path):
     if name.startswith(SOURCE_ROOTS):
         return path.suffix in {".rs", ".c", ".h", ".sql", ".json"}
+    if name.startswith(WEB_SOURCES):
+        return path.suffix in {".ts", ".tsx", ".css"}
+    if name.startswith("web/e2e/"):
+        return path.suffix in {".ts", ".tsx"}
     if name.startswith("comb/tests/"):
         return path.suffix == ".rs" or name.startswith("comb/tests/fixtures/")
     if name.startswith(("tests/cli/", "tests/runtime/", "tests/support/", "tests/setup_cli/")):

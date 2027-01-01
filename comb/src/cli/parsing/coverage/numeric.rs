@@ -19,6 +19,7 @@ const BOUNDS: &[Boundary] = &[
     ("service", "log_file_mib", 1, 1024),
     ("service", "log_files", 2, 64),
     ("logs", "tail", 1, 2000),
+    ("web", "port", 0, 65535),
     ("model use-http", "dimensions", 1, 4096),
     ("model use-http", "max_tokens", 16, 8192),
     ("model use-http", "max_request_bytes", 64, 65536),

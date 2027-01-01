@@ -1,0 +1,47 @@
+/* Agents are hexagons. Honey means active, and coral needs a person.
+   Light and dark follow the system. */
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#f1f2ef, #111416);
+  --panel: light-dark(#ffffff, #191d20);
+  --card: light-dark(#ffffff, #20262a);
+  --ink: light-dark(#22292d, #eef0ee);
+  --soft: light-dark(#566067, #a5aeb2);
+  --faint: light-dark(#626c72, #8f9aa1);
+  --line: light-dark(#e3e6e3, #2d3438);
+  --control: light-dark(#8b9499, #6b767c);
+  --hover: light-dark(#f5f6f4, #262d31);
+  --rail-hover: light-dark(#e7e9e5, #1d2225);
+  --honey: #ffbe1a;
+  --honey-wash: light-dark(#fff3cf, #3a3018);
+  --honey-ink: #22292d;
+  --honey-soft: #5b4713;
+  --coral: light-dark(#d9411f, #ff7a5c);
+  --coral-wash: light-dark(#ffede7, #3a221c);
+  --coral-ink: light-dark(#ffffff, #1b1210);
+  --coral-text: light-dark(#b8351a, #ff9d85);
+  --button: light-dark(#22292d, #eef0ee);
+  --button-ink: light-dark(#ffffff, #15191b);
+
+  /* The field under the cells is quiet, so that honey shows who is working. */
+  --field: light-dark(#fff8e6, #1b2023);
+  --wax: light-dark(#f5e6bd, #2a3135);
+  --halo: light-dark(#ffefc4, #252c30);
+  --field-ink: light-dark(#22292d, #eef0ee);
+  --field-soft: light-dark(#6a5d36, #a5aeb2);
+
+  --code-name: light-dark(#4650c8, #a9afff);
+  --code-string: light-dark(#1f6b47, #93d6ab);
+  --code-value: light-dark(#8a4b00, #ffc75a);
+
+  --shadow: light-dark(0 1px 2px #22292d0f, 0 1px 2px #0006);
+  --lift: light-dark(0 14px 34px -10px #22292d40, 0 14px 34px -8px #000a);
+  --text: 'Figtree Variable', 'Avenir Next', system-ui, sans-serif;
+  --code: 'JetBrains Mono Variable', ui-monospace, Menlo, monospace;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}

@@ -177,6 +177,49 @@ fn capacity_refusals_show_as_waiting_and_are_retried() {
 }
 
 #[test]
+fn steering_of_an_agent_elsewhere_comes_from_its_status() {
+    let target = "dh1.0723bf3207f7441582cdbb7dcf848cd4.2.a.7";
+    let attached = |state: &str| {
+        Outcome::Ok(
+            json!({"agent": {"id": target, "state": state, "approval_id": null},
+            "live": {"remote": true, "agent_id": target},
+            "events": {"events": [], "cursor": 0}}),
+        )
+    };
+    let status = |steering: bool| Outcome::Ok(json!({"agent": {"steering_supported": steering}}));
+    let (mut follower, updates, requests) = scripted(vec![
+        attached("running"),
+        status(true),
+        attached("running"),
+        attached("idle"),
+        Outcome::Transport,
+        attached("idle"),
+        status(false),
+    ]);
+    follower.target = target.into();
+    follower.run();
+    let steering: Vec<Value> = updates
+        .try_iter()
+        .filter_map(|update| match update {
+            Update::Snapshot(reply) | Update::Refresh(reply) => {
+                Some(reply["agent"]["steering_supported"].clone())
+            }
+            _ => None,
+        })
+        .collect();
+    // It is asked for once per state, and a lost answer changes nothing.
+    assert_eq!(steering, [true, true, true, false].map(Value::from));
+    let asked: Vec<Value> = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request["op"] == "status")
+        .cloned()
+        .collect();
+    assert_eq!(asked, vec![json!({"op": "status", "target": target}); 3]);
+}
+
+#[test]
 fn a_stopping_daemon_is_waited_for_like_an_unreachable_one() {
     let stopping = json!({"error": {"code": "daemon_stopping",
         "message": "The daemon is stopping; reconnect after it restarts."}});

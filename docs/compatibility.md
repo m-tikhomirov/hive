@@ -28,7 +28,8 @@ format's current number, supported range and declared-release fingerprints.
 Hive 0.1.0 uses state, control protocol and agent tool catalog version 1.
 Hive 0.2.0 and 0.2.1 use version 2 for those three contracts. Hive 0.3.0
 uses version 3 and introduces version 1 of the federation authority, roster,
-identity and peer protocol. Comb formats and its service protocol stay at 1.
+identity and peer protocol. Hive 0.4.0 keeps all the format and protocol
+versions of 0.3.0. Comb formats and its service protocol stay at 1.
 
 State roots have a required `format`
 marker; the runtime database also carries its application identity and format.
@@ -75,6 +76,7 @@ Hive 0.3.0 introduces control protocol 3 and hosted tool catalog 3
 for Distributed Hive. Protocols 1 and 2 and saved conversations with earlier
 catalogs retain their local namespace. Use protocol 3 to address enrolled agents.
 Hive accepts control protocols 1, 2 and 3. Comb socket requests use protocol 1.
+Hive 0.4.0 continues to use hosted tool catalog 3 and peer protocol 1.
 Before a mutation, the CLI probes the daemon and selects a supported protocol.
 To retrieve a receipt created under protocol 1, use the original request ID and
 arguments with `HIVE_CONTROL_PROTOCOL=1`. A retry under a different protocol

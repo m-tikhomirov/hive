@@ -1,0 +1,28 @@
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px 16px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.bar > p {
+  flex: 1;
+  color: var(--coral-text);
+  font-size: 14px;
+}
+.bar form {
+  display: flex;
+  flex: 1 1 320px;
+  gap: 8px;
+}
+.bar input {
+  flex: 1;
+  min-height: 38px;
+  padding: 0 13px;
+  border: 1px solid var(--control);
+  border-radius: 10px;
+  background: var(--card);
+}

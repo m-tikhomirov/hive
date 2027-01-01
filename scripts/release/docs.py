@@ -10,6 +10,7 @@ GUIDES = (
     "docs/cli-reference.md",
     "docs/setup.md",
     "docs/terminal.md",
+    "docs/web.md",
     "docs/platforms-and-installation.md",
     "docs/compatibility.md",
     "comb/README.md",
